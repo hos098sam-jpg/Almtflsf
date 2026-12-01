@@ -1,0 +1,50 @@
+{
+  "success": true,
+  "courses": [],
+  "deletedCourseIds": [],
+  "deletedUserIds": [],
+  "exams": [],
+  "users": [],
+  "settings": {
+    "platformName": "المتفلسفة",
+    "heroTitle": "منصة المتفلسفة — الصف الأول الثانوي",
+    "heroSubtitle": "المنصة التعليمية الخاصة للأستاذة سوزان كريم فهمي لشرح مادة الفلسفة والمنطق للصف الأول الثانوي والامتحانات الإلكترونية التتابعية.",
+    "supervisorName": "أ/ سوزان كريم فهمي",
+    "supervisorTitle": "معلمة مادة الفلسفة والمنطق للصف الأول الثانوي",
+    "heroBannerImage": "/logo.png",
+    "platformLogo": "/logo.png",
+    "announcementText": "",
+    "contactPhone": "+201040672314",
+    "supportWhatsapp": "+201040672314",
+    "homeSections": [
+      {
+        "id": "hero",
+        "label": "الواجهة الترحيبية الرئيسية (Hero Banner)",
+        "visible": true
+      },
+      {
+        "id": "stats",
+        "label": "شريط الإحصائيات السريعة للمنصة",
+        "visible": false
+      },
+      {
+        "id": "courses",
+        "label": "قسم استكشف الكورسات والمواد الدراسية",
+        "visible": true
+      },
+      {
+        "id": "features",
+        "label": "قسم لماذا تختار المنصة؟ (المميزات)",
+        "visible": true
+      }
+    ],
+    "heroExtraItems": [],
+    "customHomeBlocks": []
+  },
+  "notifications": [],
+  "coupons": [],
+  "bundles": [],
+  "submissions": [],
+  "competitions": [],
+  "accessCodes": []
+}

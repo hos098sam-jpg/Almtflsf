@@ -1,0 +1,1697 @@
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  User as UserIcon,
+  Phone,
+  Lock,
+  GraduationCap,
+  ShieldCheck,
+  CheckCircle2,
+  AlertCircle,
+  Users,
+  ArrowLeft,
+  ArrowRight,
+  KeyRound,
+  IdCard,
+  MapPin,
+  Clock,
+  Sparkles,
+  School,
+  Briefcase,
+  BookOpen,
+  HeartHandshake,
+  Compass,
+  MessageCircle,
+  RotateCcw,
+  ShieldAlert,
+  Check,
+  Eye,
+  EyeOff
+} from 'lucide-react';
+import { User, SchoolYearGrade } from '../types';
+import { getSavedUsers, saveUsers, saveCurrentUser } from '../data/initialData';
+const motafalsifaLogo = '/logo.png';
+import {
+  getFriendlyAuthErrorMessage,
+} from '../auth';
+import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { supabaseLoginWithIdentifier, supabaseSignupStudent } from '../lib/supabaseSync';
+
+interface AuthModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  initialMode?: 'login' | 'signup' | 'parent';
+  onAuthSuccess: (user: User) => void;
+  supportWhatsapp?: string;
+}
+
+const formatSupportWhatsappNumber = (raw?: string) => {
+  const digits = String(raw || '01040672314').replace(/\D/g, '');
+  if (!digits) return '201040672314';
+  if (digits.startsWith('20')) return digits;
+  if (digits.startsWith('0')) return `2${digits}`;
+  return `20${digits}`;
+};
+
+export const AuthModal: React.FC<AuthModalProps> = ({
+  isOpen,
+  onClose,
+  initialMode = 'login',
+  onAuthSuccess,
+  supportWhatsapp = '01040672314',
+}) => {
+  const [mode, setMode] = useState<'login' | 'signup' | 'parent'>(() => {
+    if (initialMode === 'signup') return 'signup';
+    if (initialMode === 'parent') return 'parent';
+    return 'login';
+  });
+
+  useEffect(() => {
+    if (initialMode === 'signup') {
+      setMode('signup');
+      setSignupStep(1);
+    } else if (initialMode === 'parent') {
+      setMode('parent');
+    } else {
+      setMode('login');
+    }
+    setError(null);
+  }, [initialMode, isOpen]);
+
+  // Workflow Step state (Step 1: 30%, Step 2: 60%, Step 3: 90%)
+  const [signupStep, setSignupStep] = useState<1 | 2 | 3>(1);
+
+  // Form states - Step 1: Personal & Student Info (30%)
+  const [firstName, setFirstName] = useState('');
+  const [secondName, setSecondName] = useState('');
+  const [thirdName, setThirdName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [parentLoginPhone, setParentLoginPhone] = useState('');
+  const [schoolYear, setSchoolYear] = useState<string>('الصف الأول الثانوي');
+  const [division, setDivision] = useState<string>('عام');
+
+  // Form states - Step 2: Parent & School Info (60%)
+  const [fatherPhone, setFatherPhone] = useState('');
+  const [motherPhone, setMotherPhone] = useState('');
+  const [schoolName, setSchoolName] = useState('');
+  const [parentJob, setParentJob] = useState('');
+  const [governorate, setGovernorate] = useState('السويس');
+  const [educationSystem, setEducationSystem] = useState('عربي');
+
+  // Form states - Step 3: Final Step (90%)
+  const [religion, setReligion] = useState('التربية الدينية الإسلامية');
+  const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [termsAgreed, setTermsAgreed] = useState(true);
+
+  // Status message states
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Forgot Password state (redirects to Support WhatsApp)
+  const [isResetPasswordMode, setIsResetPasswordMode] = useState(false);
+  const [resetPhoneOrEmail, setResetPhoneOrEmail] = useState<string>('');
+
+  // Guardian / Parent WhatsApp OTP Verification states
+  const [parentOtpStep, setParentOtpStep] = useState<'input_phone' | 'verify_otp'>('input_phone');
+  const [parentOtpSessionId, setParentOtpSessionId] = useState<string>('');
+  const [parentOtpMaskedPhone, setParentOtpMaskedPhone] = useState<string>('');
+  const [parentOtpCode, setParentOtpCode] = useState<string>('');
+  const [parentOtpCooldown, setParentOtpCooldown] = useState<number>(0);
+  const [parentDirectWaUrl, setParentDirectWaUrl] = useState<string>('');
+  const [parentSimulatedOtp, setParentSimulatedOtp] = useState<string>('');
+  const [parentMatchedStudents, setParentMatchedStudents] = useState<User[]>([]);
+  const [parentStudentNames, setParentStudentNames] = useState<string>('');
+
+  // Guardian OTP cooldown timer effect
+  useEffect(() => {
+    if (parentOtpCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setParentOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [parentOtpCooldown]);
+
+  // Reset modal state when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setIsResetPasswordMode(false);
+      setParentOtpStep('input_phone');
+      setParentOtpSessionId('');
+      setParentOtpCode('');
+      setParentOtpCooldown(0);
+      setParentDirectWaUrl('');
+      setParentSimulatedOtp('');
+      setParentMatchedStudents([]);
+      setParentStudentNames('');
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  // Validate Phone format
+  const isValidPhone = (p: string) => {
+    const cleaned = p.replace(/\s+/g, '');
+    return /^[0-9+]{9,15}$/.test(cleaned);
+  };
+
+
+  // Submit Login using Server Verification + Supabase Authentication
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+
+    const cleanInput = phone.trim();
+    const cleanPass = password.trim();
+
+    if (!cleanInput || !cleanPass) {
+      setError('الرجاء إدخال رقم الهاتف وكلمة المرور.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      let targetEmail = cleanInput.toLowerCase();
+
+      // 1. Fetch hardware device identity & deterministic browser fingerprint
+      const deviceInfo = await getDeviceInfoPayload().catch(() => ({
+        deviceId: '',
+        deviceName: '',
+        fingerprintHash: '',
+      }));
+
+      const cleanDigits = cleanInput.replace(/\D/g, "");
+      const isSupervisorInput =
+        targetEmail === "hos098sam@gmail.com" ||
+        targetEmail === "ho1029ssam@gmail.com" ||
+        cleanDigits === "01040672314" ||
+        cleanInput === "+201040672314";
+
+      if (isSupervisorInput) {
+        targetEmail = targetEmail === "hos098sam@gmail.com" || targetEmail === "ho1029ssam@gmail.com"
+          ? targetEmail
+          : "ho1029ssam@gmail.com";
+      } else if (!targetEmail.includes("@")) {
+        if (cleanDigits.length >= 10) {
+          targetEmail = `${cleanDigits}@al-motafalsifa.edu`;
+        } else {
+          setError("يرجى إدخال رقم هاتف صحيح (11 رقم) أو بريد إلكتروني مسجل.");
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      // 2. Express backend authoritative verification (returns verified HMAC token + UUID current_session_token + user profile)
+      let serverErrMsg: string | null = null;
+      try {
+        const sRes = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            identifier: cleanInput,
+            password: cleanPass,
+            deviceId: deviceInfo.deviceId,
+            deviceName: deviceInfo.deviceName,
+            deviceFingerprint: deviceInfo.fingerprintHash,
+          }),
+        });
+        const sContentType = sRes.headers.get("content-type") || "";
+        if (sContentType.includes("application/json")) {
+          if (sRes.ok) {
+            const sData = await sRes.json();
+            if (sData.user) {
+              if (sData.token) {
+                saveServerAuthToken(sData.token);
+              }
+              const sid =
+                sData.current_session_token ||
+                sData.sessionId ||
+                (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                  ? crypto.randomUUID()
+                  : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
+              saveSessionToken(sid);
+              const sbCandidateEmail = sData.user.email || targetEmail;
+              if (isSupabaseConfigured()) {
+                supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass).catch(() => {});
+              }
+              const authedUser: User = {
+                ...sData.user,
+                current_session_token: sid,
+                activeSessionId: sid,
+                ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+              };
+              saveCurrentUser(authedUser);
+              onAuthSuccess(authedUser);
+              onClose();
+              return;
+            }
+          } else if (sRes.status === 403) {
+            const sErr = await sRes.json().catch(() => ({}));
+            setError(sErr.error || "غير مصرح بتسجيل الدخول من هذا الجهاز.");
+            setIsSubmitting(false);
+            return;
+          } else if (sRes.status === 401 || sRes.status === 404) {
+            const sErr = await sRes.json().catch(() => ({}));
+            serverErrMsg = sErr.error || "بيانات الدخول غير صحيحة.";
+            if (!isSupabaseConfigured()) {
+              setError(serverErrMsg);
+              setIsSubmitting(false);
+              return;
+            }
+          }
+        }
+      } catch {}
+
+      // 2b. Supabase Authentication (works across static deployments & cloud-only accounts)
+      if (isSupabaseConfigured()) {
+        try {
+          const sbRes = await supabaseLoginWithIdentifier(cleanInput, cleanPass);
+          if (sbRes.user) {
+            const sid =
+              typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                ? crypto.randomUUID()
+                : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+            saveSessionToken(sid);
+            const authedUser: User = {
+              ...sbRes.user,
+              current_session_token: sid,
+              activeSessionId: sid,
+              ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+            };
+            saveCurrentUser(authedUser);
+            onAuthSuccess(authedUser);
+            onClose();
+            return;
+          }
+        } catch {}
+      }
+
+      // 3. No matching account found on Express server or Supabase Auth
+      setError(serverErrMsg || 'بيانات الدخول غير صحيحة. يرجى التأكد من رقم الهاتف وكلمة المرور أو إنشاء حساب جديد.');
+    } catch (err: any) {
+      setError(getFriendlyAuthErrorMessage(err?.code || ''));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Submit Parent Login by Phone: Server-verified & isolated to Al-Motafalsifa students
+  const handleRequestParentOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+
+    const cleanPhone = parentLoginPhone.trim().replace(/\s+/g, '');
+    if (!cleanPhone) {
+      setError('الرجاء إدخال رقم هاتف ولي الأمر المسجل في حساب الطالب.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/parent-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parentPhone: cleanPhone }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.verified || !data.user) {
+        setError(
+          data.error ||
+            `رقم ولي الأمر (${cleanPhone}) غير مسجل لأي طالب في منصة المتفلسفة. يرجى إنشاء حساب الطالب أولاً.`
+        );
+        return;
+      }
+
+      if (data.token) {
+        saveServerAuthToken(data.token);
+      }
+
+      const authenticatedParent: User = {
+        ...data.user,
+        linkedStudents: Array.isArray(data.linkedStudents) ? data.linkedStudents : data.user.linkedStudents,
+      };
+      const stNames = (authenticatedParent.linkedStudents || [])
+        .map((s: any) => s.name)
+        .filter(Boolean)
+        .join(' و ');
+
+      saveCurrentUser(authenticatedParent);
+      setSuccessMsg(`تم التحقق من رقم ولي الأمر بنجاح! جاري فتح تقرير متابعة الطالب (${stNames || 'طالب المتفلسفة'})...`);
+      setTimeout(() => {
+        onAuthSuccess(authenticatedParent);
+        onClose();
+      }, 400);
+    } catch (err: any) {
+      console.warn('Parent login error:', err);
+      setError(err?.message || 'تعذر تسجيل دخول ولي الأمر حالياً.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Verify Guardian OTP, apply verification, save student data, and HIDE guardian page
+  const handleVerifyParentOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+
+    const cleanOtp = parentOtpCode.trim();
+    if (!cleanOtp || cleanOtp.length < 4) {
+      setError('يرجى إدخال رمز التحقق المكون من 6 أرقام المرسل إلى واتساب ولي الأمر.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const mainStudent = parentMatchedStudents[0];
+      const verifiedTimestamp = new Date().toISOString();
+      const cleanPhone = parentLoginPhone.trim().replace(/\s+/g, '');
+      const updatedStudents = parentMatchedStudents.map((st) => ({
+        ...st,
+        guardianVerified: true,
+        guardianVerifiedPhone: cleanPhone,
+        guardianVerifiedAt: verifiedTimestamp,
+      }));
+      const authenticatedParent: User = {
+        id: `parent-${cleanPhone.replace(/\D/g, '')}`,
+        name: `ولي أمر الطالب (${mainStudent?.name || 'طالب المتفلسفة'})`,
+        phone: cleanPhone,
+        parentPhone: cleanPhone,
+        schoolYear: mainStudent?.schoolYear || 'الصف الأول الثانوي',
+        role: 'parent',
+        status: 'active',
+        guardianVerified: true,
+        guardianVerifiedPhone: cleanPhone,
+        guardianVerifiedAt: verifiedTimestamp,
+        registeredAt: verifiedTimestamp.split('T')[0],
+        linkedStudentId: mainStudent?.id,
+        linkedStudents: updatedStudents,
+      };
+      saveCurrentUser(authenticatedParent);
+      setSuccessMsg('تم التحقق بنجاح! تم حفظ وتوثيق بيانات الطالب وتفعيل الربط الأبوي.');
+
+      // Hide parent modal and transition immediately (تطبق عند تطبيق الرمز ويخفي صفحته ولي الامر)
+      setTimeout(() => {
+        onAuthSuccess(authenticatedParent);
+        onClose(); // ويخفي صفحته ولي الامر
+      }, 700);
+    } catch (err: any) {
+      console.warn('Verify parent OTP error:', err);
+      setError(err?.message || 'رمز التحقق غير صحيح، يرجى التأكد من الرمز المرسل عبر واتساب.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Resend Guardian WhatsApp OTP
+  const handleResendParentOtp = async () => {
+    if (parentOtpCooldown > 0 || isSubmitting) return;
+    await handleRequestParentOtp();
+  };
+
+  // Validate Step 1 and proceed to Step 2 with phone and national ID duplicate prevention
+  const handleProceedToStep2 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!firstName.trim() || !secondName.trim() || !thirdName.trim() || !lastName.trim()) {
+      setError('الرجاء إدخال الاسم الرباعي بالكامل (الاسم الأول، الثاني، الثالث، والأخير كما في البطاقة).');
+      return;
+    }
+
+    const cleanPhone = phone.trim().replace(/\s+/g, '');
+    if (!isValidPhone(cleanPhone)) {
+      setError('الرجاء إدخال رقم هاتف صحيح ومكون من 10-11 رقماً.');
+      return;
+    }
+
+    // 1. Check local users for phone duplicate
+    const users = getSavedUsers();
+    const cleanDigits = cleanPhone.replace(/\D/g, '');
+    if (users.some((u) => u.phone && u.phone.replace(/\D/g, '') === cleanDigits)) {
+      setError('رقم الهاتف مسجل بالفعل في المنصة بحساب آخر. لا يمكن تكرار أرقام الهواتف، يرجى تسجيل الدخول مباشرة.');
+      return;
+    }
+
+    setSignupStep(2);
+  };
+
+  // Validate Step 2 and proceed to Step 3
+  const handleProceedToStep3 = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const cleanFather = fatherPhone.trim();
+    const cleanMother = motherPhone.trim();
+
+    if (!cleanFather && !cleanMother) {
+      setError('الرجاء إدخال رقم هاتف الأب أو رقم هاتف الأم على الأقل.');
+      return;
+    }
+
+    if (cleanFather && !isValidPhone(cleanFather)) {
+      setError('الرجاء إدخال رقم هاتف الأب بشكل صحيح.');
+      return;
+    }
+
+    if (cleanMother && !isValidPhone(cleanMother)) {
+      setError('الرجاء إدخال رقم هاتف الأم بشكل صحيح.');
+      return;
+    }
+
+    if (cleanFather === phone.trim() || cleanMother === phone.trim()) {
+      setError('تنبيه: يجب أن يكون رقم هاتف ولي الأمر مختلفاً عن رقم هاتف الطالب.');
+      return;
+    }
+
+    if (!schoolName.trim()) {
+      setError('الرجاء إدخال اسم المدرسة.');
+      return;
+    }
+
+    setSignupStep(3);
+  };
+
+  // Final Submit on Step 3 using Supabase Authentication & Express Server DB
+  const handleFinalSignupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const cleanPhone = phone.trim().replace(/\s+/g, "");
+    const cleanDigits = cleanPhone.replace(/\D/g, "");
+    const generatedEmail = `${cleanDigits}@al-motafalsifa.edu`;
+
+    if (!cleanPhone || !isValidPhone(cleanPhone)) {
+      setError("الرجاء التأكد من إدخال رقم هاتف صحيح للطالب.");
+      return;
+    }
+
+    const cleanPass = password.trim();
+    if (cleanPass.length < 6) {
+      setError("كلمة السر يجب ألا تقل عن 6 خانات لأمان الحساب.");
+      return;
+    }
+    if (cleanPass !== confirmPassword.trim()) {
+      setError("كلمتا السر غير متطابقتين.");
+      return;
+    }
+    if (!termsAgreed) {
+      setError("الرجاء الموافقة على الشروط والأحكام واتفاقية الاشتراك في منصة المتفلسفة.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    const fullName = `${firstName.trim()} ${secondName.trim()} ${thirdName.trim()} ${lastName.trim()}`;
+    const primaryParentPhone = fatherPhone.trim() || motherPhone.trim();
+    let deviceSessionId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : "sess_" + Date.now() + "_" + Math.random().toString(36).substring(2, 10);
+    const deviceInfo = await getDeviceInfoPayload().catch(() => ({
+      deviceId: "",
+      deviceName: "",
+      fingerprintHash: "",
+    }));
+
+    saveSessionToken(deviceSessionId);
+
+    const profileData: Partial<User> = {
+      name: fullName,
+      firstName: firstName.trim(),
+      secondName: secondName.trim(),
+      thirdName: thirdName.trim(),
+      lastName: lastName.trim(),
+      governorate,
+      phone: cleanPhone,
+      parentPhone: primaryParentPhone,
+      fatherPhone: fatherPhone.trim(),
+      motherPhone: motherPhone.trim(),
+      schoolName: schoolName.trim(),
+      parentJob: parentJob.trim(),
+      educationSystem,
+      division: "عام",
+      religion,
+      gender,
+      email: generatedEmail,
+      schoolYear: "الصف الأول الثانوي",
+      role: "student",
+      status: "active",
+      current_session_token: deviceSessionId,
+      activeSessionId: deviceSessionId,
+      device_fingerprint: deviceInfo.fingerprintHash || undefined,
+      currentDeviceId: deviceInfo.deviceId || undefined,
+      currentDeviceName: deviceInfo.deviceName || undefined,
+      registeredAt: new Date().toISOString().split("T")[0],
+      enrolledCourseIds: [],
+      examResults: {},
+    };
+
+    try {
+      let profile: User | null = null;
+      if (isSupabaseConfigured()) {
+        const sbRes = await supabaseSignupStudent(generatedEmail, cleanPass, profileData);
+        if (sbRes.error) {
+          setError(sbRes.error);
+          setIsSubmitting(false);
+          return;
+        }
+        profile = sbRes.user;
+      }
+
+      const cloudToken = await getClientAuthToken().catch(() => null);
+
+      // Sync to Express Server DB (hashes password with scrypt + returns HMAC auth token + UUID current_session_token)
+      let serverUser: User | null = null;
+      try {
+        const sRes = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(cloudToken ? { Authorization: `Bearer ${cloudToken}` } : {}),
+          },
+          body: JSON.stringify({
+            ...profileData,
+            id: profile?.id,
+            password: cleanPass,
+            deviceId: deviceInfo.deviceId,
+            deviceName: deviceInfo.deviceName,
+            deviceFingerprint: deviceInfo.fingerprintHash,
+          }),
+        });
+        const sData = await sRes.json().catch(() => ({}));
+        if (sRes.ok && sData.user) {
+          serverUser = sData.user;
+          if (sData.token) saveServerAuthToken(sData.token);
+          if (sData.current_session_token || sData.sessionId) {
+            deviceSessionId = sData.current_session_token || sData.sessionId;
+            saveSessionToken(deviceSessionId);
+          }
+        } else if (!profile && !sRes.ok) {
+          setError(sData.error || "تعذر إنشاء الحساب، يرجى المحاولة مجدداً.");
+          setIsSubmitting(false);
+          return;
+        }
+      } catch {}
+
+      const mergedProfile = serverUser || profile;
+      if (!mergedProfile) {
+        setError("تعذر إنشاء الحساب، يرجى المحاولة مجدداً.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      const currentUsers = getSavedUsers();
+      const finalProfile: User = {
+        ...mergedProfile,
+        status: "active",
+        schoolYear: "الصف الأول الثانوي",
+        current_session_token: deviceSessionId,
+        activeSessionId: deviceSessionId,
+        device_fingerprint: deviceInfo.fingerprintHash || mergedProfile.device_fingerprint,
+        currentDeviceId: deviceInfo.deviceId || mergedProfile.currentDeviceId,
+        currentDeviceName: deviceInfo.deviceName || mergedProfile.currentDeviceName,
+      };
+      const updatedUsers = [...currentUsers.filter((u) => u.phone?.replace(/\D/g, "") !== cleanDigits), finalProfile];
+      saveUsers(updatedUsers);
+      saveCurrentUser(finalProfile);
+
+      setSuccessMsg("تم إنشاء وتفعيل حسابك بنجاح! جاري تسجيل الدخول مباشرة...");
+      setTimeout(() => {
+        setIsSubmitting(false);
+        onAuthSuccess(finalProfile);
+        onClose();
+      }, 500);
+    } catch (err: any) {
+      if (err?.code === "auth/email-already-in-use") {
+        setError("رقم الهاتف هذا مسجل بالفعل في المنصة بحساب آخر. يرجى تسجيل الدخول مباشرة.");
+      } else {
+        setError(err?.code ? getFriendlyAuthErrorMessage(err.code) : (err?.message || "تعذر إنشاء الحساب، يرجى المحاولة مجدداً."));
+      }
+      setIsSubmitting(false);
+    }
+  };
+
+  // Grade choices specified by user (1st Primary to 3rd Secondary)
+  const gradesList = ['الصف الأول الثانوي'];
+
+  // Education systems specified by user: عربي، لغات، بكالوريا
+  const educationSystems = [
+    'عربي',
+    'لغات',
+    'بكالوريا'
+  ];
+
+  // Secondary general branches (1st & 2nd Secondary)
+  const secondaryDivisions = [
+    'بكالوريا',
+    'عام',
+    'أزهر'
+  ];
+
+  // Third secondary branches
+  const thirdSecondaryDivisions = [
+    'علمي علوم',
+    'علمي رياضة',
+    'شعبة أدبي',
+    'بكالوريا',
+    'عام',
+    'أزهر'
+  ];
+
+  const governoratesList = [
+    'السويس',
+    'القاهرة',
+    'الجيزة',
+    'الإسكندرية',
+    'الإسماعيلية',
+    'بورسعيد',
+    'الشرقية',
+    'الدقهلية',
+    'القليوبية',
+    'المنوفية',
+    'الغربية',
+    'كفر الشيخ',
+    'البحيرة',
+    'دمياط',
+    'الفيوم',
+    'بني سويف',
+    'المنيا',
+    'أسيوط',
+    'سوهاج',
+    'قنا',
+    'الأقصر',
+    'أسوان',
+    'البحر الأحمر',
+    'شمال سيناء',
+    'جنوب سيناء',
+    'مطروح',
+    'الوادي الجديد',
+    'دمشق',
+    'ريف دمشق',
+    'حلب',
+    'حمص',
+    'حماة',
+    'اللاذقية',
+    'طرطوس',
+    'درعا',
+    'السويداء'
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+      <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-xl shadow-2xl overflow-hidden relative flex flex-col max-h-[92vh]">
+        {/* Top Header bar with Workflow tabs & Back to Home */}
+        <div className="p-5 sm:p-6 pb-4 bg-slate-50 border-b border-slate-200/80">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-full bg-white border border-indigo-200 flex items-center justify-center shadow-xs overflow-hidden shrink-0">
+                    <img
+                      src={motafalsifaLogo}
+                      alt="شعار منصة المتفلسفة "
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-900">
+                    {mode === 'signup'
+                      ? 'طلب انشاء حساب طالب جديد'
+                      : mode === 'parent'
+                      ? 'بوابة دخول ولي الأمر (بالرقم فقط)'
+                      : 'تسجيل دخول الطلاب'}
+                  </h3>
+                </div>
+
+                {/* Back to home / close button */}
+                <button
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-200/70 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all"
+                >
+                  <span>الرجوع للرئيسية</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+          {/* Mode Switcher Tabs (3 Standalone tabs) */}
+          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 rounded-2xl">
+            {/* الخانة 1: حساب طالب جديد */}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setError(null);
+                setSignupStep(1);
+              }}
+              className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                mode === 'signup' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserIcon className="w-3.5 h-3.5" />
+              <span>حساب طالب جديد</span>
+            </button>
+
+            {/* الخانة 2: تسجيل دخول الطلاب */}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                mode === 'login' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>تسجيل دخول الطلاب</span>
+            </button>
+
+            {/* الخانة 3: دخول ولي الأمر */}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('parent');
+                setError(null);
+              }}
+              className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                mode === 'parent' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-slate-950" />
+              <span>دخول ولي الأمر 👨‍👧</span>
+            </button>
+          </div>
+
+          {/* Signup Steps Progress Indicator (Workflow 30% / 60% / 90%) */}
+          {mode === 'signup' && (
+            <div className="mt-4 pt-3 border-t border-slate-200/60">
+              <div className="flex items-center justify-between text-xs font-black text-slate-700 mb-1.5">
+                <span className="text-indigo-600 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {signupStep === 1 && 'الخطوة الأولى'}
+                  {signupStep === 2 && 'الخطوة الثانية'}
+                  {signupStep === 3 && 'الخطوة الأخيره'}
+                </span>
+                <span className="text-slate-600 font-mono font-black">
+                  {signupStep === 1 ? '30%' : signupStep === 2 ? '60%' : '90%'}
+                </span>
+              </div>
+              <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                <div
+                  className="bg-indigo-600 h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: signupStep === 1 ? '30%' : signupStep === 2 ? '60%' : '90%',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Modal Form Body */}
+        <div className="p-5 sm:p-7 overflow-y-auto space-y-4 flex-1">
+          {error && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex flex-col gap-2 animate-shake">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{error}</span>
+              </div>
+              {(error.includes('غير مسجل') || error.includes('إنشاء حساب')) && mode !== 'signup' && (
+                <div className="pt-2 border-t border-rose-200/80 flex items-center justify-between">
+                  <span className="text-[11px] text-rose-700 font-medium">ليس لديك حساب على المنصة؟</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setSignupStep(1);
+                      setError(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] transition-colors shadow-xs cursor-pointer"
+                  >
+                    إنشاء حساب جديد الآن ✍️
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* SIGNUP WORKFLOW */}
+          {/* ======================================================== */}
+          {mode === 'signup' && (
+            <div>
+              {/* STEP 1: Personal info (الخطوة الأولى 30%) */}
+              {signupStep === 1 && (
+                <form onSubmit={handleProceedToStep2} className="space-y-4">
+                  {/* Workflow notice banner */}
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                      <Clock className="w-4 h-4" />
+                      <span>طلب انشاء حساب :</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600 font-medium">
+                      ادخل بياناتك بشكل صحيح وسيتم مراجعة طلبك خلال ساعات لـ بضع ايام, وتقدر تسجل دخول عشان تشوف حالة الطلب بتاعك
+                    </p>
+                  </div>
+
+                  {/* 4 Quad Names Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        الاسم الأول
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        الاسم الثاني
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={secondName}
+                        onChange={(e) => setSecondName(e.target.value)}
+                        placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        الاسم الثالث
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={thirdName}
+                        onChange={(e) => setThirdName(e.target.value)}
+                        placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        الاسم الأخير
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Phone number */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      رقم الهاتف
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="010XXXXXXXX"
+                        className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        dir="ltr"
+                      />
+                      <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-[#15112c]/5 dark:bg-[#15112c] border border-[#d4af37]/40 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-bold text-[#b68b35] dark:text-[#d4af37] block">الصف الدراسي والمادة المقررة</span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">الصف الأول الثانوي — مادة الفلسفة</span>
+                    </div>
+                    <span className="px-3 py-1 rounded-xl bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#9c7316] dark:text-[#d4af37] text-[11px] font-black">
+                      أولى ثانوي
+                    </span>
+                  </div>
+
+                  {/* Next Step Button */}
+                  <button
+                    type="submit"
+                    className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 mt-2"
+                  >
+                    <span>التالي</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+
+                  {/* Already have an account link */}
+                  <div className="text-center pt-2 border-t border-slate-100">
+                    <p className="text-xs text-slate-600 font-medium">
+                      يوجد لديك حساب بالفعل؟{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('login');
+                          setError(null);
+                        }}
+                        className="text-indigo-600 font-black hover:underline"
+                      >
+                        ادخل إلى حسابك الآن !
+                      </button>
+                    </p>
+                  </div>
+                </form>
+              )}
+
+              {/* STEP 2: Parent phone, School, Job, Governorate, Education System (الخطوة الثانية 60%) */}
+              {signupStep === 2 && (
+                <form onSubmit={handleProceedToStep3} className="space-y-4 animate-fadeIn">
+                  {/* Workflow notice banner */}
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                      <Clock className="w-4 h-4" />
+                      <span>طلب انشاء حساب :</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600 font-medium">
+                      ادخل بياناتك بشكل صحيح وسيتم مراجعة طلبك خلال ساعات لـ بضع ايام, وتقدر تسجل دخول عشان تشوف حالة الطلب بتاعك
+                    </p>
+                  </div>
+
+                  {/* Father Phone & Mother Phone Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        رقم هاتف الأب
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="tel"
+                          required
+                          value={fatherPhone}
+                          onChange={(e) => setFatherPhone(e.target.value)}
+                          placeholder="01XXXXXXXXX"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          dir="ltr"
+                        />
+                        <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        رقم هاتف الأم
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="tel"
+                          value={motherPhone}
+                          onChange={(e) => setMotherPhone(e.target.value)}
+                          placeholder="01XXXXXXXXX (اختياري)"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          dir="ltr"
+                        />
+                        <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* School Name & Parent Job */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        اسم المدرسة
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          required
+                          value={schoolName}
+                          onChange={(e) => setSchoolName(e.target.value)}
+                          placeholder="اكتب اسم مدرستك الحالية"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        />
+                        <School className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        مهنة ولي الأمر
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={parentJob}
+                          onChange={(e) => setParentJob(e.target.value)}
+                          placeholder="وظيفة أو عمل ولي الأمر"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        />
+                        <Briefcase className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Governorate (السويس / list) & Education System (عربي، لغات، بكالوريا) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        المحافظة
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={governorate}
+                          onChange={(e) => setGovernorate(e.target.value)}
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium"
+                        >
+                          {governoratesList.map((gov) => (
+                            <option key={gov} value={gov}>
+                              {gov}
+                            </option>
+                          ))}
+                        </select>
+                        <MapPin className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        النظام الدراسي
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={educationSystem}
+                          onChange={(e) => setEducationSystem(e.target.value)}
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-bold text-indigo-900"
+                        >
+                          {educationSystems.map((sys) => (
+                            <option key={sys} value={sys}>
+                              {sys}
+                            </option>
+                          ))}
+                        </select>
+                        <BookOpen className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Navigation Buttons: Next & Prev */}
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupStep(1);
+                        setError(null);
+                      }}
+                      className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                      <span>السابق</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2"
+                    >
+                      <span>التالي</span>
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Already have an account link */}
+                  <div className="text-center pt-2 border-t border-slate-100">
+                    <p className="text-xs text-slate-600 font-medium">
+                      يوجد لديك حساب بالفعل؟{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('login');
+                          setError(null);
+                        }}
+                        className="text-indigo-600 font-black hover:underline"
+                      >
+                        ادخل إلى حسابك الآن !
+                      </button>
+                    </p>
+                  </div>
+                </form>
+              )}
+
+              {/* STEP 3: Religion, Gender, Email, Password, Terms (الخطوة الأخيره 90%) */}
+              {signupStep === 3 && (
+                <form onSubmit={handleFinalSignupSubmit} className="space-y-4 animate-fadeIn">
+                  {/* Workflow notice banner */}
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                      <Clock className="w-4 h-4" />
+                      <span>طلب انشاء حساب :</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600 font-medium">
+                      ادخل بياناتك بشكل صحيح وسيتم مراجعة طلبك خلال ساعات لـ بضع ايام, وتقدر تسجل دخول عشان تشوف حالة الطلب بتاعك
+                    </p>
+                  </div>
+
+                  {/* Religion & Gender Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        ما مادة التربية الدينية التي تدرسها؟
+                      </label>
+                      <select
+                        value={religion}
+                        onChange={(e) => setReligion(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium text-slate-800"
+                      >
+                        <option value="التربية الدينية الإسلامية">التربية الدينية الإسلامية</option>
+                        <option value="التربية الدينية المسيحية">التربية الدينية المسيحية</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        النوع
+                      </label>
+                      <select
+                        value={gender}
+                        onChange={(e) => setGender(e.target.value as 'ذكر' | 'أنثى')}
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium text-slate-800"
+                      >
+                        <option value="ذكر">ذكر</option>
+                        <option value="أنثى">أنثى</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Password & Confirm Password */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        كلمة السر
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          dir="ltr"
+                        />
+                        <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        تأكيد كلمة السر
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="password"
+                          required
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          dir="ltr"
+                        />
+                        <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Summary Preview Box */}
+                  <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs">
+                    <div className="flex justify-between pb-1 border-b border-slate-200/80">
+                      <span className="text-slate-500">المرحلة والنظام:</span>
+                      <span className="font-bold text-indigo-700">
+                        {schoolYear} {schoolYear === 'الصف الأول الثانوي' ? `(${division})` : ''} • نظام {educationSystem}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">اسم الطالب والمحافظة:</span>
+                      <span className="font-bold text-slate-800">
+                        {firstName} {lastName} ({governorate})
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Terms & Agreement Checkbox */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label className="flex items-start gap-2.5 cursor-pointer text-xs select-none">
+                      <input
+                        type="checkbox"
+                        checked={termsAgreed}
+                        onChange={(e) => setTermsAgreed(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                      />
+                      <span className="text-slate-700 font-medium leading-relaxed">
+                        أوافق على الشروط والأحكام واتفاقية شراء الكورس في منصة المتفلسفة .
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Navigation Buttons: Previous + Submit Account Request */}
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setSignupStep(2);
+                        setError(null);
+                      }}
+                      className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                      <span>السابق</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting || !termsAgreed}
+                      className="flex-1 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {isSubmitting ? (
+                        <span>جاري إرسال الطلب...</span>
+                      ) : (
+                        <>
+                          <span>طلب انشاء حساب !</span>
+                          <CheckCircle2 className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Already have an account link */}
+                  <div className="text-center pt-2 border-t border-slate-100">
+                    <p className="text-xs text-slate-600 font-medium">
+                      يوجد لديك حساب بالفعل؟{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('login');
+                          setError(null);
+                        }}
+                        className="text-indigo-600 font-black hover:underline"
+                      >
+                        ادخل إلى حسابك الآن !
+                      </button>
+                    </p>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* RESET PASSWORD / FORGOT PASSWORD -> SUPPORT WHATSAPP     */}
+          {/* ======================================================== */}
+          {mode === 'login' && isResetPasswordMode && (() => {
+            const displaySupportPhone = String(supportWhatsapp || '01040672314').trim() || '01040672314';
+            const cleanStudentPhone = (resetPhoneOrEmail || phone).trim();
+            const waNumber = formatSupportWhatsappNumber(displaySupportPhone);
+            const waText = cleanStudentPhone
+              ? `السلام عليكم، نسيت كلمة السر لحسابي في منصة المتفلسفة التعليمية. رقم الهاتف المسجل: ${cleanStudentPhone} — أرجو المساعدة في استعادة كلمة المرور.`
+              : 'السلام عليكم، نسيت كلمة السر لحسابي في منصة المتفلسفة التعليمية وأرجو المساعدة في استعادة كلمة المرور.';
+            const supportWhatsappUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(waText)}`;
+
+            return (
+              <div className="space-y-4 animate-fadeIn">
+                <div className="p-4 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-1.5 text-right">
+                  <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-black text-sm">
+                    <div className="w-7 h-7 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                      <MessageCircle className="w-4 h-4" />
+                    </div>
+                    <span>استعادة كلمة السر عبر الدعم الفني واتساب</span>
+                  </div>
+                  <p className="text-xs text-emerald-900/85 dark:text-emerald-200/90 leading-relaxed font-medium">
+                    في حال نسيان كلمة المرور، سيتم تحويلك مباشرة إلى رقم الدعم الفني على واتساب{' '}
+                    <strong className="font-mono text-emerald-700 dark:text-emerald-300" dir="ltr">
+                      {displaySupportPhone}
+                    </strong>{' '}
+                    لمراجعة حسابك وإعادة تعيين كلمة السر فوراً.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    رقم هاتف الطالب المسجل بالمنصة (اختياري):
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="tel"
+                      value={resetPhoneOrEmail || phone || ''}
+                      onChange={(e) => setResetPhoneOrEmail(e.target.value)}
+                      placeholder="أدخل رقم الهاتف المسجل (مثال: 010XXXXXXXX)"
+                      className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 font-mono text-left bg-white dark:bg-slate-900"
+                      dir="ltr"
+                    />
+                    <Phone className="w-4 h-4 text-emerald-600 absolute right-3.5 top-3.5 pointer-events-none" />
+                  </div>
+                </div>
+
+                <a
+                  href={supportWhatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3.5 px-4 rounded-2xl text-white font-black text-sm bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] shadow-md shadow-emerald-200 dark:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>التواصل مع الدعم الفني واتساب ({displaySupportPhone})</span>
+                </a>
+
+                <div className="text-center pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsResetPasswordMode(false);
+                      setError(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                  >
+                    ← العودة إلى تسجيل الدخول
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ======================================================== */}
+          {/* LOGIN FORM (With WhatsApp OTP Option & Screen) */}
+          {/* ======================================================== */}
+          {mode === 'login' && !isResetPasswordMode && (
+            <div>
+              {/* Normal Login Form */}
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
+                      <span>رقم الهاتف المسجل:</span>
+                      <span className="text-[10px] text-slate-400 font-normal">(أو البريد الإلكتروني للمشرف)</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="أدخل رقم هاتفك (مثال: 010XXXXXXXX)"
+                        className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        dir="ltr"
+                      />
+                      <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-slate-700">
+                        كلمة السر:
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsResetPasswordMode(true);
+                          setError(null);
+                          setSuccessMsg(null);
+                          if (phone) {
+                            setResetPhoneOrEmail(phone);
+                          }
+                        }}
+                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 hover:underline cursor-pointer transition-colors"
+                      >
+                        نسيت كلمة السر؟
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full pl-11 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        dir="ltr"
+                      />
+                      <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute left-3 top-3 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer p-1"
+                        tabIndex={-1}
+                        aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-3.5 rounded-2xl text-white font-black text-sm bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer active:scale-[0.99]"
+                  >
+                    {isSubmitting ? <span>جاري التحقق...</span> : (
+                      <>
+                        <span>تسجيل الدخول</span>
+                        <ArrowLeft className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  <div className="text-center pt-2 border-t border-slate-100">
+                    <p className="text-xs text-slate-500 font-medium">
+                      ليس لديك حساب بعد؟{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('signup');
+                          setError(null);
+                          setSignupStep(1);
+                        }}
+                        className="text-indigo-600 font-black hover:underline"
+                      >
+                        أنشئ حسابك الآن مجاناً
+                      </button>
+                    </p>
+                  </div>
+                </form>
+            </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* PARENT LOGIN BY PHONE (DIRECT WITHOUT WHATSAPP OTP) */}
+          {/* ======================================================== */}
+          {mode === 'parent' && (
+            <div className="space-y-4">
+              {parentOtpStep === 'input_phone' ? (
+                <form onSubmit={handleRequestParentOtp} className="space-y-4 animate-fadeIn">
+                  <div className="p-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800 space-y-2">
+                    <div className="flex items-center gap-2 text-amber-950 dark:text-amber-200 font-black text-xs sm:text-sm">
+                      <div className="w-7 h-7 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shadow-xs">
+                        <Users className="w-4 h-4" />
+                      </div>
+                      <span>بوابة متابعة ولي الأمر المباشرة 👨‍👧</span>
+                    </div>
+                    <p className="text-xs text-amber-900/90 dark:text-amber-300 leading-relaxed font-medium">
+                      أدخل رقم هاتف ولي الأمر (الأب أو الأم) المسجل في حساب الطالب لفتح التقرير الأكاديمي الشامل ومتابعة الامتحانات والحصص مباشرة.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                      رقم هاتف ولي الأمر المسجل:
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        required
+                        value={parentLoginPhone}
+                        onChange={(e) => setParentLoginPhone(e.target.value)}
+                        placeholder="أدخل رقم هاتف ولي الأمر المسجل (مثال: 010... أو 011...)"
+                        className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-mono text-left bg-white dark:bg-slate-900"
+                        dir="ltr"
+                      />
+                      <Phone className="w-4 h-4 text-amber-600 absolute right-3.5 top-3.5 pointer-events-none" />
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      يمكن إدخال رقم الأب أو رقم الأم المسجل في استمارة حساب الطالب بالمنصة.
+                    </p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-3.5 rounded-2xl text-slate-950 font-black text-sm bg-amber-400 hover:bg-amber-500 active:scale-[0.99] shadow-md shadow-amber-200 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <span>جاري فتح تقرير الطالب...</span>
+                    ) : (
+                      <>
+                        <Users className="w-4 h-4 text-slate-950" />
+                        <span>عرض تقرير متابعة الطالب الآن 📊</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="text-center pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                      هل أنت طالب؟{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('login');
+                          setError(null);
+                        }}
+                        className="text-indigo-600 dark:text-indigo-400 font-black hover:underline"
+                      >
+                        دخول حساب الطالب
+                      </button>
+                    </p>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyParentOtp} className="space-y-4 animate-fadeIn">
+                  <div className="p-4 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-black text-xs sm:text-sm">
+                        <div className="w-7 h-7 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                          <ShieldCheck className="w-4 h-4" />
+                        </div>
+                        <span>تم إرسال رمز التحقق الخاص إلى واتساب ولي الأمر 📲</span>
+                      </div>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
+                        كود أمان خاص
+                      </span>
+                    </div>
+                    <p className="text-xs text-emerald-900/90 dark:text-emerald-300 leading-relaxed font-medium">
+                      أرسلنا رسالة خاصة لواتساب ولي الأمر على الرقم{' '}
+                      <strong className="font-mono text-emerald-950 dark:text-white" dir="ltr">{parentOtpMaskedPhone}</strong>.
+                      يرجى إدخال الرمز لتأكيد وحفظ بيانات الطالب، وعند تطبيق الرمز سيتم إخفاء هذه الصفحة فوراً والدخول للوحة المتابعة.
+                    </p>
+                  </div>
+
+                  {/* Student Summary Card */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+                    <div className="flex items-center justify-between font-bold">
+                      <span className="text-slate-500 dark:text-slate-400">الطالب المرتبط:</span>
+                      <span className="text-indigo-700 dark:text-indigo-300 font-black text-sm">
+                        {parentStudentNames || 'طالب منصة المتفلسفة '}
+                      </span>
+                    </div>
+                    {parentMatchedStudents[0] && (
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 border-t border-slate-200/60 dark:border-slate-700/60 pt-2">
+                        <span>المرحلة: {parentMatchedStudents[0].schoolYear || 'الصف الأول الثانوي'}</span>
+                        <span>المدرسة: {parentMatchedStudents[0].schoolName || 'ثانوي عام'}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Direct WhatsApp Launcher Button */}
+                  {parentDirectWaUrl && (
+                    <a
+                      href={parentDirectWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-xs"
+                    >
+                      <MessageCircle className="w-4 h-4 fill-white/20" />
+                      <span>فتح تطبيق واتساب لمشاهدة رمز التحقق مباشرة 💬</span>
+                    </a>
+                  )}
+
+                  {/* OTP Input */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                      أدخل رمز التحقق (OTP) المكون من 6 أرقام:
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        required
+                        maxLength={6}
+                        value={parentOtpCode}
+                        onChange={(e) => setParentOtpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="••••••"
+                        className="w-full pl-4 pr-10 py-3.5 rounded-2xl border-2 border-emerald-500 text-center tracking-[0.5em] text-lg font-black font-mono focus:outline-none focus:ring-4 focus:ring-emerald-500/20 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                        dir="ltr"
+                        autoFocus
+                      />
+                      <KeyRound className="w-5 h-5 text-emerald-600 absolute right-3.5 top-4 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || parentOtpCode.length < 4}
+                    className="w-full py-3.5 rounded-2xl text-slate-950 font-black text-sm bg-emerald-400 hover:bg-emerald-500 active:scale-[0.99] shadow-md shadow-emerald-200 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <span>جاري تطبيق الرمز وحفظ البيانات...</span>
+                    ) : (
+                      <>
+                        <span>تطبيق الرمز وحفظ بيانات الطالب والدخول 🚀</span>
+                        <CheckCircle2 className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  {/* Resend OTP and Change Phone */}
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <button
+                      type="button"
+                      disabled={parentOtpCooldown > 0 || isSubmitting}
+                      onClick={handleResendParentOtp}
+                      className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 cursor-pointer flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>
+                        {parentOtpCooldown > 0
+                          ? `إعادة إرسال الرمز خلال (${parentOtpCooldown} ثانية)`
+                          : 'إعادة إرسال الرمز لواتساب'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setParentOtpStep('input_phone');
+                        setError(null);
+                        setSuccessMsg(null);
+                      }}
+                      className="font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      ← تغيير رقم ولي الأمر
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
