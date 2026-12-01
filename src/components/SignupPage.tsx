@@ -24,7 +24,7 @@ import { User, AppView } from '../types';
 import { getSavedUsers, saveUsers, saveCurrentUser } from '../data/initialData';
 import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseSignupStudent } from '../lib/supabaseSync';
 import registerIllustration from '../assets/images/register_page_illustration_1790724483777.jpg';
 const motafalsifaLogo = '/logo.png';
@@ -129,6 +129,12 @@ export const SignupPage: React.FC<SignupPageProps> = ({
     setLoading(true);
 
     try {
+      // Load the public Supabase runtime config before checking auth availability.
+      await initSupabaseConfigFromServer();
+      if (!isSupabaseConfigured()) {
+        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات Supabase على الخادم.');
+        return;
+      }
       const cleanPhone = phone.replace(/\D/g, '');
       const targetEmail = email.trim() || `${cleanPhone}@al-motafalsifa.edu`;
       const effectiveDivision = division;
