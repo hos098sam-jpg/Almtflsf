@@ -223,6 +223,15 @@ export const SignupPage: React.FC<SignupPageProps> = ({
         };
       } else if (!newUser) {
         throw new Error(signupData?.error || 'تعذر إنشاء الحساب على الخادم.');
+      } else if (newUser) {
+        const sid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `sess_${Date.now()}`;
+        saveSessionToken(sid);
+        newUser = {
+          ...newUser,
+          current_session_token: sid,
+          activeSessionId: sid,
+          ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+        };
       }
 
       const prevUsers = getSavedUsers();
