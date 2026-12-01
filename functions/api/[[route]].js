@@ -53,9 +53,9 @@ export const onRequest = async (context) => {
   const sbAnonKey = env?.SUPABASE_ANON_KEY || env?.VITE_SUPABASE_ANON_KEY || env?.SUPABASE_PUBLISHABLE_KEY || '';
   const sbServiceKey = env?.SUPABASE_SERVICE_ROLE_KEY || '';
 
-  const serverSupabase = createClient(sbUrl, sbServiceKey || sbAnonKey);
-  const publicSupabase = createClient(sbUrl, sbAnonKey);
-
+  // Health/config endpoints must remain available even when Supabase secrets
+  // are missing. Creating a Supabase client with an empty key throws in Workers
+  // and turns these diagnostic endpoints into Cloudflare Error 1101.
   // 1. Health Check
   if (path.includes('/api/health') || path === '/api/health') {
     return new Response(JSON.stringify({ status: 'ok', service: 'منصة المتفلسفة التعليمية — Cloudflare Pages Secure Functions', timestamp: new Date().toISOString() }), {
@@ -70,6 +70,35 @@ export const onRequest = async (context) => {
       url: sbUrl,
       anonKey: sbAnonKey,
     }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // Do not initialize Supabase clients until after health/config responses.
+  // Return a useful configuration error instead of throwing an uncaught exception.
+  if (!sbUrl || !sbAnonKey) {
+    return new Response(JSON.stringify({
+      success: false,
+      configured: false,
+      error: 'Supabase runtime configuration is missing. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Production environment.',
+    }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  let serverSupabase;
+  let publicSupabase;
+  try {
+    publicSupabase = createClient(sbUrl, sbAnonKey);
+    serverSupabase = createClient(sbUrl, sbServiceKey || sbAnonKey);
+  } catch (error) {
+    return new Response(JSON.stringify({
+      success: false,
+      configured: false,
+      error: 'Supabase client initialization failed.',
+    }), {
+      status: 503,
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }
