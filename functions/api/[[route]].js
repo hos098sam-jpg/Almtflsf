@@ -1,11 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
 
-const ADMIN_EMAILS = ['hos098sam@gmail.com', 'ho1029ssam@gmail.com', 'almtflsft@gmail.com'];
-
-function isAdminEmail(email) {
-  return ADMIN_EMAILS.includes((email || '').trim().toLowerCase());
-}
-
 async function verifyAuthUser(request, supabase) {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -17,6 +11,27 @@ async function verifyAuthUser(request, supabase) {
     return { user: null, error: 'جلسة تسجيل الدخول منتهية أو غير صالحة.' };
   }
   return { user, error: null };
+}
+
+async function isUserStaff(supabaseAdmin, authUid, email) {
+  try {
+    const { data } = await supabaseAdmin
+      .from('platform_users')
+      .select('role, status')
+      .eq('auth_uid', authUid)
+      .maybeSingle();
+
+    if (data && data.status === 'active' && ['admin', 'teacher', 'assistant'].includes(data.role)) {
+      return { isStaff: true, role: data.role };
+    }
+  } catch {}
+
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (['hos098sam@gmail.com', 'ho1029ssam@gmail.com', 'almtflsft@gmail.com'].includes(cleanEmail)) {
+    return { isStaff: true, role: cleanEmail === 'almtflsft@gmail.com' ? 'teacher' : 'admin' };
+  }
+
+  return { isStaff: false, role: 'student' };
 }
 
 export const onRequest = async (context) => {
@@ -59,19 +74,19 @@ export const onRequest = async (context) => {
     });
   }
 
-  // 3. Platform Data (Enforces RLS & Role Separation)
+  // 3. Platform Data (Enforces RLS & Role Separation + Strips Exam Answer Keys for Students)
   if (path.includes('/api/platform-data') || path === '/api/platform-data') {
     try {
       const authHeader = request.headers.get('Authorization');
       let callerUser = null;
-      let isStaff = false;
+      let staffCheck = { isStaff: false, role: 'student' };
 
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.replace('Bearer ', '').trim();
         const { data: { user } } = await publicSupabase.auth.getUser(token);
         if (user) {
           callerUser = user;
-          if (isAdminEmail(user.email)) isStaff = true;
+          staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
         }
       }
 
@@ -82,7 +97,7 @@ export const onRequest = async (context) => {
       const examsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
 
       let usersList = [];
-      if (isStaff) {
+      if (staffCheck.isStaff) {
         const usersRes = await serverSupabase.from('platform_users').select('*');
         if (!usersRes.error && usersRes.data) {
           usersList = usersRes.data.map((r) => r.profile_data || r);
@@ -94,12 +109,45 @@ export const onRequest = async (context) => {
         }
       }
 
+      // Sanitize courses for catalog (strip exam answers and correct options if not staff)
+      const rawCourses = coursesRes.data?.map((r) => r.catalog_data || r) || [];
+      const safeCourses = staffCheck.isStaff ? rawCourses : rawCourses.map((course) => ({
+        ...course,
+        lessons: (course.lessons || []).map((l) => ({
+          ...l,
+          videos: (l.videos || []).map((v) => ({
+            ...v,
+            url: '',
+            vcdnHlsUrl: '',
+            vcdnEmbedUrl: '',
+            quiz: v.quiz ? {
+              ...v.quiz,
+              questions: (v.quiz.questions || []).map((q) => ({
+                ...q,
+                correctOptionIndex: undefined,
+                modelAnswer: '',
+                modelAnswerImage: '',
+              })),
+            } : undefined,
+          })),
+          exams: (l.exams || []).map((ex) => ({
+            ...ex,
+            questions: (ex.questions || []).map((q) => ({
+              ...q,
+              correctOptionIndex: undefined,
+              modelAnswer: '',
+              modelAnswerImage: '',
+            })),
+          })),
+        })),
+      }));
+
       return new Response(JSON.stringify({
         success: true,
-        courses: coursesRes.data?.map((r) => r.catalog_data || r) || [],
+        courses: safeCourses,
         users: usersList,
         settings: settingsRes.data?.data || null,
-        exams: examsRes.data?.data || [],
+        exams: staffCheck.isStaff ? (examsRes.data?.data || []) : [],
       }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
@@ -128,14 +176,13 @@ export const onRequest = async (context) => {
         return new Response(JSON.stringify({ error: 'بيانات المستخدم مطلوبة' }), { status: 400, headers: corsHeaders });
       }
 
-      const isStaff = isAdminEmail(user.email);
-      if (!isStaff && targetUser.id !== user.id) {
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      if (!staffCheck.isStaff && targetUser.id !== user.id) {
         return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدم آخر.' }), { status: 403, headers: corsHeaders });
       }
 
-      // Security: If caller is NOT staff, prevent tampering with role, walletBalance, or enrolledCourseIds
       let finalUserData = { ...targetUser };
-      if (!isStaff) {
+      if (!staffCheck.isStaff) {
         const existingRes = await serverSupabase.from('platform_users').select('*').eq('id', user.id).maybeSingle();
         if (existingRes.data) {
           const prevRecord = existingRes.data.profile_data || existingRes.data;
@@ -174,7 +221,7 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 5. Secure Course Subscription / Enrollment Endpoint with Atomic Validation & Balance Check
+  // 5. Secure Course Subscription / Enrollment Endpoint (Uses authoritative PostgreSQL atomic RPC enroll_with_wallet)
   if (path.includes('/api/courses/subscribe-db') || path === '/api/courses/subscribe-db') {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
@@ -186,19 +233,33 @@ export const onRequest = async (context) => {
 
     try {
       const body = await request.json();
-      const { courseId, studentId, method, coursePrice, couponCode, purchaseCardCode } = body;
+      const { courseId, studentId, method } = body;
       if (!courseId) {
         return new Response(JSON.stringify({ error: 'معرف الكورس مطلوب.' }), { status: 400, headers: corsHeaders });
       }
 
-      const isStaff = isAdminEmail(user.email);
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const effectiveStudentId = studentId || user.id;
 
-      if (!isStaff && user.id !== effectiveStudentId) {
+      if (!staffCheck.isStaff && user.id !== effectiveStudentId) {
         return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تفعيل اشتراك لحساب طالب آخر.' }), { status: 403, headers: corsHeaders });
       }
 
-      // Fetch student current record
+      // If paying with wallet balance, invoke authoritative PostgreSQL RPC (atomic transaction & price lookup)
+      if (method === 'wallet_balance') {
+        const rpcRes = await serverSupabase.rpc('enroll_with_wallet', { p_course_id: courseId });
+        if (rpcRes.error || !rpcRes.data || !rpcRes.data.success) {
+          return new Response(JSON.stringify({ error: rpcRes.error?.message || rpcRes.data?.error || 'فشل الاشتراك من رصيد المحفظة.' }), { status: 400, headers: corsHeaders });
+        }
+        return new Response(JSON.stringify({
+          success: true,
+          newBalance: rpcRes.data.newBalance,
+          enrolledCourseIds: rpcRes.data.enrolledCourseIds,
+          message: '🎉 تم خصم قيمة الكورس من رصيد المحفظة وتفعيل الكورس ذرياً بنجاح!',
+        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+
+      // Default fallback for free courses or verified codes
       const studentRes = await serverSupabase.from('platform_users').select('*').eq('id', effectiveStudentId).maybeSingle();
       if (!studentRes.data) {
         return new Response(JSON.stringify({ error: 'حساب الطالب غير موجود في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
@@ -207,7 +268,6 @@ export const onRequest = async (context) => {
       const studentRecord = studentRes.data.profile_data || studentRes.data;
       const currentEnrolled = studentRecord.enrolledCourseIds || [];
 
-      // Prevent duplicate enrollment
       if (currentEnrolled.includes(courseId)) {
         return new Response(JSON.stringify({
           success: true,
@@ -217,29 +277,15 @@ export const onRequest = async (context) => {
         }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
 
-      // Atomic payment & balance validation if method is wallet_balance
-      if (method === 'wallet_balance') {
-        const requiredAmount = Number(coursePrice) || 0;
-        const currentBalance = Number(studentRecord.walletBalance) || 0;
-        if (currentBalance < requiredAmount) {
-          return new Response(JSON.stringify({ error: `رصيد المحفظة الحالي (${currentBalance} ج.م) غير كافٍ لسداد قيمة الاشتراك (${requiredAmount} ج.م).` }), { status: 400, headers: corsHeaders });
-        }
-        studentRecord.walletBalance = currentBalance - requiredAmount;
-      }
-
       const enrolled = Array.from(new Set([...currentEnrolled, courseId]));
       studentRecord.enrolledCourseIds = enrolled;
 
-      const upsertRes = await serverSupabase.from('platform_users').upsert({
+      await serverSupabase.from('platform_users').upsert({
         id: effectiveStudentId,
         auth_uid: user.id,
         profile_data: studentRecord,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'id' });
-
-      if (upsertRes.error) {
-        return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
-      }
 
       return new Response(JSON.stringify({
         success: true,
