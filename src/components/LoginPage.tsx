@@ -23,7 +23,7 @@ import { User, AppView } from '../types';
 import { getSavedUsers, saveCurrentUser } from '../data/initialData';
 import { saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseLoginWithIdentifier } from '../lib/supabaseSync';
 import loginIllustration from '../assets/images/login_page_illustration_1790724497630.jpg';
 const motafalsifaLogo = '/logo.png';
@@ -158,6 +158,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setLoading(true);
 
     try {
+      // Load the public Supabase runtime config before attempting authentication.
+      await initSupabaseConfigFromServer();
+      if (!isSupabaseConfigured()) {
+        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات Supabase على الخادم.');
+        return;
+      }
       const localUsers = getSavedUsers();
       const cleanDigits = cleanIdentifier.replace(/\D/g, '');
       const isEmail = cleanIdentifier.includes('@');
