@@ -1,3 +1,5 @@
-name = "sozan"
-compatibility_date = "2024-09-23"
+name = "almtflsf"
+compatibility_date = "2026-12-01"
 pages_build_output_dir = "dist"
+[vars]
+# Add public runtime variables here if needed
