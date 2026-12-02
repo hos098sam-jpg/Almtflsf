@@ -30,7 +30,6 @@ import {
 import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion } from '../types';
 import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
-import { isSupabaseConfigured, getSupabaseClient } from '../lib/supabase';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import {
   uploadVideoToVcdn,
@@ -49,7 +48,6 @@ import {
   type OneDriveAccountInfo,
 } from '../utils/oneDriveUploadClient';
 import { isOneDriveUrl, normalizeOneDriveUrl } from '../utils/mediaUtils';
-import { uploadVideoDirectlyToVault } from '../utils/githubVaultClient';
 import { uploadVideoDirectlyToMux } from '../utils/muxUploadClient';
 import { getClientAuthHeaders } from '../utils/authToken';
 
@@ -583,6 +581,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleUploadToGitHubHls = async (file: File) => {
     if (!file) return;
+    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
+    if (courseVideoCount >= 3) {
+      setGhHlsError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
+      return;
+    }
     setGhHlsError(null);
     setGhHlsSuccessMsg(null);
 
@@ -628,70 +631,24 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         statusText: `جاري قراءة وتجهيز الفيديو (${totalMB} MB)...`,
       });
 
-      let playlistUrl = '';
-      try {
-        const muxResult = await uploadVideoDirectlyToMux(
-          file,
-          manualTitle,
-          (prog) => {
-            setGhHlsProgress({
-              percentage: prog.percentage,
-              uploadedMB: prog.uploadedMB,
-              totalMB: prog.totalMB,
-              speedMBps: prog.speedMBps,
-              statusText: prog.statusText,
-            });
-          }
-        );
-        playlistUrl = muxResult.videoUrl;
-      } catch (muxErr: any) {
-        console.warn('Mux direct upload notice, attempting server vault fallback:', muxErr);
-        try {
-          const vaultResult = await uploadVideoDirectlyToVault(
-            file,
-            manualTitle,
-            (prog) => {
-              setGhHlsProgress({
-                percentage: prog.percentage,
-                uploadedMB: prog.uploadedMB,
-                totalMB: prog.totalMB,
-                speedMBps: prog.speedMBps,
-                statusText: prog.statusText,
-              });
-            }
-          );
-          playlistUrl = vaultResult.videoUrl;
-        } catch (vaultErr: any) {
-          console.warn('Server vault upload notice, attempting Supabase Storage fallback:', vaultErr);
-          const sb = isSupabaseConfigured() ? getSupabaseClient() : null;
-          if (!sb) {
-            throw new Error(vaultErr?.message || 'تعذر رفع الفيديو: يرجى التأكد من اتصال خادم الرفع أو تفعيل Supabase Storage.');
-          }
-          const safeExt = (file.name.split('.').pop() || 'mp4').replace(/[^a-zA-Z0-9]/g, '') || 'mp4';
-          const filePath = `courses/${course.id}/videos/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-          setGhHlsProgress({
-            percentage: 25,
-            uploadedMB: '0.0',
-            totalMB,
-            speedMBps: '0.0',
-            statusText: `جاري رفع الفيديو إلى مخزن Supabase السحابي (${totalMB} MB)...`,
-          });
-          const { error: uploadErr } = await sb.storage
-            .from('course-media')
-            .upload(filePath, file, {
-              contentType: file.type || 'video/mp4',
-              upsert: true,
-            });
-          if (uploadErr) {
-            throw new Error(uploadErr.message || 'تعذر رفع الفيديو إلى مخزن Supabase.');
-          }
-          const { data: pubData } = sb.storage.from('course-media').getPublicUrl(filePath);
-          playlistUrl = pubData?.publicUrl || '';
-          if (!playlistUrl) {
-            throw new Error('تم رفع الملف لكن تعذر الحصول على رابط التشغيل من Supabase.');
-          }
-        }
+      if (lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0) >= 3) {
+        throw new Error('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط.');
       }
+
+      const muxResult = await uploadVideoDirectlyToMux(
+        file,
+        manualTitle,
+        (prog) => {
+          setGhHlsProgress({
+            percentage: prog.percentage,
+            uploadedMB: prog.uploadedMB,
+            totalMB: prog.totalMB,
+            speedMBps: prog.speedMBps,
+            statusText: prog.statusText,
+          });
+        }
+      );
+      const playlistUrl = muxResult.videoUrl;
 
       setIsUploadingGhHls(false);
       setGhHlsProgress(null);
@@ -710,6 +667,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           title: currentTypedTitle,
           url: playlistUrl,
           sourceType: 'url',
+          muxAssetId: muxResult.assetId,
+          muxPlaybackId: muxResult.playbackId,
           duration: finalDuration,
           description: videoDesc.trim(),
           order: nextOrder,
@@ -1159,6 +1118,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     e.preventDefault();
     const currentLesson = lessons.find((l) => l.id === lessonId);
     const nextIdx = (currentLesson?.videos?.length || 0) + 1;
+    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
+    const isReplacingExisting = (currentLesson?.videos || []).some((video) => video.url === videoUrl.trim());
+    if (courseVideoCount >= 3 && !isReplacingExisting) {
+      setVcdnUploadError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
+      return;
+    }
     const effectiveVideoTitle =
       videoTitle.trim() || `الجزء ${nextIdx} - ${currentLesson?.title || 'فيديو الشرح'}`;
 
