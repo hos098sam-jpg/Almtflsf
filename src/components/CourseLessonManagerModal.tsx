@@ -246,7 +246,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleDirectUploadToOneDrive = async (file: File, targetType: 'video' | 'pdf' = 'video') => {
     if (!file) return;
-    if (targetType === 'video') {
+    const isVideoTarget = () => targetType === 'video';
+    if (isVideoTarget()) {
       setOneDriveError('رفع فيديوهات الكورسات يتم عبر Mux فقط. استخدم زر رفع الفيديو داخل الدرس.');
       return;
     }
