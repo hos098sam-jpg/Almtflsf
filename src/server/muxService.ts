@@ -40,7 +40,7 @@ export async function createMuxDirectUpload(title?: string): Promise<MuxDirectUp
     `${MUX_API_BASE}/uploads`,
     {
       new_asset_settings: {
-        playback_policy: ['public'],
+        playback_policy: ['signed'],
         passthrough: title ? JSON.stringify({ title }) : undefined,
       },
       cors_origin: '*',
@@ -133,7 +133,7 @@ export async function getMuxAsset(assetId: string): Promise<MuxAssetInfo> {
     throw new Error('لم يتم العثور على الفيديو في Mux.');
   }
 
-  const publicPlayback = asset.playback_ids?.find((p: any) => p.policy === 'public') || asset.playback_ids?.[0];
+  const publicPlayback = asset.playback_ids?.find((p: any) => p.policy === 'signed');
   const playbackId = publicPlayback?.id;
   const playbackUrl = playbackId ? `https://stream.mux.com/${playbackId}.m3u8` : undefined;
 
