@@ -492,11 +492,12 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const isPixeldrain = Boolean(extractPixeldrainId(effectiveRawUrl) || isPixeldrainUrl(effectiveRawUrl) || (video as any)?.sourceType === 'pixeldrain');
   const pixeldrainDirectUrl = isPixeldrain ? getPixeldrainDirectUrl(effectiveRawUrl) : '';
   const isHls =
-    (isMuxVideo || (!isStreamtape &&
-    !isPixeldrain &&
-    (isHlsStream(effectiveRawUrl) ||
-      (isVcdn && Boolean(vcdnStreamUrl?.includes('.m3u8'))) ||
-      (isAvcaption && Boolean(avcaptionStreamUrl && (avcaptionStreamUrl.includes('.m3u8') || avcaptionStreamUrl.includes('/avcaption-hls'))))));
+    isMuxVideo ||
+    (!isStreamtape &&
+      !isPixeldrain &&
+      (isHlsStream(effectiveRawUrl) ||
+        (isVcdn && Boolean(vcdnStreamUrl?.includes('.m3u8'))) ||
+        (isAvcaption && Boolean(avcaptionStreamUrl && (avcaptionStreamUrl.includes('.m3u8') || avcaptionStreamUrl.includes('/avcaption-hls'))))));
   const isDropbox = /dropbox\.com/i.test(effectiveRawUrl);
   const isOneDriveEmbed = /onedrive\.live\.com\/embed|\/_layouts\/15\/embed\.aspx|1drv\.ms/i.test(effectiveRawUrl);
   const isOneDriveDirectShare = /sharepoint\.com\/:v:\//i.test(effectiveRawUrl) || (/sharepoint\.com|onedrive\.live\.com/i.test(effectiveRawUrl) && /download=1/i.test(effectiveRawUrl));
