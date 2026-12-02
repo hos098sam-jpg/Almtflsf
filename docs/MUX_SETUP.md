@@ -29,7 +29,7 @@ For protected playback, create a separate Mux URL Signing Key and securely store
 - `MUX_SIGNING_KEY_ID`
 - `MUX_SIGNING_PRIVATE_KEY`
 
-The Pages Function now requests signed playback JWTs and checks the student's `platform_users.profile_data.enrolledCourseIds` before issuing a 15-minute token. New assets use signed playback policy. Verify this against a real enrolled and a non-enrolled test account before production use.
+The Pages Function now requests signed playback JWTs and checks the student's `platform_users.profile_data.enrolledCourseIds` before issuing a 6-hour token. New assets use signed playback policy. Verify this against a real enrolled and a non-enrolled test account before production use.
 
 ## 3. Configure API routing
 
