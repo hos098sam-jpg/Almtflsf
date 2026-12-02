@@ -53,6 +53,7 @@ export async function uploadVideoDirectlyToMux(
     headers: initHeaders,
     body: JSON.stringify({
       title: videoTitle || file.name.replace(/\.[^/.]+$/, ''),
+      courseId,
       fileName: file.name,
       fileSize: totalBytes,
     }),
