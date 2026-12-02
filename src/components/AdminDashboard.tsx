@@ -3791,11 +3791,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={handleCreateMuxSigningKey}
-              disabled={isCreatingMuxSigningKey}
+              disabled={isCreatingMuxSigningKey || Boolean(muxSigningKeyResult)}
               className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black text-xs flex items-center gap-2"
             >
               {isCreatingMuxSigningKey ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
-              {isCreatingMuxSigningKey ? 'جارٍ إنشاء المفتاح...' : 'إنشاء مفتاح توقيع Mux'}
+              {isCreatingMuxSigningKey ? 'جارٍ إنشاء المفتاح...' : muxSigningKeyResult ? 'تم إنشاء المفتاح — انسخ القيم أعلاه' : 'إنشاء مفتاح توقيع Mux'}
             </button>
             {muxSigningKeyResult && (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
