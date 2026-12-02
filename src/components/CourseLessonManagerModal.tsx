@@ -513,7 +513,6 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       setGhShardTokensInput('');
       setGhHlsConnected(true);
       setGhHlsSuccessMsg(data.message || 'تم تهيئة الحسابات الثانوية وتفعيل التوزيع التلقائي (Auto-Sharding) بنجاح! 🚀');
-      loadGitHubHlsStatus();
     } catch (err: any) {
       setGhHlsError(err?.message || 'حدث خطأ أثناء تهيئة الحسابات الثانوية.');
     } finally {
@@ -666,7 +665,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           id: 'vid_' + Date.now(),
           title: currentTypedTitle,
           url: playlistUrl,
-          sourceType: 'url',
+          sourceType: 'mux',
           muxAssetId: muxResult.assetId,
           muxPlaybackId: muxResult.playbackId,
           duration: finalDuration,
@@ -1807,7 +1806,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       </button>
                                       <div className="py-3 px-3.5 rounded-xl font-black text-xs border bg-emerald-50 text-emerald-800 border-emerald-200 flex items-center gap-1.5 shrink-0 shadow-sm">
                                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                                        <span>سحابة Mux متصلة وجاهزة 🔒</span>
+                                        <span>Mux متصل وجاهز</span>
                                       </div>
                                     </div>
 
