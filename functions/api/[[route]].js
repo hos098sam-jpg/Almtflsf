@@ -189,7 +189,7 @@ export const onRequest = async (context) => {
       const payload = await response.json();
       if (!response.ok) return muxJson({ success: false, error: 'تعذر قراءة حالة الرفع.' }, 502);
       const uploadCourseId = muxPassthroughCourseId(payload?.data?.new_asset_settings?.passthrough);
-      if (uploadCourseId && uploadCourseId !== courseId) return muxJson({ success: false, error: 'جلسة الرفع لا تخص هذا الكورس.' }, 403);
+      if (!uploadCourseId || uploadCourseId !== courseId) return muxJson({ success: false, error: 'جلسة الرفع لا تخص هذا الكورس.' }, 403);
       const assetId = payload?.data?.asset_id;
       if (!assetId) return muxJson({ success: true, status: payload?.data?.status || 'waiting' });
       const assetResponse = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), { headers: { Authorization: muxAuth() } });
