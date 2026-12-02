@@ -196,6 +196,17 @@ export const onRequest = async (context) => {
     const playbackId = url.searchParams.get('playbackId') || '';
     const courseId = url.searchParams.get('courseId') || '';
     if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
+    // Bind the requested playback ID to the requested course. Without this lookup,
+    // an enrolled student could pair their own courseId with another course's playbackId.
+    const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+    if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
+    const courseData = courseRes.data.catalog_data || {};
+    const playbackBelongsToCourse = (courseData.lessons || []).some((lesson) =>
+      (lesson.videos || []).some((video) =>
+        video.sourceType === 'mux' && video.muxPlaybackId === playbackId
+      )
+    );
+    if (!playbackBelongsToCourse) return muxJson({ success: false, error: 'الفيديو غير مرتبط بهذا الكورس.' }, 403);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
     if (!staff.isStaff) {
       const profile = await serverSupabase.from('platform_users').select('profile_data').eq('auth_uid', auth.user.id).maybeSingle();
@@ -210,13 +221,13 @@ export const onRequest = async (context) => {
       const enc = new TextEncoder();
       const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
       const now = Math.floor(Date.now() / 1000);
-      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 21600, iat: now })));
+      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 3600, iat: now })));
       const unsigned = header + '.' + payload;
       const cleanPem = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
       const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
       const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
       const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
-      return muxJson({ success: true, token: b64url(signature), expiresIn: 21600 });
+      return muxJson({ success: true, token: b64url(signature), expiresIn: 3600 });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
     }
