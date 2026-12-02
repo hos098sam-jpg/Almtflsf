@@ -30,6 +30,7 @@ export interface MuxUploadResult {
 export async function uploadVideoDirectlyToMux(
   file: File,
   videoTitle: string,
+  courseId: string,
   onProgress?: (prog: MuxUploadProgress) => void,
   signal?: AbortSignal
 ): Promise<MuxUploadResult> {
