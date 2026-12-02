@@ -210,13 +210,13 @@ export const onRequest = async (context) => {
       const enc = new TextEncoder();
       const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
       const now = Math.floor(Date.now() / 1000);
-      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 900, iat: now })));
+      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 21600, iat: now })));
       const unsigned = header + '.' + payload;
       const cleanPem = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
       const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
       const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
       const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
-      return muxJson({ success: true, token: b64url(signature), expiresIn: 900 });
+      return muxJson({ success: true, token: b64url(signature), expiresIn: 21600 });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
     }
