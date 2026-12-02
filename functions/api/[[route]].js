@@ -136,50 +136,91 @@ export const onRequest = async (context) => {
     if (!id || !secret) throw new Error('إعدادات Mux غير مكتملة على الخادم.');
     return 'Basic ' + btoa(id + ':' + secret);
   };
+  // Keep the Mux signing private key encrypted in the server-only platform_store row.
+  // MUX_TOKEN_SECRET is already a server secret and is never returned to clients.
+  const muxKeyCryptoKey = async () => {
+    const secret = env.MUX_TOKEN_SECRET;
+    if (!secret) throw new Error('إعدادات Mux غير مكتملة على الخادم.');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('al-motafalsifa:mux-signing-key:v1:' + secret));
+    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  };
+  const encryptMuxPrivateKey = async (privateKey) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await muxKeyCryptoKey();
+    const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(privateKey));
+    const toB64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    return { iv: toB64(iv), ciphertext: toB64(encrypted), version: 1 };
+  };
+  const decryptMuxPrivateKey = async (stored) => {
+    if (!stored?.iv || !stored?.ciphertext || stored?.version !== 1) throw new Error('مفتاح توقيع Mux المحفوظ غير صالح.');
+    const fromB64 = (value) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+    const key = await muxKeyCryptoKey();
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(stored.iv) }, key, fromB64(stored.ciphertext));
+    return new TextDecoder().decode(plain);
+  };
+  const loadMuxSigningKey = async () => {
+    if (env.MUX_SIGNING_KEY_ID && env.MUX_SIGNING_PRIVATE_KEY) {
+      return { keyId: env.MUX_SIGNING_KEY_ID, privateKey: env.MUX_SIGNING_PRIVATE_KEY };
+    }
+    const { data, error } = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
+    if (error || !data?.data?.keyId || !data?.data?.encryptedPrivateKey) return null;
+    const privateKey = await decryptMuxPrivateKey(data.data.encryptedPrivateKey);
+    return { keyId: data.data.keyId, privateKey };
+  };
   const getMuxUser = async () => {
     const { user, error } = await verifyAuthUser(request, publicSupabase);
     if (error || !user) return { user: null, error };
     return { user, error: null };
   };
 
-  // Admin-only provisioning endpoint; disabled after signing secrets are configured.
+  // Admin-only one-click setup: create the Mux signing key and store it encrypted server-side.
   if (path === '/api/mux/signing-key/create' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
     if (!staff.isStaff || staff.role !== 'admin') {
-      return muxJson({ success: false, error: 'إنشاء مفتاح توقيع Mux متاح لمسؤول المنصة فقط.' }, 403);
+      return muxJson({ success: false, error: 'إعداد مفتاح توقيع Mux متاح لمسؤول المنصة فقط.' }, 403);
     }
-    if (env.MUX_SIGNING_KEY_ID || env.MUX_SIGNING_PRIVATE_KEY) {
-      return muxJson({ success: false, error: 'مفاتيح توقيع Mux مضبوطة بالفعل؛ تم تعطيل الإنشاء.' }, 409);
-    }
-    const tokenId = env.MUX_SYSTEM_TOKEN_ID || env.MUX_TOKEN_ID;
-    const tokenSecret = env.MUX_SYSTEM_TOKEN_SECRET || env.MUX_TOKEN_SECRET;
-    if (!tokenId || !tokenSecret) return muxJson({ success: false, error: 'بيانات وصول Mux غير مكتملة.' }, 503);
     try {
+      const existing = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
+      if (existing.error) throw new Error('تعذر التحقق من إعداد مفتاح Mux المحفوظ.');
+      if (existing.data?.data?.keyId && existing.data?.data?.encryptedPrivateKey) {
+        return muxJson({ success: true, alreadyConfigured: true, message: 'مفتاح Mux محفوظ ومؤمّن بالفعل؛ لا حاجة لإضافة أي أسرار جديدة.' });
+      }
+      if (env.MUX_SIGNING_KEY_ID && env.MUX_SIGNING_PRIVATE_KEY) {
+        const encryptedPrivateKey = await encryptMuxPrivateKey(env.MUX_SIGNING_PRIVATE_KEY);
+        const saved = await serverSupabase.from('platform_store').upsert({
+          key: 'mux_signing_key',
+          data: { keyId: env.MUX_SIGNING_KEY_ID, encryptedPrivateKey, updatedAt: new Date().toISOString() },
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'key' });
+        if (saved.error) throw new Error('تعذر حفظ مفتاح Mux المشفر في قاعدة البيانات.');
+        return muxJson({ success: true, message: 'تم تأمين مفتاح تشغيل Mux داخل قاعدة البيانات.' });
+      }
+      const tokenId = env.MUX_SYSTEM_TOKEN_ID || env.MUX_TOKEN_ID;
+      const tokenSecret = env.MUX_SYSTEM_TOKEN_SECRET || env.MUX_TOKEN_SECRET;
+      if (!tokenId || !tokenSecret) return muxJson({ success: false, error: 'بيانات وصول Mux غير موجودة على الخادم.' }, 503);
       const response = await fetch('https://api.mux.com/system/v1/signing-keys', {
         method: 'POST',
-        headers: {
-          Authorization: 'Basic ' + btoa(tokenId + ':' + tokenSecret),
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
+        headers: { Authorization: 'Basic ' + btoa(tokenId + ':' + tokenSecret), Accept: 'application/json' },
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result?.data?.id || !result?.data?.private_key) {
         const message = response.status === 403
-          ? 'صلاحية System Write غير مفعلة في مفتاح وصول Mux. يلزم Access Token بصلاحية System Write.'
+          ? 'مفتاح وصول Mux الحالي لا يملك صلاحية System Write؛ لا يمكن إنشاء مفتاح التشغيل تلقائياً. لا تضف أي مفاتيح جديدة الآن.'
           : 'فشل إنشاء مفتاح توقيع Mux من واجهة Mux API.';
         return muxJson({ success: false, error: message }, response.status === 403 ? 403 : 502);
       }
-      return muxJson({
-        success: true,
-        signingKeyId: result.data.id,
-        signingPrivateKey: result.data.private_key,
-        message: 'انسخ المفتاح الخاص واحفظه في Cloudflare Secrets؛ لا تشاركه مع أي شخص.',
-      });
-    } catch {
-      return muxJson({ success: false, error: 'تعذر الاتصال بخدمة Mux لإنشاء مفتاح التوقيع.' }, 502);
+      const encryptedPrivateKey = await encryptMuxPrivateKey(result.data.private_key);
+      const saved = await serverSupabase.from('platform_store').upsert({
+        key: 'mux_signing_key',
+        data: { keyId: result.data.id, encryptedPrivateKey, updatedAt: new Date().toISOString() },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'key' });
+      if (saved.error) throw new Error('تم إنشاء المفتاح لدى Mux لكن تعذر حفظه مشفراً في قاعدة البيانات. لا تنشئ مفتاحاً آخر؛ راجع صلاحية الكتابة في platform_store.');
+      return muxJson({ success: true, message: 'تم إنشاء مفتاح Mux وحفظه مشفراً داخل قاعدة البيانات. لا يلزم إضافة أسرار جديدة في Cloudflare.' });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر إعداد مفتاح توقيع Mux.' }, 500);
     }
   }
 
@@ -289,9 +330,10 @@ export const onRequest = async (context) => {
       if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
     }
     try {
-      const keyId = env.MUX_SIGNING_KEY_ID;
-      const pem = env.MUX_SIGNING_PRIVATE_KEY;
-      if (!keyId || !pem) return muxJson({ success: false, error: 'مفتاح توقيع تشغيل Mux غير مضبوط على الخادم.' }, 503);
+      const signingKey = await loadMuxSigningKey();
+      if (!signingKey) return muxJson({ success: false, error: 'لم يتم إعداد مفتاح تشغيل Mux بعد. افتح لوحة الإدارة واضغط إعداد مفتاح تشغيل Mux.' }, 503);
+      const keyId = signingKey.keyId;
+      const pem = signingKey.privateKey;
       const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
       const enc = new TextEncoder();
       const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
