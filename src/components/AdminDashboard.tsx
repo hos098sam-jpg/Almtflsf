@@ -1242,6 +1242,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="space-y-8 animate-fadeIn pb-16 min-w-0 w-full">
+      {/* Always-visible Mux setup: do not bury the required setup inside Settings. */}
+      <section className="rounded-3xl border-2 border-indigo-200 bg-indigo-50 p-5 sm:p-6 shadow-sm space-y-3" dir="rtl">
+        <div className="flex items-center gap-2 text-indigo-800">
+          <Key className="w-5 h-5" />
+          <h3 className="text-base font-black">تشغيل الفيديوهات المسجلة — إعداد Mux</h3>
+        </div>
+        <p className="text-xs text-slate-700 leading-relaxed">
+          اضغط الزر مرة واحدة. سيستخدم الخادم بيانات Mux الموجودة بالفعل، وينشئ مفتاح التشغيل ويحفظه مشفراً في قاعدة البيانات. لن تحتاج لنسخ مفاتيح أو إضافة أسرار جديدة إلى Cloudflare.
+        </p>
+        <button type="button" onClick={handleCreateMuxSigningKey}
+          disabled={isCreatingMuxSigningKey || Boolean(muxSigningKeyResult)}
+          className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2">
+          {isCreatingMuxSigningKey ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
+          {isCreatingMuxSigningKey ? 'جارٍ إعداد Mux...' : muxSigningKeyResult ? 'تم إعداد مفتاح التشغيل' : 'إعداد تشغيل الفيديوهات الآن'}
+        </button>
+        {muxSigningKeyResult && <p className="text-xs font-bold text-emerald-700">تم حفظ مفتاح التشغيل مشفراً على الخادم.</p>}
+      </section>
       {/* Toast Feedback Notification */}
       {feedbackMsg && (
         <div
@@ -3776,32 +3793,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>حفظ التغييرات</span>
             </button>
           </form>
-
-          {/* Private Mux playback signing key setup */}
-          <div className="pt-8 mt-8 border-t border-slate-200 space-y-4">
-            <div className="flex items-center gap-2 text-indigo-700">
-              <Key className="w-5 h-5" />
-              <h4 className="text-sm font-black text-slate-900">تأمين تشغيل فيديوهات Mux</h4>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              إعداد آمن لمفتاح التشغيل: يتم إنشاؤه عبر Mux ثم حفظه مشفراً داخل قاعدة البيانات، ولا يظهر للمتصفح أو الطلاب.
-              لا تحتاج لإضافة MUX_SIGNING_KEY_ID أو MUX_SIGNING_PRIVATE_KEY في Cloudflare.
-            </p>
-            <button
-              type="button"
-              onClick={handleCreateMuxSigningKey}
-              disabled={isCreatingMuxSigningKey || Boolean(muxSigningKeyResult)}
-              className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black text-xs flex items-center gap-2"
-            >
-              {isCreatingMuxSigningKey ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
-              {isCreatingMuxSigningKey ? 'جارٍ إعداد مفتاح التشغيل...' : muxSigningKeyResult ? 'مفتاح التشغيل محفوظ ومؤمّن' : 'إعداد مفتاح تشغيل Mux تلقائياً'}
-            </button>
-            {muxSigningKeyResult && (
-              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                تم حفظ مفتاح التوقيع مشفراً على الخادم. لا توجد مفاتيح خاصة معروضة في لوحة الإدارة.
-              </p>
-            )}
-          </div>
 
           {/* Platform Clean & Reset Controls */}
             <div className="pt-8 mt-8 border-t border-slate-200 space-y-4">
