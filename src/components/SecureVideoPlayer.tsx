@@ -1821,12 +1821,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           const muxHeaders = await getClientAuthHeaders();
           const tokenResponse = await fetch(`/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`, { headers: muxHeaders });
           const tokenData = await tokenResponse.json().catch(() => ({}));
-          if (!tokenResponse.ok || !tokenData?.token) {
+          if (!tokenResponse.ok || (!tokenData?.token && !tokenData?.publicPlayback)) {
             setLoading(false);
             setError(tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
             return;
           }
-          muxPlaybackToken = tokenData.token;
+          // Signed playback adds a JWT; public playback is allowed only after
+          // the server has verified the student's enrollment above.
+          muxPlaybackToken = tokenData.token || '';
         }
         if (isProtectedPlatformHls) {
           const initial = await fetchSignedVideoUrl(activePlayableSource);
