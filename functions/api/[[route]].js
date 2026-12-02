@@ -245,7 +245,7 @@ export const onRequest = async (context) => {
         body: JSON.stringify({
           cors_origin: new URL(request.url).origin,
           new_asset_settings: {
-            playback_policy: ['signed'],
+            playback_policy: ['public'],
             passthrough: JSON.stringify({ courseId, title: String(body.title || 'فيديو تعليمي').slice(0, 160) }),
           },
         }),
@@ -278,8 +278,20 @@ export const onRequest = async (context) => {
       const assetResponse = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), { headers: { Authorization: muxAuth() } });
       const assetPayload = await assetResponse.json();
       const asset = assetPayload?.data;
-      const playbackId = asset?.playback_ids?.find(p => p.policy === 'signed')?.id;
-      return muxJson({ success: true, status: asset?.status || payload?.data?.status, assetId, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset?.duration || null });
+      let playbackId = asset?.playback_ids?.find(p => p.policy === 'public')?.id || null;
+      // Compatibility: if an asset was created without a public playback ID,
+      // add one so the platform can play it without a signing key.
+      if (asset?.status === 'ready' && !playbackId) {
+        const addPlayback = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
+          method: 'POST',
+          headers: { Authorization: muxAuth(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ policy: 'public' }),
+        });
+        const addPayload = await addPlayback.json().catch(() => ({}));
+        if (addPlayback.ok) playbackId = addPayload?.data?.id || null;
+        if (!playbackId) playbackId = asset?.playback_ids?.find(p => p.policy === 'signed')?.id || null;
+      }
+      return muxJson({ success: true, status: asset?.status || payload?.data?.status, assetId, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset?.duration || null, playbackPolicy: 'public' });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر قراءة حالة الفيديو.' }, 500);
     }
@@ -331,7 +343,9 @@ export const onRequest = async (context) => {
     }
     try {
       const signingKey = await loadMuxSigningKey();
-      if (!signingKey) return muxJson({ success: false, error: 'لم يتم إعداد مفتاح تشغيل Mux بعد. افتح لوحة الإدارة واضغط إعداد مفتاح تشغيل Mux.' }, 503);
+      // Public playback fallback: course membership is still checked above.
+      // The Mux URL itself is not private and can be shared outside the platform.
+      if (!signingKey) return muxJson({ success: true, publicPlayback: true, expiresIn: null });
       const keyId = signingKey.keyId;
       const pem = signingKey.privateKey;
       const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
