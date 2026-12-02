@@ -26,12 +26,34 @@ async function isUserStaff(supabaseAdmin, authUid, email) {
     }
   } catch {}
 
-  const cleanEmail = (email || '').trim().toLowerCase();
-  if (['hos098sam@gmail.com', 'ho1029ssam@gmail.com', 'almtflsft@gmail.com'].includes(cleanEmail)) {
-    return { isStaff: true, role: cleanEmail === 'almtflsft@gmail.com' ? 'teacher' : 'admin' };
-  }
-
+  // Staff access must come only from the active platform_users record.
+  // Email-based fallbacks are deliberately not accepted by privileged APIs.
   return { isStaff: false, role: 'student' };
+}
+
+async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId) {
+  const courseRes = await supabaseAdmin.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+  if (courseRes.error || !courseRes.data) return { ok: false, status: 404, error: 'الكورس غير موجود.' };
+  if (role === 'admin') return { ok: true, courseData: courseRes.data.catalog_data || {} };
+
+  const staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').eq('auth_uid', authUid).maybeSingle();
+  const courseData = courseRes.data.catalog_data || {};
+  const ownerId = String(courseData.instructorId || courseData.teacherId || courseData.instructor_id || '');
+  const allowedIds = [authUid, staffRes.data?.id].filter(Boolean).map(String);
+  if (role !== 'teacher' || !allowedIds.includes(ownerId)) {
+    return { ok: false, status: 403, error: 'لا يمكنك إدارة فيديوهات كورس لا تملكه.' };
+  }
+  return { ok: true, courseData };
+}
+
+function muxPassthroughCourseId(value) {
+  if (!value) return '';
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return String(parsed?.courseId || '');
+  } catch {
+    return '';
+  }
 }
 
 export const onRequest = async (context) => {
@@ -129,9 +151,9 @@ export const onRequest = async (context) => {
       const body = await request.json();
       const courseId = String(body.courseId || '').trim();
       if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
-      if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
-      const courseData = courseRes.data.catalog_data || {};
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+      if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
+      const courseData = managedCourse.courseData;
       const videoCount = (courseData.lessons || []).reduce((n, lesson) => n + (lesson.videos || []).length, 0);
       if (videoCount >= 3) return muxJson({ success: false, error: 'وصل الكورس للحد الأقصى: 3 فيديوهات مسجلة.' }, 409);
       const muxResponse = await fetch('https://api.mux.com/video/v1/uploads', {
@@ -158,10 +180,16 @@ export const onRequest = async (context) => {
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    const courseId = url.searchParams.get('courseId') || '';
+    if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+    if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
       const response = await fetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]), { headers: { Authorization: muxAuth() } });
       const payload = await response.json();
       if (!response.ok) return muxJson({ success: false, error: 'تعذر قراءة حالة الرفع.' }, 502);
+      const uploadCourseId = muxPassthroughCourseId(payload?.data?.new_asset_settings?.passthrough);
+      if (uploadCourseId && uploadCourseId !== courseId) return muxJson({ success: false, error: 'جلسة الرفع لا تخص هذا الكورس.' }, 403);
       const assetId = payload?.data?.asset_id;
       if (!assetId) return muxJson({ success: true, status: payload?.data?.status || 'waiting' });
       const assetResponse = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), { headers: { Authorization: muxAuth() } });
@@ -179,11 +207,16 @@ export const onRequest = async (context) => {
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    const courseId = url.searchParams.get('courseId') || '';
+    if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+    if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
       const response = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(muxAssetMatch[1]), { headers: { Authorization: muxAuth() } });
       const payload = await response.json();
       if (!response.ok || !payload?.data) return muxJson({ success: false, error: 'الفيديو غير موجود.' }, 404);
       const asset = payload.data;
+      if (muxPassthroughCourseId(asset.passthrough) !== courseId) return muxJson({ success: false, error: 'الفيديو لا يخص هذا الكورس.' }, 403);
       const playbackId = asset.playback_ids?.find(p => p.policy === 'signed')?.id;
       return muxJson({ success: true, id: asset.id, status: asset.status, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset.duration || null });
     } catch (err) {
