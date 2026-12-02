@@ -103,6 +103,125 @@ export const onRequest = async (context) => {
     });
   }
 
+
+  // Mux API for Cloudflare Pages: all credentials stay in server-side secrets.
+  const muxJson = (data, status = 200) => new Response(JSON.stringify(data), {
+    status, headers: { 'Content-Type': 'application/json', ...corsHeaders },
+  });
+  const muxAuth = () => {
+    const id = env.MUX_TOKEN_ID;
+    const secret = env.MUX_TOKEN_SECRET;
+    if (!id || !secret) throw new Error('إعدادات Mux غير مكتملة على الخادم.');
+    return 'Basic ' + btoa(id + ':' + secret);
+  };
+  const getMuxUser = async () => {
+    const { user, error } = await verifyAuthUser(request, publicSupabase);
+    if (error || !user) return { user: null, error };
+    return { user, error: null };
+  };
+  const muxPath = path;
+  if (muxPath === '/api/mux/upload/init' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح برفع فيديوهات الكورسات.' }, 403);
+    try {
+      const body = await request.json();
+      const courseId = String(body.courseId || '').trim();
+      if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
+      const courseData = courseRes.data.catalog_data || {};
+      const videoCount = (courseData.lessons || []).reduce((n, lesson) => n + (lesson.videos || []).length, 0);
+      if (videoCount >= 3) return muxJson({ success: false, error: 'وصل الكورس للحد الأقصى: 3 فيديوهات مسجلة.' }, 409);
+      const muxResponse = await fetch('https://api.mux.com/video/v1/uploads', {
+        method: 'POST',
+        headers: { Authorization: muxAuth(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cors_origin: new URL(request.url).origin,
+          new_asset_settings: {
+            playback_policy: ['signed'],
+            passthrough: JSON.stringify({ courseId, title: String(body.title || 'فيديو تعليمي').slice(0, 160) }),
+          },
+        }),
+      });
+      const muxData = await muxResponse.json();
+      if (!muxResponse.ok || !muxData?.data?.url) return muxJson({ success: false, error: muxData?.error?.messages?.[0] || 'فشل إنشاء رابط الرفع على Mux.' }, 502);
+      return muxJson({ success: true, uploadId: muxData.data.id, uploadUrl: muxData.data.url, assetId: muxData.data.asset_id || null });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر بدء رفع الفيديو.' }, 500);
+    }
+  }
+  const muxUploadStatusMatch = muxPath.match(/^\/api\/mux\/upload\/([^/]+)\/status$/);
+  if (muxUploadStatusMatch && request.method === 'GET') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    try {
+      const response = await fetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]), { headers: { Authorization: muxAuth() } });
+      const payload = await response.json();
+      if (!response.ok) return muxJson({ success: false, error: 'تعذر قراءة حالة الرفع.' }, 502);
+      const assetId = payload?.data?.asset_id;
+      if (!assetId) return muxJson({ success: true, status: payload?.data?.status || 'waiting' });
+      const assetResponse = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), { headers: { Authorization: muxAuth() } });
+      const assetPayload = await assetResponse.json();
+      const asset = assetPayload?.data;
+      const playbackId = asset?.playback_ids?.find(p => p.policy === 'signed')?.id;
+      return muxJson({ success: true, status: asset?.status || payload?.data?.status, assetId, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset?.duration || null });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر قراءة حالة الفيديو.' }, 500);
+    }
+  }
+  const muxAssetMatch = muxPath.match(/^\/api\/mux\/asset\/([^/]+)$/);
+  if (muxAssetMatch && request.method === 'GET') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    try {
+      const response = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(muxAssetMatch[1]), { headers: { Authorization: muxAuth() } });
+      const payload = await response.json();
+      if (!response.ok || !payload?.data) return muxJson({ success: false, error: 'الفيديو غير موجود.' }, 404);
+      const asset = payload.data;
+      const playbackId = asset.playback_ids?.find(p => p.policy === 'signed')?.id;
+      return muxJson({ success: true, id: asset.id, status: asset.status, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset.duration || null });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر جلب بيانات الفيديو.' }, 500);
+    }
+  }
+  if (muxPath === '/api/mux/playback-token' && request.method === 'GET') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const playbackId = url.searchParams.get('playbackId') || '';
+    const courseId = url.searchParams.get('courseId') || '';
+    if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff) {
+      const profile = await serverSupabase.from('platform_users').select('profile_data').eq('auth_uid', auth.user.id).maybeSingle();
+      const enrolled = profile.data?.profile_data?.enrolledCourseIds || [];
+      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
+    }
+    try {
+      const keyId = env.MUX_SIGNING_KEY_ID;
+      const pem = env.MUX_SIGNING_PRIVATE_KEY;
+      if (!keyId || !pem) return muxJson({ success: false, error: 'مفتاح توقيع تشغيل Mux غير مضبوط على الخادم.' }, 503);
+      const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+      const enc = new TextEncoder();
+      const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
+      const now = Math.floor(Date.now() / 1000);
+      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 900, iat: now })));
+      const unsigned = header + '.' + payload;
+      const cleanPem = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+      const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
+      const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
+      return muxJson({ success: true, token: b64url(signature), expiresIn: 900 });
+    } catch (err) {
+      return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
+    }
+  }
+
   // 3. Platform Data (Enforces RLS & Role Separation + Strips Exam Answer Keys for Students)
   if (path.includes('/api/platform-data') || path === '/api/platform-data') {
     try {
