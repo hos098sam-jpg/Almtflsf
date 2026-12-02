@@ -224,6 +224,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [sbAuthEmail, setSbAuthEmail] = useState<string>(() => currentUser?.email || 'ho1029ssam@gmail.com');
   const [sbAuthPassword, setSbAuthPassword] = useState<string>('');
   const [isConnectingSbAuth, setIsConnectingSbAuth] = useState<boolean>(false);
+  const [isCreatingMuxSigningKey, setIsCreatingMuxSigningKey] = useState(false);
+  const [muxSigningKeyResult, setMuxSigningKeyResult] = useState<{ signingKeyId: string; signingPrivateKey: string } | null>(null);
   const [pendingDangerConfirm, setPendingDangerConfirm] = useState<
     'clear_sb' | 'clear_cache' | 'clear_courses' | 'clear_students' | 'clear_all' | null
   >(null);
@@ -301,6 +303,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showFeedback(err?.message || 'حدث خطأ أثناء الاتصال بـ Supabase Auth.', 'error');
     } finally {
       setIsConnectingSbAuth(false);
+    }
+  };
+
+  const handleCreateMuxSigningKey = async () => {
+    if (!window.confirm('سيتم إنشاء مفتاح توقيع خاص لتشغيل فيديوهات Mux. احتفظ بالمفتاح الخاص في Cloudflare Secrets ولا تشاركه. متابعة؟')) return;
+    setIsCreatingMuxSigningKey(true);
+    setMuxSigningKeyResult(null);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const response = await fetch('/api/mux/signing-key/create', { method: 'POST', headers });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) {
+        showFeedback(data.error || 'تعذر إنشاء مفتاح توقيع Mux.', 'error');
+      } else {
+        setMuxSigningKeyResult({ signingKeyId: data.signingKeyId, signingPrivateKey: data.signingPrivateKey });
+        showFeedback('تم إنشاء مفتاح التوقيع. انسخ القيم واحفظها في Cloudflare Secrets فوراً.');
+      }
+    } catch (error: any) {
+      showFeedback(error?.message || 'حدث خطأ أثناء إنشاء مفتاح التوقيع.', 'error');
+    } finally {
+      setIsCreatingMuxSigningKey(false);
     }
   };
 
@@ -3754,6 +3777,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>حفظ التغييرات</span>
             </button>
           </form>
+
+          {/* Private Mux playback signing key setup */}
+          <div className="pt-8 mt-8 border-t border-slate-200 space-y-4">
+            <div className="flex items-center gap-2 text-indigo-700">
+              <Key className="w-5 h-5" />
+              <h4 className="text-sm font-black text-slate-900">تأمين تشغيل فيديوهات Mux</h4>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              ينشئ مفتاح توقيع خاصاً لتشغيل الفيديوهات للمشتركين فقط. يتطلب Access Token في Mux بصلاحية System Write.
+              لا تشارك المفتاح الخاص مع أي شخص.
+            </p>
+            <button
+              type="button"
+              onClick={handleCreateMuxSigningKey}
+              disabled={isCreatingMuxSigningKey}
+              className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black text-xs flex items-center gap-2"
+            >
+              {isCreatingMuxSigningKey ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
+              {isCreatingMuxSigningKey ? 'جارٍ إنشاء المفتاح...' : 'إنشاء مفتاح توقيع Mux'}
+            </button>
+            {muxSigningKeyResult && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
+                <p className="text-xs font-black text-amber-900">انسخ القيم التالية إلى Cloudflare Pages → Settings → Variables and Secrets (Production):</p>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700">MUX_SIGNING_KEY_ID</label>
+                  <textarea readOnly value={muxSigningKeyResult.signingKeyId} className="w-full p-3 rounded-xl border border-amber-200 bg-white text-xs font-mono" dir="ltr" rows={2} />
+                  <button type="button" onClick={() => navigator.clipboard?.writeText(muxSigningKeyResult.signingKeyId)} className="px-3 py-2 rounded-lg bg-white border border-amber-200 text-xs font-bold">نسخ Key ID</button>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700">MUX_SIGNING_PRIVATE_KEY</label>
+                  <textarea readOnly value={muxSigningKeyResult.signingPrivateKey} className="w-full p-3 rounded-xl border border-amber-200 bg-white text-[10px] font-mono" dir="ltr" rows={5} />
+                  <button type="button" onClick={() => navigator.clipboard?.writeText(muxSigningKeyResult.signingPrivateKey)} className="px-3 py-2 rounded-lg bg-white border border-amber-200 text-xs font-bold">نسخ Private Key</button>
+                </div>
+                <p className="text-[11px] text-rose-700 font-bold">مهم: المفتاح الخاص يظهر هنا مرة واحدة فقط. بعد حفظ السرّين في Cloudflare، أخبرني لأحذف أداة الإنشاء المؤقتة من المنصة.</p>
+              </div>
+            )}
+          </div>
 
           {/* Platform Clean & Reset Controls */}
             <div className="pt-8 mt-8 border-t border-slate-200 space-y-4">
