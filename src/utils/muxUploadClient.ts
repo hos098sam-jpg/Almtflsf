@@ -130,7 +130,7 @@ export async function uploadVideoDirectlyToMux(
     await new Promise((r) => setTimeout(r, 2000));
 
     const statusHeaders = await getClientAuthHeaders();
-    const statusRes = await fetch(`/api/mux/upload/${encodeURIComponent(uploadId)}/status`, {
+    const statusRes = await fetch(`/api/mux/upload/${encodeURIComponent(uploadId)}/status?courseId=${encodeURIComponent(courseId)}`, {
       headers: statusHeaders,
       signal,
     });
@@ -160,7 +160,7 @@ export async function uploadVideoDirectlyToMux(
     } else if (assetId) {
       // Check asset directly one more time
       const assetHeaders = await getClientAuthHeaders();
-      const assetRes = await fetch(`/api/mux/asset/${encodeURIComponent(assetId)}`, {
+      const assetRes = await fetch(`/api/mux/asset/${encodeURIComponent(assetId)}?courseId=${encodeURIComponent(courseId)}`, {
         headers: assetHeaders,
       });
       const assetData = await assetRes.json().catch(() => ({}));
