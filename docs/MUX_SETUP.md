@@ -4,10 +4,9 @@ This branch makes the course upload UI use Mux only, removes the GitHub Vault br
 
 ## Important deployment facts
 
-- The Mux upload endpoints currently live in `src/server/apiApp.ts` and are mounted by the Node/Express entry point `server.ts`.
-- Cloudflare Pages currently runs `functions/api/[[route]].js`; that file does **not** implement `/api/mux/upload/init`, `/api/mux/upload/:id/status`, or `/api/mux/asset/:id`.
-- Therefore, the Mux upload flow will return 404 on a Pages-only deployment until the Express API is deployed to a Node host and the frontend `/api/mux/*` requests are routed to it, or the Mux endpoints are ported to Cloudflare Pages Functions.
-- Do not assume a successful Vite build means the Mux API is live.
+- Mux upload/status/asset endpoints and the signed playback-token endpoint have now been added to `functions/api/[[route]].js` for Cloudflare Pages.
+- The existing Express endpoints in `src/server/apiApp.ts` remain for Node deployments; the Pages frontend uses the Pages Functions routes.
+- Configure the four Mux secrets in the Cloudflare Pages Production environment before testing. A successful Vite build alone does not prove Mux credentials or playback authorization are configured.
 
 ## 1. Rotate the exposed Mux API token
 
@@ -30,7 +29,7 @@ For protected playback, create a separate Mux URL Signing Key and securely store
 - `MUX_SIGNING_KEY_ID`
 - `MUX_SIGNING_PRIVATE_KEY`
 
-The current branch does **not yet issue signed playback JWTs or verify a student's course subscription before issuing them**. Do not treat the current Mux playback URLs as subscription-protected until that backend work is completed. The next backend step is to change new assets to signed playback policy and add an authenticated playback-token endpoint that checks the student's active enrollment before returning a short-lived token.
+The Pages Function now requests signed playback JWTs and checks the student's `platform_users.profile_data.enrolledCourseIds` before issuing a 15-minute token. New assets use signed playback policy. Verify this against a real enrolled and a non-enrolled test account before production use.
 
 ## 3. Configure API routing
 
@@ -39,14 +38,14 @@ Choose one deployment model:
 ### Option A — Node/Express API host
 Deploy `server.ts` to a Node-compatible host. Route `/api/mux/*` from the public site to that API host, preserving Authorization headers. Verify that `GET /api/health` and the Mux routes are reachable through the public domain.
 
-### Option B — Cloudflare Pages Functions
-Port the Mux routes from `src/server/apiApp.ts` into Cloudflare Pages Functions. Use the Web Crypto API for JWT signing and bind secrets as runtime secrets. Do not expose Mux credentials or the signing private key to browser code.
+### Cloudflare Pages (implemented in this branch)
+The Mux endpoints are implemented in `functions/api/[[route]].js` using the Web Crypto API for RS256 playback JWT signing. Add the four server-only secrets listed above to Cloudflare Pages → Settings → Variables and Secrets → Production. Never expose them as `VITE_*` variables.
 
 ## 4. Course limits
 
 - Maximum 3 recorded videos per course (counted across all lessons).
-- The teacher UI rejects another upload/addition once the limit is reached.
-- This is currently a UI-level guard; add an authoritative server/database validation before considering the limit tamper-proof.
+- The teacher UI and the Pages upload-init endpoint both reject a fourth recorded video by counting videos across all course lessons.
+- The server check reads the current course row; simultaneous uploads should still be tested because this check is not an atomic database reservation.
 - The requested maximum of 2 live sessions per course is not implemented by this Mux branch; live classes are a separate 100ms integration.
 
 ## 5. Storage cleanup
@@ -61,7 +60,7 @@ Port the Mux routes from `src/server/apiApp.ts` into Cloudflare Pages Functions.
 
 Before merging:
 1. Revoke the old exposed Mux API token and add the replacement secrets to the actual Node API runtime.
-2. Confirm the public site's `/api/mux/*` routes reach the Node API.
+2. Confirm the public site's `/api/mux/*` routes reach the Cloudflare Pages Functions.
 3. Upload one test MP4 as a teacher and verify the asset becomes ready.
 4. Confirm a fourth recorded video is blocked across all lessons in one course.
 5. Implement and test signed playback plus enrollment checks; verify a non-enrolled student is denied.
