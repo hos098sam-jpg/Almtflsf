@@ -29,7 +29,7 @@ For protected playback, create a separate Mux URL Signing Key and securely store
 - `MUX_SIGNING_KEY_ID`
 - `MUX_SIGNING_PRIVATE_KEY`
 
-The Pages Function now requests signed playback JWTs and checks the student's `platform_users.profile_data.enrolledCourseIds` before issuing a 6-hour token. New assets use signed playback policy. Verify this against a real enrolled and a non-enrolled test account before production use.
+The Pages Function requests signed playback JWTs and checks that the playback ID is stored under the requested course before issuing a 1-hour token. Student access is checked against `platform_users.profile_data.enrolledCourseIds`. Teacher upload status and asset lookups also require the owning course context. New assets use signed playback policy. Verify this against a real enrolled and a non-enrolled test account before production use.
 
 ## 3. Configure API routing
 
@@ -65,3 +65,5 @@ Before merging:
 4. Confirm a fourth recorded video is blocked across all lessons in one course.
 5. Implement and test signed playback plus enrollment checks; verify a non-enrolled student is denied.
 6. Confirm old lesson videos still play before removing the legacy GitHub HLS server code.
+7. Verify each teacher can only initialize uploads and inspect upload/asset status for courses where `catalog_data.instructorId` (or the supported teacher ID field) matches their platform user ID.
+8. Run the full `npm test` suite and an end-to-end upload/playback test with real test accounts.
