@@ -2,14 +2,16 @@ import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
 
-// Mux permanent credentials from dashboard.mux.com
-const MUX_TOKEN_ID = process.env.MUX_TOKEN_ID || '69877ba9-cdb6-417e-8b7d-9ae8b0ddec99';
-const MUX_TOKEN_SECRET = process.env.MUX_TOKEN_SECRET || 'U0z0j2c8kHAkVNns3EbwyYCbvALOYt64c9ygFnaJz9UT3L5cjY+NwIPEf/+CwYHnu0660ahtCkP';
-
+// Mux credentials must be supplied by the server runtime. Never commit credentials.
 const MUX_API_BASE = 'https://api.mux.com/video/v1';
 
 function getMuxAuthHeader(): string {
-  const auth = Buffer.from(`${MUX_TOKEN_ID}:${MUX_TOKEN_SECRET}`).toString('base64');
+  const tokenId = process.env.MUX_TOKEN_ID?.trim();
+  const tokenSecret = process.env.MUX_TOKEN_SECRET?.trim();
+  if (!tokenId || !tokenSecret) {
+    throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID و MUX_TOKEN_SECRET إلى أسرار الخادم.');
+  }
+  const auth = Buffer.from(`${tokenId}:${tokenSecret}`).toString('base64');
   return `Basic ${auth}`;
 }
 
