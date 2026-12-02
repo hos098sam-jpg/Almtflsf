@@ -260,7 +260,7 @@ export const onRequest = async (context) => {
       const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
       const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
       const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
-      return muxJson({ success: true, token: b64url(signature), expiresIn: 3600 });
+      return muxJson({ success: true, token: unsigned + '.' + b64url(signature), expiresIn: 3600 });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
     }
