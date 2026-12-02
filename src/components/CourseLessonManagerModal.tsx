@@ -30,7 +30,6 @@ import {
 import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion } from '../types';
 import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
-import { isSupabaseConfigured, getSupabaseClient } from '../lib/supabase';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import {
   uploadVideoToVcdn,
@@ -49,7 +48,6 @@ import {
   type OneDriveAccountInfo,
 } from '../utils/oneDriveUploadClient';
 import { isOneDriveUrl, normalizeOneDriveUrl } from '../utils/mediaUtils';
-import { uploadVideoDirectlyToVault } from '../utils/githubVaultClient';
 import { uploadVideoDirectlyToMux } from '../utils/muxUploadClient';
 import { getClientAuthHeaders } from '../utils/authToken';
 
@@ -248,6 +246,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleDirectUploadToOneDrive = async (file: File, targetType: 'video' | 'pdf' = 'video') => {
     if (!file) return;
+    const isVideoTarget = () => targetType === 'video';
+    if (isVideoTarget()) {
+      setOneDriveError('رفع فيديوهات الكورسات يتم عبر Mux فقط. استخدم زر رفع الفيديو داخل الدرس.');
+      return;
+    }
     setOneDriveError(null);
     setOneDriveSuccessMsg(null);
 
@@ -515,7 +518,6 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       setGhShardTokensInput('');
       setGhHlsConnected(true);
       setGhHlsSuccessMsg(data.message || 'تم تهيئة الحسابات الثانوية وتفعيل التوزيع التلقائي (Auto-Sharding) بنجاح! 🚀');
-      loadGitHubHlsStatus();
     } catch (err: any) {
       setGhHlsError(err?.message || 'حدث خطأ أثناء تهيئة الحسابات الثانوية.');
     } finally {
@@ -583,6 +585,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleUploadToGitHubHls = async (file: File) => {
     if (!file) return;
+    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
+    if (courseVideoCount >= 3) {
+      setGhHlsError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
+      return;
+    }
     setGhHlsError(null);
     setGhHlsSuccessMsg(null);
 
@@ -628,70 +635,25 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         statusText: `جاري قراءة وتجهيز الفيديو (${totalMB} MB)...`,
       });
 
-      let playlistUrl = '';
-      try {
-        const muxResult = await uploadVideoDirectlyToMux(
-          file,
-          manualTitle,
-          (prog) => {
-            setGhHlsProgress({
-              percentage: prog.percentage,
-              uploadedMB: prog.uploadedMB,
-              totalMB: prog.totalMB,
-              speedMBps: prog.speedMBps,
-              statusText: prog.statusText,
-            });
-          }
-        );
-        playlistUrl = muxResult.videoUrl;
-      } catch (muxErr: any) {
-        console.warn('Mux direct upload notice, attempting server vault fallback:', muxErr);
-        try {
-          const vaultResult = await uploadVideoDirectlyToVault(
-            file,
-            manualTitle,
-            (prog) => {
-              setGhHlsProgress({
-                percentage: prog.percentage,
-                uploadedMB: prog.uploadedMB,
-                totalMB: prog.totalMB,
-                speedMBps: prog.speedMBps,
-                statusText: prog.statusText,
-              });
-            }
-          );
-          playlistUrl = vaultResult.videoUrl;
-        } catch (vaultErr: any) {
-          console.warn('Server vault upload notice, attempting Supabase Storage fallback:', vaultErr);
-          const sb = isSupabaseConfigured() ? getSupabaseClient() : null;
-          if (!sb) {
-            throw new Error(vaultErr?.message || 'تعذر رفع الفيديو: يرجى التأكد من اتصال خادم الرفع أو تفعيل Supabase Storage.');
-          }
-          const safeExt = (file.name.split('.').pop() || 'mp4').replace(/[^a-zA-Z0-9]/g, '') || 'mp4';
-          const filePath = `courses/${course.id}/videos/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-          setGhHlsProgress({
-            percentage: 25,
-            uploadedMB: '0.0',
-            totalMB,
-            speedMBps: '0.0',
-            statusText: `جاري رفع الفيديو إلى مخزن Supabase السحابي (${totalMB} MB)...`,
-          });
-          const { error: uploadErr } = await sb.storage
-            .from('course-media')
-            .upload(filePath, file, {
-              contentType: file.type || 'video/mp4',
-              upsert: true,
-            });
-          if (uploadErr) {
-            throw new Error(uploadErr.message || 'تعذر رفع الفيديو إلى مخزن Supabase.');
-          }
-          const { data: pubData } = sb.storage.from('course-media').getPublicUrl(filePath);
-          playlistUrl = pubData?.publicUrl || '';
-          if (!playlistUrl) {
-            throw new Error('تم رفع الملف لكن تعذر الحصول على رابط التشغيل من Supabase.');
-          }
-        }
+      if (lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0) >= 3) {
+        throw new Error('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط.');
       }
+
+      const muxResult = await uploadVideoDirectlyToMux(
+        file,
+        manualTitle,
+        course.id,
+        (prog) => {
+          setGhHlsProgress({
+            percentage: prog.percentage,
+            uploadedMB: prog.uploadedMB,
+            totalMB: prog.totalMB,
+            speedMBps: prog.speedMBps,
+            statusText: prog.statusText,
+          });
+        }
+      );
+      const playlistUrl = muxResult.videoUrl;
 
       setIsUploadingGhHls(false);
       setGhHlsProgress(null);
@@ -709,7 +671,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           id: 'vid_' + Date.now(),
           title: currentTypedTitle,
           url: playlistUrl,
-          sourceType: 'url',
+          sourceType: 'mux',
+          muxAssetId: muxResult.assetId,
+          muxPlaybackId: muxResult.playbackId,
           duration: finalDuration,
           description: videoDesc.trim(),
           order: nextOrder,
@@ -1159,6 +1123,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     e.preventDefault();
     const currentLesson = lessons.find((l) => l.id === lessonId);
     const nextIdx = (currentLesson?.videos?.length || 0) + 1;
+    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
+    const isReplacingExisting = (currentLesson?.videos || []).some((video) => video.url === videoUrl.trim());
+    if (courseVideoCount >= 3 && !isReplacingExisting) {
+      setVcdnUploadError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
+      return;
+    }
     const effectiveVideoTitle =
       videoTitle.trim() || `الجزء ${nextIdx} - ${currentLesson?.title || 'فيديو الشرح'}`;
 
@@ -1783,125 +1753,47 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 />
                               </div>
 
-                              {/* Clean 2-Button Video Source Selector: Upload from Device OR Add Video Link */}
+                              {/* Mux-only upload: recorded course videos stay inside the platform player. */}
                               <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
-                                <div className="grid grid-cols-2 gap-2.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setVideoSourceMode('vcdn')}
-                                    className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-2 border transition-all cursor-pointer ${
-                                      videoSourceMode === 'vcdn'
-                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                                    }`}
-                                  >
-                                    <Upload className="w-4 h-4" />
-                                    <span>رفع من على الجهاز</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => setVideoSourceMode('url')}
-                                    className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-2 border transition-all cursor-pointer ${
-                                      videoSourceMode === 'url'
-                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                                    }`}
-                                  >
-                                    <LinkIcon className="w-4 h-4" />
-                                    <span>إضافة رابط</span>
-                                  </button>
+                                <div className="flex items-center gap-2 text-xs font-black text-indigo-900">
+                                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                                  رفع الفيديو إلى Mux — بحد أقصى 3 فيديوهات مسجلة للكورس
                                 </div>
-
-                                {videoSourceMode === 'vcdn' ? (
-                                  <div className="space-y-3 pt-1 animate-fadeIn">
-                                    <input
-                                      ref={ghHlsFileInputRef}
-                                      type="file"
-                                      accept="video/*,.mp4,.mkv,.mov,.webm"
-                                      className="hidden"
-                                      onChange={(e) => {
-                                        const f = e.target.files?.[0];
-                                        if (f) handleUploadToGitHubHls(f);
-                                      }}
-                                    />
-
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={isUploadingGhHls}
-                                        onClick={() => ghHlsFileInputRef.current?.click()}
-                                        className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
-                                      >
-                                        <CloudUpload className="w-4 h-4" />
-                                        <span>
-                                          {isUploadingGhHls
-                                            ? 'جاري رفع وتشفير الفيديو...'
-                                            : '📤 اختر ملف الفيديو من على الجهاز'}
-                                        </span>
-                                      </button>
-                                      <div className="py-3 px-3.5 rounded-xl font-black text-xs border bg-emerald-50 text-emerald-800 border-emerald-200 flex items-center gap-1.5 shrink-0 shadow-sm">
-                                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                                        <span>سحابة Mux متصلة وجاهزة 🔒</span>
-                                      </div>
+                                <input
+                                  ref={ghHlsFileInputRef}
+                                  type="file"
+                                  accept="video/*,.mp4,.mkv,.mov,.webm"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadToGitHubHls(f);
+                                    e.currentTarget.value = '';
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isUploadingGhHls || lessons.reduce((n, item) => n + (item.videos?.length || 0), 0) >= 3}
+                                  onClick={() => ghHlsFileInputRef.current?.click()}
+                                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                                >
+                                  <CloudUpload className="w-4 h-4" />
+                                  <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى Mux...' : '📤 اختر ملف الفيديو من الجهاز'}</span>
+                                </button>
+                                {ghHlsProgress && (
+                                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+                                    <div className="flex items-center justify-between text-[11px] font-black text-blue-950">
+                                      <span>{ghHlsProgress.statusText}</span><span>{ghHlsProgress.percentage}%</span>
                                     </div>
-
-                                    {ghHlsProgress && (
-                                      <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
-                                        <div className="flex items-center justify-between text-[11px] font-black text-blue-950">
-                                          <span>{ghHlsProgress.statusText}</span>
-                                          <span>{ghHlsProgress.percentage}%</span>
-                                        </div>
-                                        <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
-                                          <div
-                                            className="h-full bg-blue-600 transition-all duration-300"
-                                            style={{ width: `${ghHlsProgress.percentage}%` }}
-                                          />
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {ghHlsError && (
-                                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
-                                        ⚠️ {ghHlsError}
-                                      </div>
-                                    )}
-
-                                    {ghHlsSuccessMsg && (
-                                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">
-                                        {ghHlsSuccessMsg}
-                                      </div>
-                                    )}
-
-                                    {videoUrl && (videoUrl.includes('mux.com') || videoUrl.includes('/api/github-hls/')) && !isUploadingGhHls && (
-                                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold flex items-center gap-2">
-                                        <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                                        <span>تم تجهيز وبث الفيديو بنجاح عبر سحابة Mux المشفرة — تأكد من كتابة عنوان الفيديو بالأعلى واضغط (حفظ الفيديو بالدرس).</span>
-                                      </div>
-                                    )}
+                                    <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
+                                      <div className="h-full bg-blue-600 transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
+                                    </div>
                                   </div>
-                                ) : (
-                                  <div className="space-y-2.5 pt-1 animate-fadeIn">
-                                    <input
-                                      type="text"
-                                      required={videoSourceMode === 'url'}
-                                      placeholder="الصق رابط الفيديو هنا (YouTube, OneDrive, Google Drive, Streamtape, Pixeldrain, MP4...)"
-                                      value={videoUrl}
-                                      onChange={(e) => {
-                                        const val = e.target.value.trim();
-                                        const iframeMatch = val.match(/src=["'](.*?)["']/i);
-                                        const cleanedUrl = (iframeMatch ? iframeMatch[1] : e.target.value).replace(/&amp;/gi, '&');
-                                        setVideoUrl(cleanedUrl);
-                                      }}
-                                      className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-white"
-                                      dir="ltr"
-                                    />
-                                    {vcdnUploadError && (
-                                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs font-bold text-rose-700 flex items-center justify-between">
-                                        <span>{vcdnUploadError}</span>
-                                        <button type="button" onClick={() => setVcdnUploadError(null)} className="text-rose-500 hover:text-rose-700">✕</button>
-                                      </div>
-                                    )}
+                                )}
+                                {ghHlsError && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">⚠️ {ghHlsError}</div>}
+                                {ghHlsSuccessMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">{ghHlsSuccessMsg}</div>}
+                                {videoUrl && videoUrl.includes('stream.mux.com') && !isUploadingGhHls && (
+                                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold">
+                                    تم رفع الفيديو إلى Mux. اكتب العنوان ثم احفظ الفيديو داخل الدرس.
                                   </div>
                                 )}
                               </div>

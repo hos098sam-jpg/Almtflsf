@@ -269,7 +269,9 @@ export interface LessonVideo {
   quiz?: CourseExam; // كويز اختباري خاص بهذا الفيديو يوضع تحته مباشرة
   quizId?: string;
   // VCDN & Platform Video Integration
-  sourceType?: 'url' | 'vcdn' | 'avcaption' | 'streamtape' | 'pixeldrain' | 'onedrive';
+  sourceType?: 'url' | 'vcdn' | 'avcaption' | 'streamtape' | 'pixeldrain' | 'onedrive' | 'mux';
+  muxAssetId?: string;
+  muxPlaybackId?: string;
   vcdnVideoId?: string;
   vcdnStatus?: 'uploading' | 'processing' | 'ready' | 'failed';
   vcdnThumbnailUrl?: string;

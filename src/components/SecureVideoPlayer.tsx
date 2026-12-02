@@ -89,6 +89,8 @@ export interface SecureVideoPlayerProps {
     order?: number;
     isLive?: boolean;
     liveScheduledAt?: string;
+    muxPlaybackId?: string;
+    courseId?: string;
   };
   currentUser?: User | null;
   onEnded?: () => void;
@@ -477,6 +479,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
   }, [isVcdn, vcdnVideoId, currentUser?.id]);
 
+  const isMuxVideo = (video as any)?.sourceType === 'mux' || Boolean((video as any)?.muxPlaybackId);
+  const muxPlaybackId = String((video as any)?.muxPlaybackId || '').trim();
   const ytId = extractYouTubeId(effectiveRawUrl) || decryptedYouTubeId;
   const gDriveId = extractGoogleDriveId(effectiveRawUrl);
   const vimeoId = extractVimeoId(effectiveRawUrl);
@@ -488,11 +492,12 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const isPixeldrain = Boolean(extractPixeldrainId(effectiveRawUrl) || isPixeldrainUrl(effectiveRawUrl) || (video as any)?.sourceType === 'pixeldrain');
   const pixeldrainDirectUrl = isPixeldrain ? getPixeldrainDirectUrl(effectiveRawUrl) : '';
   const isHls =
-    !isStreamtape &&
-    !isPixeldrain &&
-    (isHlsStream(effectiveRawUrl) ||
-      (isVcdn && Boolean(vcdnStreamUrl?.includes('.m3u8'))) ||
-      (isAvcaption && Boolean(avcaptionStreamUrl && (avcaptionStreamUrl.includes('.m3u8') || avcaptionStreamUrl.includes('/avcaption-hls')))));
+    isMuxVideo ||
+    (!isStreamtape &&
+      !isPixeldrain &&
+      (isHlsStream(effectiveRawUrl) ||
+        (isVcdn && Boolean(vcdnStreamUrl?.includes('.m3u8'))) ||
+        (isAvcaption && Boolean(avcaptionStreamUrl && (avcaptionStreamUrl.includes('.m3u8') || avcaptionStreamUrl.includes('/avcaption-hls'))))));
   const isDropbox = /dropbox\.com/i.test(effectiveRawUrl);
   const isOneDriveEmbed = /onedrive\.live\.com\/embed|\/_layouts\/15\/embed\.aspx|1drv\.ms/i.test(effectiveRawUrl);
   const isOneDriveDirectShare = /sharepoint\.com\/:v:\//i.test(effectiveRawUrl) || (/sharepoint\.com|onedrive\.live\.com/i.test(effectiveRawUrl) && /download=1/i.test(effectiveRawUrl));
@@ -1595,7 +1600,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     }
 
     const activePlayableSource =
-      ytId && ytSilentDirectUrl
+      isMuxVideo && muxPlaybackId
+        ? `https://stream.mux.com/${encodeURIComponent(muxPlaybackId)}.m3u8`
+        : ytId && ytSilentDirectUrl
         ? ytSilentDirectUrl
         : isVcdn
         ? (vcdnStreamUrl || (vcdnVideoId ? `/api/vcdn/stream/${encodeURIComponent(vcdnVideoId)}` : ''))
@@ -1667,6 +1674,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     let isEffectActive = true;
     let signRefreshTimer: ReturnType<typeof setInterval> | null = null;
     let liveStreamToken = '';
+    let muxPlaybackToken = '';
     let lastTokenFetchedAt = 0;
 
     const fetchSignedVideoUrl = async (
@@ -1768,6 +1776,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             xhr.abort();
             return;
           }
+          if (url && isMuxVideo && muxPlaybackToken && url.includes('stream.mux.com')) {
+            try {
+              const parsed = new URL(url, window.location.origin);
+              parsed.searchParams.set('token', muxPlaybackToken);
+              xhr.open('GET', parsed.toString(), true);
+            } catch {}
+          }
           if (url && (url.includes('/api/github-hls/') || url.includes('/api/video/'))) {
             if (!liveStreamToken || Date.now() - lastTokenFetchedAt >= 4800) {
               await fetchSignedVideoUrl(activePlayableSource);
@@ -1796,6 +1811,23 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       });
       hlsRef.current = hls;
       (async () => {
+        if (isMuxVideo) {
+          const courseId = String((video as any)?.courseId || '').trim();
+          if (!courseId || !muxPlaybackId) {
+            setLoading(false);
+            setError('بيانات تشغيل الفيديو غير مكتملة.');
+            return;
+          }
+          const muxHeaders = await getClientAuthHeaders();
+          const tokenResponse = await fetch(`/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`, { headers: muxHeaders });
+          const tokenData = await tokenResponse.json().catch(() => ({}));
+          if (!tokenResponse.ok || !tokenData?.token) {
+            setLoading(false);
+            setError(tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
+            return;
+          }
+          muxPlaybackToken = tokenData.token;
+        }
         if (isProtectedPlatformHls) {
           const initial = await fetchSignedVideoUrl(activePlayableSource);
           if (!isEffectActive) return;
@@ -2265,7 +2297,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id]);
+  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id, isMuxVideo, muxPlaybackId, (video as any)?.courseId]);
 
   // Fullscreen and Landscape Orientation Management
   const enterLandscapeFullscreen = async () => {

@@ -2242,7 +2242,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 <div className="w-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-black">
                   <SecureVideoPlayer
                     key={activeTopMedia.video.id || activeTopMedia.video.url || 'top-video'}
-                    video={activeTopMedia.video}
+                    video={{ ...activeTopMedia.video, courseId: course.id }}
                     currentUser={currentUser}
                     onEnded={() => handleMarkVideoCompleted(activeTopMedia.video.id)}
                   />
