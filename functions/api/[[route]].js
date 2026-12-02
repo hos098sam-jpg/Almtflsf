@@ -141,6 +141,48 @@ export const onRequest = async (context) => {
     if (error || !user) return { user: null, error };
     return { user, error: null };
   };
+
+  // Admin-only provisioning endpoint; disabled after signing secrets are configured.
+  if (path === '/api/mux/signing-key/create' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || staff.role !== 'admin') {
+      return muxJson({ success: false, error: 'إنشاء مفتاح توقيع Mux متاح لمسؤول المنصة فقط.' }, 403);
+    }
+    if (env.MUX_SIGNING_KEY_ID || env.MUX_SIGNING_PRIVATE_KEY) {
+      return muxJson({ success: false, error: 'مفاتيح توقيع Mux مضبوطة بالفعل؛ تم تعطيل الإنشاء.' }, 409);
+    }
+    const tokenId = env.MUX_SYSTEM_TOKEN_ID || env.MUX_TOKEN_ID;
+    const tokenSecret = env.MUX_SYSTEM_TOKEN_SECRET || env.MUX_TOKEN_SECRET;
+    if (!tokenId || !tokenSecret) return muxJson({ success: false, error: 'بيانات وصول Mux غير مكتملة.' }, 503);
+    try {
+      const response = await fetch('https://api.mux.com/system/v1/signing-keys', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Basic ' + btoa(tokenId + ':' + tokenSecret),
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result?.data?.id || !result?.data?.private_key) {
+        const message = response.status === 403
+          ? 'صلاحية System Write غير مفعلة في مفتاح وصول Mux. يلزم Access Token بصلاحية System Write.'
+          : 'فشل إنشاء مفتاح توقيع Mux من واجهة Mux API.';
+        return muxJson({ success: false, error: message }, response.status === 403 ? 403 : 502);
+      }
+      return muxJson({
+        success: true,
+        signingKeyId: result.data.id,
+        signingPrivateKey: result.data.private_key,
+        message: 'انسخ المفتاح الخاص واحفظه في Cloudflare Secrets؛ لا تشاركه مع أي شخص.',
+      });
+    } catch {
+      return muxJson({ success: false, error: 'تعذر الاتصال بخدمة Mux لإنشاء مفتاح التوقيع.' }, 502);
+    }
+  }
+
   const muxPath = path;
   if (muxPath === '/api/mux/upload/init' && request.method === 'POST') {
     const auth = await getMuxUser();
@@ -256,7 +298,12 @@ export const onRequest = async (context) => {
       const now = Math.floor(Date.now() / 1000);
       const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 3600, iat: now })));
       const unsigned = header + '.' + payload;
-      const cleanPem = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+      // Mux returns private_key as base64-encoded PEM; also accept raw PEM.
+      let pemText = String(pem).trim();
+      if (!pemText.includes('-----BEGIN')) {
+        try { pemText = atob(pemText); } catch {}
+      }
+      const cleanPem = pemText.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
       const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
       const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
       const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
