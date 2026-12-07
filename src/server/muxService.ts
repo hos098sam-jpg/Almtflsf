@@ -3,129 +3,47 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 
-// Mux credentials must be supplied by the server runtime (process.env or Admin runtime session). Never commit credentials.
+// Mux credentials must be supplied by server environment variables / Pages.dev secrets (never stored in platform files).
 const MUX_API_BASE = 'https://api.mux.com/video/v1';
-const MUX_SECRETS_FILE = path.join(process.cwd(), 'data', 'mux_secrets.json');
 
 let activeMuxAccountIndex: 1 | 2 = 1;
-
-interface RuntimeMuxAccount {
-  tokenId: string;
-  tokenSecret: string;
-  label: string;
-}
-
-const runtimeMuxAccounts: { 1: RuntimeMuxAccount; 2: RuntimeMuxAccount } = {
-  1: { tokenId: '', tokenSecret: '', label: 'حساب Mux الأساسي' },
-  2: { tokenId: '', tokenSecret: '', label: 'حساب Mux الاحتياطي' },
-};
-
-let runtimeSigningKeyId = '';
-let runtimeSigningPrivateKey = '';
-
-function loadPersistedMuxSecrets() {
-  try {
-    if (!fs.existsSync(MUX_SECRETS_FILE)) return;
-    const raw = JSON.parse(fs.readFileSync(MUX_SECRETS_FILE, 'utf8'));
-    if (!raw || typeof raw !== 'object') return;
-    if (raw.activeMuxAccountIndex === 1 || raw.activeMuxAccountIndex === 2) {
-      activeMuxAccountIndex = raw.activeMuxAccountIndex;
-    }
-    if (raw.accounts?.[1]) {
-      runtimeMuxAccounts[1] = {
-        tokenId: String(raw.accounts[1].tokenId || ''),
-        tokenSecret: String(raw.accounts[1].tokenSecret || ''),
-        label: String(raw.accounts[1].label || runtimeMuxAccounts[1].label),
-      };
-    }
-    if (raw.accounts?.[2]) {
-      runtimeMuxAccounts[2] = {
-        tokenId: String(raw.accounts[2].tokenId || ''),
-        tokenSecret: String(raw.accounts[2].tokenSecret || ''),
-        label: String(raw.accounts[2].label || runtimeMuxAccounts[2].label),
-      };
-    }
-    if (raw.signingKeyId) runtimeSigningKeyId = String(raw.signingKeyId);
-    if (raw.signingPrivateKey) runtimeSigningPrivateKey = String(raw.signingPrivateKey);
-  } catch {}
-}
-
-function persistMuxSecrets() {
-  try {
-    const dir = path.dirname(MUX_SECRETS_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      MUX_SECRETS_FILE,
-      JSON.stringify(
-        {
-          activeMuxAccountIndex,
-          accounts: runtimeMuxAccounts,
-          signingKeyId: runtimeSigningKeyId,
-          signingPrivateKey: runtimeSigningPrivateKey,
-        },
-        null,
-        2
-      ),
-      { mode: 0o600 }
-    );
-  } catch {}
-}
-
-loadPersistedMuxSecrets();
 
 function resolveAccountCredentials(idx: 1 | 2): { tokenId: string; tokenSecret: string; label: string } {
   if (idx === 1) {
     const tokenId =
-      runtimeMuxAccounts[1].tokenId.trim() ||
       process.env.MUX_TOKEN_ID_1?.trim() ||
       process.env.MUX_TOKEN_ID?.trim() ||
       '';
     const tokenSecret =
-      runtimeMuxAccounts[1].tokenSecret.trim() ||
       process.env.MUX_TOKEN_SECRET_1?.trim() ||
       process.env.MUX_TOKEN_SECRET?.trim() ||
       '';
-    return { tokenId, tokenSecret, label: runtimeMuxAccounts[1].label };
+    return { tokenId, tokenSecret, label: 'حساب Mux الأساسي' };
   }
-  const tokenId = runtimeMuxAccounts[2].tokenId.trim() || process.env.MUX_TOKEN_ID_2?.trim() || '';
-  const tokenSecret = runtimeMuxAccounts[2].tokenSecret.trim() || process.env.MUX_TOKEN_SECRET_2?.trim() || '';
-  return { tokenId, tokenSecret, label: runtimeMuxAccounts[2].label };
+  const tokenId = process.env.MUX_TOKEN_ID_2?.trim() || '';
+  const tokenSecret = process.env.MUX_TOKEN_SECRET_2?.trim() || '';
+  return { tokenId, tokenSecret, label: 'حساب Mux الاحتياطي' };
 }
 
 function getEffectiveSigningKeys(): { kid: string; privateKey: string } {
-  const kid = runtimeSigningKeyId.trim() || process.env.MUX_SIGNING_KEY_ID?.trim() || '';
-  const privateKey = runtimeSigningPrivateKey.trim() || process.env.MUX_SIGNING_PRIVATE_KEY?.trim() || '';
+  const kid = process.env.MUX_SIGNING_KEY_ID?.trim() || '';
+  const privateKey = process.env.MUX_SIGNING_PRIVATE_KEY?.trim() || '';
   return { kid, privateKey };
 }
 
 export function switchMuxAccount(target: 1 | 2) {
   activeMuxAccountIndex = target;
-  persistMuxSecrets();
   return getMuxAccountStatus();
 }
 
 export function updateMuxCredentials(
-  account: 1 | 2,
-  credentials: { tokenId?: string; tokenSecret?: string; label?: string }
+  _account: 1 | 2,
+  _credentials: { tokenId?: string; tokenSecret?: string; label?: string }
 ) {
-  const target = runtimeMuxAccounts[account];
-  if (credentials.tokenId !== undefined && credentials.tokenId.trim()) {
-    target.tokenId = credentials.tokenId.trim();
-  }
-  if (credentials.tokenSecret !== undefined && credentials.tokenSecret.trim()) {
-    target.tokenSecret = credentials.tokenSecret.trim();
-  }
-  if (credentials.label !== undefined && credentials.label.trim()) {
-    target.label = credentials.label.trim();
-  }
-  persistMuxSecrets();
   return getMuxAccountStatus();
 }
 
-export function clearRuntimeMuxAccount(account: 1 | 2) {
-  runtimeMuxAccounts[account].tokenId = '';
-  runtimeMuxAccounts[account].tokenSecret = '';
-  persistMuxSecrets();
+export function clearRuntimeMuxAccount(_account: 1 | 2) {
   return getMuxAccountStatus();
 }
 
@@ -257,10 +175,7 @@ export async function createMuxSigningKey(): Promise<{ success: boolean; signing
     if (!data?.id || !data?.private_key) {
       return { success: false, error: 'لم يرجع Mux بيانات مفتاح التوقيع بشكل صحيح.' };
     }
-    runtimeSigningKeyId = String(data.id).trim();
-    runtimeSigningPrivateKey = String(data.private_key).trim();
-    persistMuxSecrets();
-    return { success: true, signingKeyId: runtimeSigningKeyId };
+    return { success: true, signingKeyId: String(data.id).trim() };
   } catch (err: any) {
     return {
       success: false,

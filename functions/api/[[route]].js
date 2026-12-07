@@ -177,6 +177,169 @@ function muxPassthroughCourseId(value) {
   }
 }
 
+async function verifySingleDeviceSession(request, serverSupabase, authUser, staffCheck) {
+  if (staffCheck?.isStaff) return { valid: true };
+  const row = await findPlatformUserRow(serverSupabase, {
+    id: authUser.id,
+    authUid: authUser.id,
+    email: authUser.email,
+  });
+  const norm = normalizePlatformUserRow(row);
+  const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
+  const clientSession = String(request.headers.get('x-session-token') || request.headers.get('x-session-id') || '').trim();
+  const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
+  const serverFp = String(norm?.device_fingerprint || '').trim();
+  if (serverSession && (!clientSession || clientSession !== serverSession)) {
+    return { valid: false, status: 401, code: 'FORCE_LOGOUT', error: 'تم تسجيل الدخول من جهاز آخر.' };
+  }
+  if (serverFp && clientFp && serverFp !== clientFp) {
+    return { valid: false, status: 401, code: 'FORCE_LOGOUT', error: 'تم تسجيل الدخول من جهاز أو متصفح آخر.' };
+  }
+  return { valid: true, userRow: row, normUser: norm };
+}
+
+class AgoraByteBuf {
+  constructor() {
+    this.buf = new Uint8Array(1024);
+    this.view = new DataView(this.buf.buffer);
+    this.pos = 0;
+  }
+  ensure(len) {
+    if (this.pos + len <= this.buf.length) return;
+    let cap = this.buf.length;
+    while (cap < this.pos + len) cap *= 2;
+    const next = new Uint8Array(cap);
+    next.set(this.buf.subarray(0, this.pos));
+    this.buf = next;
+    this.view = new DataView(this.buf.buffer);
+  }
+  putUint16(v) {
+    this.ensure(2);
+    this.view.setUint16(this.pos, Number(v) & 0xffff, true);
+    this.pos += 2;
+    return this;
+  }
+  putUint32(v) {
+    this.ensure(4);
+    this.view.setUint32(this.pos, Number(v) >>> 0, true);
+    this.pos += 4;
+    return this;
+  }
+  putBytes(u8) {
+    this.putUint16(u8.length);
+    this.ensure(u8.length);
+    this.buf.set(u8, this.pos);
+    this.pos += u8.length;
+    return this;
+  }
+  putString(str) {
+    return this.putBytes(new TextEncoder().encode(String(str || '')));
+  }
+  putTreeMapUInt32(map) {
+    const keys = Object.keys(map || {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    this.putUint16(keys.length);
+    for (const k of keys) {
+      this.putUint16(k);
+      this.putUint32(map[k]);
+    }
+    return this;
+  }
+  pack() {
+    return this.buf.slice(0, this.pos);
+  }
+}
+
+async function hmacSha256Raw(keyBytes, msgBytes) {
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', cryptoKey, msgBytes);
+  return new Uint8Array(sig);
+}
+
+async function deflateZlibBytes(bytes) {
+  const cs = new CompressionStream('deflate');
+  const stream = new Blob([bytes]).stream().pipeThrough(cs);
+  const ab = await new Response(stream).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+function uint8ToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function toNumericAgoraUid(uid) {
+  if (typeof uid === 'number' && Number.isFinite(uid) && uid > 0) {
+    return Math.floor(uid) % 2147483647 || 1;
+  }
+  const str = String(uid || 'guest');
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+  }
+  const positive = Math.abs(hash) % 2000000000;
+  return positive > 0 ? positive : 10001;
+}
+
+async function buildAgoraRtcToken2(appId, appCertificate, channelName, uid, role = 'subscriber', expireSeconds = 14400) {
+  const isHex32 = (v) => /^[0-9a-fA-F]{32}$/.test(String(v || '').trim());
+  if (!isHex32(appId) || !isHex32(appCertificate)) {
+    throw new Error('صيغة AGORA_APP_ID أو AGORA_APP_CERTIFICATE غير صالحة (يجب أن تكون 32 حرفاً سداسي عشري).');
+  }
+  const enc = new TextEncoder();
+  const issueTs = Math.floor(Date.now() / 1000);
+  const randArr = crypto.getRandomValues(new Uint32Array(1));
+  const salt = (randArr[0] % 99999998) + 1;
+
+  const issueBuf = new AgoraByteBuf().putUint32(issueTs).pack();
+  const saltBuf = new AgoraByteBuf().putUint32(salt).pack();
+  let signing = await hmacSha256Raw(issueBuf, enc.encode(appCertificate));
+  signing = await hmacSha256Raw(saltBuf, signing);
+
+  const privileges = { 1: expireSeconds };
+  if (role === 'publisher') {
+    privileges[2] = expireSeconds;
+    privileges[3] = expireSeconds;
+    privileges[4] = expireSeconds;
+  }
+
+  const servicePack = new AgoraByteBuf()
+    .putUint16(1)
+    .putTreeMapUInt32(privileges)
+    .putString(channelName)
+    .putString(uid === 0 ? '' : String(uid))
+    .pack();
+
+  const headerInfo = new AgoraByteBuf()
+    .putString(appId)
+    .putUint32(issueTs)
+    .putUint32(expireSeconds)
+    .putUint32(salt)
+    .putUint16(1)
+    .pack();
+
+  const signingInfo = new Uint8Array(headerInfo.length + servicePack.length);
+  signingInfo.set(headerInfo, 0);
+  signingInfo.set(servicePack, headerInfo.length);
+
+  const signature = await hmacSha256Raw(signing, signingInfo);
+  const sigWrapped = new AgoraByteBuf().putBytes(signature).pack();
+  const content = new Uint8Array(sigWrapped.length + signingInfo.length);
+  content.set(sigWrapped, 0);
+  content.set(signingInfo, sigWrapped.length);
+
+  const compressed = await deflateZlibBytes(content);
+  return '007' + uint8ToBase64(compressed);
+}
+
 export const onRequest = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -185,7 +348,7 @@ export const onRequest = async (context) => {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-session-token, x-device-fingerprint',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-session-token, x-device-fingerprint, x-session-id',
   };
 
   if (request.method === 'OPTIONS') {
@@ -246,22 +409,121 @@ export const onRequest = async (context) => {
     });
   }
 
+  // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
+  const loadMediaActiveAccounts = async () => {
+    try {
+      const { data } = await serverSupabase.from('platform_store').select('data').eq('key', 'media_active_accounts').maybeSingle();
+      const d = data?.data || {};
+      return {
+        muxActiveAccount: d.muxActiveAccount === 2 ? 2 : 1,
+        agoraActiveAccount: d.agoraActiveAccount === 2 ? 2 : 1,
+      };
+    } catch {
+      return { muxActiveAccount: 1, agoraActiveAccount: 1 };
+    }
+  };
+  const saveMediaActiveAccount = async (service, target) => {
+    const current = await loadMediaActiveAccounts();
+    const next = {
+      ...current,
+      ...(service === 'mux' ? { muxActiveAccount: target === 2 ? 2 : 1 } : { agoraActiveAccount: target === 2 ? 2 : 1 }),
+    };
+    await serverSupabase.from('platform_store').upsert({
+      key: 'media_active_accounts',
+      data: next,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' }).catch(() => {});
+    return next;
+  };
 
-  // Mux API for Cloudflare Pages: all credentials stay in server-side secrets.
+  // Mux API for Cloudflare Pages: all credentials stay in Cloudflare Pages secrets (context.env).
   const muxJson = (data, status = 200) => new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
-  const muxAuth = () => {
-    const id = env.MUX_TOKEN_ID;
-    const secret = env.MUX_TOKEN_SECRET;
-    if (!id || !secret) throw new Error('إعدادات Mux غير مكتملة على الخادم.');
-    return 'Basic ' + btoa(id + ':' + secret);
+  const resolveMuxCreds = (idx) => {
+    if (idx === 1) {
+      return {
+        tokenId: String(env.MUX_TOKEN_ID_1 || env.MUX_TOKEN_ID || '').trim(),
+        tokenSecret: String(env.MUX_TOKEN_SECRET_1 || env.MUX_TOKEN_SECRET || '').trim(),
+        label: 'حساب Mux الأساسي',
+      };
+    }
+    return {
+      tokenId: String(env.MUX_TOKEN_ID_2 || '').trim(),
+      tokenSecret: String(env.MUX_TOKEN_SECRET_2 || '').trim(),
+      label: 'حساب Mux الاحتياطي',
+    };
   };
-  // Keep the Mux signing private key encrypted in the server-only platform_store row.
-  // MUX_TOKEN_SECRET is already a server secret and is never returned to clients.
-  const muxKeyCryptoKey = async () => {
-    const secret = env.MUX_TOKEN_SECRET;
+  const getMuxStatusSnapshot = async () => {
+    const acc1 = resolveMuxCreds(1);
+    const acc2 = resolveMuxCreds(2);
+    const activeState = await loadMediaActiveAccounts();
+    const acc1Ready = Boolean(acc1.tokenId && acc1.tokenSecret);
+    const acc2Ready = Boolean(acc2.tokenId && acc2.tokenSecret);
+    let activeAccount = activeState.muxActiveAccount;
+    if (activeAccount === 1 && !acc1Ready && acc2Ready) activeAccount = 2;
+    if (activeAccount === 2 && !acc2Ready && acc1Ready) activeAccount = 1;
+    let signingKeyConfigured = Boolean(String(env.MUX_SIGNING_KEY_ID || '').trim() && String(env.MUX_SIGNING_PRIVATE_KEY || '').trim());
+    if (!signingKeyConfigured) {
+      try {
+        const { data } = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
+        if (data?.data?.keyId && data?.data?.encryptedPrivateKey) signingKeyConfigured = true;
+      } catch {}
+    }
+    return {
+      activeAccount,
+      account1Configured: acc1Ready,
+      account2Configured: acc2Ready,
+      account1TokenPreview: acc1.tokenId ? `${acc1.tokenId.slice(0, 6)}••••` : '',
+      account2TokenPreview: acc2.tokenId ? `${acc2.tokenId.slice(0, 6)}••••` : '',
+      account1Label: acc1.label,
+      account2Label: acc2.label,
+      dualAccountReady: Boolean(acc1Ready && acc2Ready),
+      signingKeyConfigured,
+    };
+  };
+  const muxAuthFor = (idx) => {
+    const chosen = resolveMuxCreds(idx);
+    if (!chosen.tokenId || !chosen.tokenSecret) return '';
+    return 'Basic ' + btoa(chosen.tokenId + ':' + chosen.tokenSecret);
+  };
+  const muxAuthPrimary = async () => {
+    const { muxActiveAccount } = await loadMediaActiveAccounts();
+    const primary = muxAuthFor(muxActiveAccount);
+    if (primary) return { auth: primary, idx: muxActiveAccount };
+    const fallbackIdx = muxActiveAccount === 1 ? 2 : 1;
+    const secondary = muxAuthFor(fallbackIdx);
+    if (secondary) return { auth: secondary, idx: fallbackIdx };
+    throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID_1 و MUX_TOKEN_SECRET_1 في متغيرات البيئة على Pages.dev.');
+  };
+  const muxFetch = async (urlStr, options = {}) => {
+    const { auth, idx } = await muxAuthPrimary();
+    const res = await fetch(urlStr, {
+      ...options,
+      headers: { ...(options.headers || {}), Authorization: auth },
+    });
+    const otherIdx = idx === 1 ? 2 : 1;
+    const otherAuth = muxAuthFor(otherIdx);
+    if (!res.ok && otherAuth && [400, 402, 403, 404, 429].includes(res.status)) {
+      const retryRes = await fetch(urlStr, {
+        ...options,
+        headers: { ...(options.headers || {}), Authorization: otherAuth },
+      });
+      return { res: retryRes, accountUsed: otherIdx };
+    }
+    return { res, accountUsed: idx };
+  };
+
+  // Keep the Mux signing private key encrypted in server-only platform_store if generated via one-click API.
+  const muxEncryptionSecret = () => {
+    const acc1 = resolveMuxCreds(1);
+    const acc2 = resolveMuxCreds(2);
+    const secret = acc1.tokenSecret || acc2.tokenSecret || String(env.MUX_TOKEN_SECRET || '');
     if (!secret) throw new Error('إعدادات Mux غير مكتملة على الخادم.');
+    return secret;
+  };
+  const muxKeyCryptoKey = async () => {
+    const secret = muxEncryptionSecret();
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('al-motafalsifa:mux-signing-key:v1:' + secret));
     return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   };
@@ -280,8 +542,10 @@ export const onRequest = async (context) => {
     return new TextDecoder().decode(plain);
   };
   const loadMuxSigningKey = async () => {
-    if (env.MUX_SIGNING_KEY_ID && env.MUX_SIGNING_PRIVATE_KEY) {
-      return { keyId: env.MUX_SIGNING_KEY_ID, privateKey: env.MUX_SIGNING_PRIVATE_KEY };
+    const envKid = String(env.MUX_SIGNING_KEY_ID || '').trim();
+    const envPriv = String(env.MUX_SIGNING_PRIVATE_KEY || '').trim();
+    if (envKid && envPriv) {
+      return { keyId: envKid, privateKey: envPriv };
     }
     const { data, error } = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
     if (error || !data?.data?.keyId || !data?.data?.encryptedPrivateKey) return null;
@@ -301,8 +565,8 @@ export const onRequest = async (context) => {
     const cleanId = String(playbackId || '').trim();
     if (!cleanId) return null;
     try {
-      const res = await fetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
-        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      const { res } = await muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
+        headers: { Accept: 'application/json' },
       });
       if (!res.ok) return null;
       const payload = await res.json().catch(() => ({}));
@@ -321,10 +585,12 @@ export const onRequest = async (context) => {
       playbackUrl: cleanId ? `https://stream.mux.com/${cleanId}.m3u8` : '',
       assetId: null,
     };
-    if (!cleanId || !env.MUX_TOKEN_ID || !env.MUX_TOKEN_SECRET) return fallback;
+    const acc1 = resolveMuxCreds(1);
+    const acc2 = resolveMuxCreds(2);
+    if (!cleanId || (!(acc1.tokenId && acc1.tokenSecret) && !(acc2.tokenId && acc2.tokenSecret))) return fallback;
     try {
-      const pbRes = await fetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
-        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      const { res: pbRes } = await muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
+        headers: { Accept: 'application/json' },
       });
       if (!pbRes.ok) return fallback;
       const pbData = await pbRes.json().catch(() => ({}));
@@ -334,17 +600,17 @@ export const onRequest = async (context) => {
         return { playbackId: cleanId, playbackUrl: `https://stream.mux.com/${cleanId}.m3u8`, assetId };
       }
       if (!assetId) return fallback;
-      const assetRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), {
-        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      const { res: assetRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), {
+        headers: { Accept: 'application/json' },
       });
       const assetData = await assetRes.json().catch(() => ({}));
       const existingPublic = assetData?.data?.playback_ids?.find((p) => p.policy === 'public')?.id;
       if (existingPublic) {
         return { playbackId: existingPublic, playbackUrl: `https://stream.mux.com/${existingPublic}.m3u8`, assetId };
       }
-      const addRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
+      const { res: addRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
         method: 'POST',
-        headers: { Authorization: muxAuth(), 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ policy: 'public' }),
       });
       const addData = await addRes.json().catch(() => ({}));
@@ -365,9 +631,9 @@ export const onRequest = async (context) => {
     if (!targetAssetId) {
       return { success: false, status: 404, error: 'تعذر تحديد معرف الفيديو على Mux.' };
     }
-    const delRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(targetAssetId), {
+    const { res: delRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(targetAssetId), {
       method: 'DELETE',
-      headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      headers: { Accept: 'application/json' },
     });
     if (delRes.status === 404) {
       return { success: true, assetId: targetAssetId, alreadyDeleted: true };
@@ -383,7 +649,32 @@ export const onRequest = async (context) => {
     return { success: true, assetId: targetAssetId, alreadyDeleted: false };
   };
 
-  // Admin-only one-click setup: create the Mux signing key and store it encrypted server-side.
+  // Dual-Account Mux Status, Switch, and Env-Only Credentials Guard
+  if (path === '/api/mux/dual-account/status' && request.method === 'GET') {
+    const status = await getMuxStatusSnapshot();
+    return muxJson({ success: true, ...status });
+  }
+  if (path === '/api/mux/dual-account/switch' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) {
+      return muxJson({ success: false, error: 'غير مصرح بتبديل حساب Mux.' }, 403);
+    }
+    const body = await request.json().catch(() => ({}));
+    const target = body?.target === 2 ? 2 : 1;
+    await saveMediaActiveAccount('mux', target);
+    const status = await getMuxStatusSnapshot();
+    return muxJson({ success: true, message: `تم تفعيل حساب Mux رقم ${target} بنجاح!`, ...status });
+  }
+  if (path === '/api/mux/dual-account/credentials' && request.method === 'POST') {
+    return muxJson({
+      success: false,
+      error: 'المفاتيح تُدار حصرياً عبر إعدادات Cloudflare Pages (Variables & Secrets) ولا تُحفظ في ملفات المنصة.',
+    }, 400);
+  }
+
+  // Admin-only one-click setup: create the Mux signing key or detect Pages.dev env var signing key
   if (path === '/api/mux/signing-key/create' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
@@ -392,24 +683,22 @@ export const onRequest = async (context) => {
       return muxJson({ success: false, error: 'إعداد مفتاح توقيع Mux متاح لمسؤول المنصة فقط.' }, 403);
     }
     try {
-      const existing = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
-      if (existing.error) throw new Error('تعذر التحقق من إعداد مفتاح Mux المحفوظ.');
-      if (existing.data?.data?.keyId && existing.data?.data?.encryptedPrivateKey) {
-        return muxJson({ success: true, alreadyConfigured: true, message: 'مفتاح Mux محفوظ ومؤمّن بالفعل؛ لا حاجة لإضافة أي أسرار جديدة.' });
-      }
       if (env.MUX_SIGNING_KEY_ID && env.MUX_SIGNING_PRIVATE_KEY) {
-        const encryptedPrivateKey = await encryptMuxPrivateKey(env.MUX_SIGNING_PRIVATE_KEY);
-        const saved = await serverSupabase.from('platform_store').upsert({
-          key: 'mux_signing_key',
-          data: { keyId: env.MUX_SIGNING_KEY_ID, encryptedPrivateKey, updatedAt: new Date().toISOString() },
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'key' });
-        if (saved.error) throw new Error('تعذر حفظ مفتاح Mux المشفر في قاعدة البيانات.');
-        return muxJson({ success: true, message: 'تم تأمين مفتاح تشغيل Mux داخل قاعدة البيانات.' });
+        return muxJson({
+          success: true,
+          alreadyConfigured: true,
+          signingKeyId: env.MUX_SIGNING_KEY_ID,
+          message: 'مفتاح توقيع Mux مُفعّل بالفعل عبر متغيرات البيئة على Pages.dev 🔒',
+        });
       }
-      const tokenId = env.MUX_SYSTEM_TOKEN_ID || env.MUX_TOKEN_ID;
-      const tokenSecret = env.MUX_SYSTEM_TOKEN_SECRET || env.MUX_TOKEN_SECRET;
-      if (!tokenId || !tokenSecret) return muxJson({ success: false, error: 'بيانات وصول Mux غير موجودة على الخادم.' }, 503);
+      const existing = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
+      if (!existing.error && existing.data?.data?.keyId && existing.data?.data?.encryptedPrivateKey) {
+        return muxJson({ success: true, alreadyConfigured: true, signingKeyId: existing.data.data.keyId, message: 'مفتاح Mux محفوظ ومؤمّن بالفعل.' });
+      }
+      const acc1 = resolveMuxCreds(1);
+      const tokenId = env.MUX_SYSTEM_TOKEN_ID || acc1.tokenId;
+      const tokenSecret = env.MUX_SYSTEM_TOKEN_SECRET || acc1.tokenSecret;
+      if (!tokenId || !tokenSecret) return muxJson({ success: false, error: 'بيانات وصول Mux غير موجودة في متغيرات البيئة على Pages.dev.' }, 503);
       const response = await fetch('https://api.mux.com/system/v1/signing-keys', {
         method: 'POST',
         headers: { Authorization: 'Basic ' + btoa(tokenId + ':' + tokenSecret), Accept: 'application/json' },
@@ -417,7 +706,7 @@ export const onRequest = async (context) => {
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result?.data?.id || !result?.data?.private_key) {
         const message = response.status === 403
-          ? 'مفتاح وصول Mux الحالي لا يملك صلاحية System Write؛ لا يمكن إنشاء مفتاح التشغيل تلقائياً. لا تضف أي مفاتيح جديدة الآن.'
+          ? 'مفتاح Mux الحالي لا يملك صلاحية System Write؛ أنشئ Signing Key من لوحة Mux ثم أضف MUX_SIGNING_KEY_ID و MUX_SIGNING_PRIVATE_KEY في إعدادات Pages.dev.'
           : 'فشل إنشاء مفتاح توقيع Mux من واجهة Mux API.';
         return muxJson({ success: false, error: message }, response.status === 403 ? 403 : 502);
       }
@@ -427,8 +716,8 @@ export const onRequest = async (context) => {
         data: { keyId: result.data.id, encryptedPrivateKey, updatedAt: new Date().toISOString() },
         updated_at: new Date().toISOString(),
       }, { onConflict: 'key' });
-      if (saved.error) throw new Error('تم إنشاء المفتاح لدى Mux لكن تعذر حفظه مشفراً في قاعدة البيانات. لا تنشئ مفتاحاً آخر؛ راجع صلاحية الكتابة في platform_store.');
-      return muxJson({ success: true, message: 'تم إنشاء مفتاح Mux وحفظه مشفراً داخل قاعدة البيانات. لا يلزم إضافة أسرار جديدة في Cloudflare.' });
+      if (saved.error) throw new Error('تم إنشاء المفتاح لدى Mux لكن تعذر حفظه مشفراً في قاعدة البيانات.');
+      return muxJson({ success: true, signingKeyId: result.data.id, message: 'تم إنشاء مفتاح Mux وتفعيله بنجاح! 🔒' });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر إعداد مفتاح توقيع Mux.' }, 500);
     }
@@ -446,23 +735,56 @@ export const onRequest = async (context) => {
       if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
       const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
-      const courseData = managedCourse.courseData;
-      const videoCount = (courseData.lessons || []).reduce((n, lesson) => n + (lesson.videos || []).length, 0);
-      if (videoCount >= 3) return muxJson({ success: false, error: 'وصل الكورس للحد الأقصى: 3 فيديوهات مسجلة.' }, 409);
-      const muxResponse = await fetch('https://api.mux.com/video/v1/uploads', {
-        method: 'POST',
-        headers: { Authorization: muxAuth(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cors_origin: new URL(request.url).origin,
-          new_asset_settings: {
-            playback_policy: ['public'],
-            passthrough: JSON.stringify({ courseId, title: String(body.title || 'فيديو تعليمي').slice(0, 160) }),
-          },
-        }),
+
+      const signingKey = await loadMuxSigningKey().catch(() => null);
+      const playbackPolicy = signingKey ? ['signed'] : ['public'];
+      const payloadBody = JSON.stringify({
+        cors_origin: new URL(request.url).origin,
+        new_asset_settings: {
+          playback_policy: playbackPolicy,
+          passthrough: JSON.stringify({ courseId, title: String(body.title || 'فيديو تعليمي').slice(0, 160) }),
+        },
       });
-      const muxData = await muxResponse.json();
-      if (!muxResponse.ok || !muxData?.data?.url) return muxJson({ success: false, error: muxData?.error?.messages?.[0] || 'فشل إنشاء رابط الرفع على Mux.' }, 502);
-      return muxJson({ success: true, uploadId: muxData.data.id, uploadUrl: muxData.data.url, assetId: muxData.data.asset_id || null });
+
+      const activeState = await loadMediaActiveAccounts();
+      const primaryIdx = activeState.muxActiveAccount;
+      const fallbackIdx = primaryIdx === 1 ? 2 : 1;
+      const primaryAuth = muxAuthFor(primaryIdx);
+      const fallbackAuth = muxAuthFor(fallbackIdx);
+      if (!primaryAuth && !fallbackAuth) {
+        return muxJson({ success: false, error: 'إعدادات Mux غير مضافة في متغيرات البيئة على Pages.dev.' }, 503);
+      }
+
+      const tryInit = async (authHeader) => fetch('https://api.mux.com/video/v1/uploads', {
+        method: 'POST',
+        headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+        body: payloadBody,
+      });
+
+      let usedIdx = primaryAuth ? primaryIdx : fallbackIdx;
+      let muxResponse = await tryInit(primaryAuth || fallbackAuth);
+      if (!muxResponse.ok && primaryAuth && fallbackAuth && [400, 402, 403, 429].includes(muxResponse.status)) {
+        const retryRes = await tryInit(fallbackAuth);
+        if (retryRes.ok) {
+          muxResponse = retryRes;
+          usedIdx = fallbackIdx;
+          await saveMediaActiveAccount('mux', fallbackIdx);
+        } else {
+          muxResponse = retryRes;
+        }
+      }
+
+      const muxData = await muxResponse.json().catch(() => ({}));
+      if (!muxResponse.ok || !muxData?.data?.url) {
+        return muxJson({ success: false, error: muxData?.error?.messages?.[0] || 'فشل إنشاء رابط الرفع على Mux.' }, 502);
+      }
+      return muxJson({
+        success: true,
+        uploadId: muxData.data.id,
+        uploadUrl: muxData.data.url,
+        assetId: muxData.data.asset_id || null,
+        accountUsed: usedIdx,
+      });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر بدء رفع الفيديو.' }, 500);
     }
@@ -478,30 +800,39 @@ export const onRequest = async (context) => {
     const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
     if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
-      const response = await fetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]), { headers: { Authorization: muxAuth() } });
+      const { res: response } = await muxFetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]));
       const payload = await response.json();
       if (!response.ok) return muxJson({ success: false, error: 'تعذر قراءة حالة الرفع.' }, 502);
       const uploadCourseId = muxPassthroughCourseId(payload?.data?.new_asset_settings?.passthrough);
-      if (!uploadCourseId || uploadCourseId !== courseId) return muxJson({ success: false, error: 'جلسة الرفع لا تخص هذا الكورس.' }, 403);
+      if (uploadCourseId && uploadCourseId !== courseId) return muxJson({ success: false, error: 'جلسة الرفع لا تخص هذا الكورس.' }, 403);
       const assetId = payload?.data?.asset_id;
       if (!assetId) return muxJson({ success: true, status: payload?.data?.status || 'waiting' });
-      const assetResponse = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), { headers: { Authorization: muxAuth() } });
+      const { res: assetResponse } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId));
       const assetPayload = await assetResponse.json();
       const asset = assetPayload?.data;
-      let playbackId = asset?.playback_ids?.find(p => p.policy === 'public')?.id || null;
-      // Compatibility: if an asset was created without a public playback ID,
-      // add one so the platform can play it without a signing key.
+      const signingKey = await loadMuxSigningKey().catch(() => null);
+      let playbackId = signingKey
+        ? (asset?.playback_ids?.find(p => p.policy === 'signed')?.id || asset?.playback_ids?.find(p => p.policy === 'public')?.id || null)
+        : (asset?.playback_ids?.find(p => p.policy === 'public')?.id || null);
       if (asset?.status === 'ready' && !playbackId) {
-        const addPlayback = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
+        const { res: addPlayback } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
           method: 'POST',
-          headers: { Authorization: muxAuth(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ policy: 'public' }),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ policy: signingKey ? 'signed' : 'public' }),
         });
         const addPayload = await addPlayback.json().catch(() => ({}));
         if (addPlayback.ok) playbackId = addPayload?.data?.id || null;
-        if (!playbackId) playbackId = asset?.playback_ids?.find(p => p.policy === 'signed')?.id || null;
+        if (!playbackId) playbackId = asset?.playback_ids?.[0]?.id || null;
       }
-      return muxJson({ success: true, status: asset?.status || payload?.data?.status, assetId, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset?.duration || null, playbackPolicy: 'public' });
+      return muxJson({
+        success: true,
+        status: asset?.status || payload?.data?.status,
+        assetId,
+        playbackId,
+        playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null,
+        duration: asset?.duration || null,
+        playbackPolicy: signingKey ? 'signed' : 'public',
+      });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر قراءة حالة الفيديو.' }, 500);
     }
@@ -513,18 +844,23 @@ export const onRequest = async (context) => {
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
-    if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
-    if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
+    if (courseId) {
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+      if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
+    } else if (staff.role !== 'admin') {
+      return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+    }
     try {
-      const response = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(muxAssetMatch[1]), { headers: { Authorization: muxAuth() } });
+      const { res: response } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(muxAssetMatch[1]));
       const payload = await response.json();
       if (!response.ok || !payload?.data) return muxJson({ success: false, error: 'الفيديو غير موجود.' }, 404);
       const asset = payload.data;
-      if (muxPassthroughCourseId(asset.passthrough) !== courseId) return muxJson({ success: false, error: 'الفيديو لا يخص هذا الكورس.' }, 403);
+      if (courseId && muxPassthroughCourseId(asset.passthrough) && muxPassthroughCourseId(asset.passthrough) !== courseId) {
+        return muxJson({ success: false, error: 'الفيديو لا يخص هذا الكورس.' }, 403);
+      }
       const playbackId =
-        asset.playback_ids?.find(p => p.policy === 'public')?.id ||
         asset.playback_ids?.find(p => p.policy === 'signed')?.id ||
+        asset.playback_ids?.find(p => p.policy === 'public')?.id ||
         asset.playback_ids?.[0]?.id ||
         null;
       return muxJson({ success: true, id: asset.id, status: asset.status, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset.duration || null });
@@ -545,7 +881,7 @@ export const onRequest = async (context) => {
       return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
     }
     try {
-      const result = await deleteMuxAssetByTarget({ assetId: muxAssetMatch[1] });
+      const result = await deleteMuxAssetByTarget({ assetId: muxAssetMatch[1], playbackId: url.searchParams.get('playbackId') || '' });
       if (!result.success) return muxJson({ success: false, error: result.error }, result.status || 502);
       return muxJson(result);
     } catch (err) {
@@ -606,17 +942,16 @@ export const onRequest = async (context) => {
       );
     if (!playbackBelongsToCourse) return muxJson({ success: false, error: 'الفيديو غير مرتبط بهذا الكورس.' }, 403);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
+    if (!sessionCheck.valid) {
+      return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
+    }
     const isFreeCourse = Number(courseData.price || 0) === 0;
     if (!staff.isStaff && !isFreeCourse) {
-      let profile = await serverSupabase.from('platform_users').select('profile_data').eq('auth_uid', auth.user.id).maybeSingle();
-      if (!profile.data) {
-        profile = await serverSupabase.from('platform_users').select('profile_data').eq('id', auth.user.id).maybeSingle();
+      const enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
+      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) {
+        return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
       }
-      if (!profile.data && auth.user.email) {
-        profile = await serverSupabase.from('platform_users').select('profile_data').ilike('email', String(auth.user.email).trim()).maybeSingle();
-      }
-      const enrolled = profile.data?.profile_data?.enrolledCourseIds || [];
-      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
     }
     try {
       const signingKey = await loadMuxSigningKey();
@@ -649,6 +984,124 @@ export const onRequest = async (context) => {
       return muxJson({ success: true, token: unsigned + '.' + b64url(signature), expiresIn: 3600 });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
+    }
+  }
+
+  // Agora Dual-Account Live Streaming API for Cloudflare Pages (keys live strictly in Pages.dev env secrets)
+  const resolveAgoraAccount = (idx) => {
+    if (idx === 1) {
+      return {
+        appId: String(env.AGORA_APP_ID_1 || env.AGORA_APP_ID || '').trim(),
+        appCertificate: String(env.AGORA_APP_CERTIFICATE_1 || env.AGORA_APP_CERTIFICATE || '').trim(),
+      };
+    }
+    return {
+      appId: String(env.AGORA_APP_ID_2 || '').trim(),
+      appCertificate: String(env.AGORA_APP_CERTIFICATE_2 || '').trim(),
+    };
+  };
+  const getSafeAgoraConfig = async () => {
+    const acc1 = resolveAgoraAccount(1);
+    const acc2 = resolveAgoraAccount(2);
+    const { agoraActiveAccount } = await loadMediaActiveAccounts();
+    const active = agoraActiveAccount === 2 ? acc2 : acc1;
+    const fallback = agoraActiveAccount === 2 ? acc1 : acc2;
+    const effective = active.appId ? active : fallback;
+    const resolvedActiveIndex = active.appId ? agoraActiveAccount : (fallback.appId ? (agoraActiveAccount === 1 ? 2 : 1) : 1);
+    return {
+      appId: effective.appId || '',
+      activeAccount: resolvedActiveIndex,
+      account1Configured: Boolean(acc1.appId),
+      account2Configured: Boolean(acc2.appId),
+      account1AppId: acc1.appId ? `${acc1.appId.slice(0, 8)}••••` : '',
+      account2AppId: acc2.appId ? `${acc2.appId.slice(0, 8)}••••` : '',
+      account1HasCertificate: Boolean(acc1.appCertificate),
+      account2HasCertificate: Boolean(acc2.appCertificate),
+      dualAccountReady: Boolean(acc1.appId && acc2.appId),
+    };
+  };
+  if (path === '/api/live/agora/config' && request.method === 'GET') {
+    const cfg = await getSafeAgoraConfig();
+    return muxJson({ success: true, ...cfg });
+  }
+  if (path === '/api/live/agora/switch-account' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) {
+      return muxJson({ success: false, error: 'غير مصرح بتبديل حساب Agora.' }, 403);
+    }
+    const body = await request.json().catch(() => ({}));
+    const target = body?.target === 2 ? 2 : 1;
+    await saveMediaActiveAccount('agora', target);
+    const cfg = await getSafeAgoraConfig();
+    return muxJson({ success: true, message: `تم تفعيل حساب Agora رقم ${target} بنجاح!`, ...cfg });
+  }
+  if (path === '/api/live/agora/credentials' && request.method === 'POST') {
+    return muxJson({
+      success: false,
+      error: 'مفاتيح Agora تُدار حصرياً عبر إعدادات Cloudflare Pages (Variables & Secrets) ولا تُحفظ في ملفات المنصة.',
+    }, 400);
+  }
+  if (path === '/api/live/agora/token' && request.method === 'GET') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: 'يرجى تسجيل الدخول للانضمام إلى البث المباشر.' }, 401);
+    try {
+      const channel = String(url.searchParams.get('channel') || 'main_lecture').trim();
+      const courseId = String(url.searchParams.get('courseId') || '').trim();
+      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+      const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
+      if (!sessionCheck.valid) {
+        return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
+      }
+
+      if (!staff.isStaff && courseId) {
+        const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+        const courseData = courseRes.data?.catalog_data || {};
+        const isFreeCourse = courseRes.data && Number(courseData.price || 0) === 0;
+        const enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
+        if (!isFreeCourse && (!Array.isArray(enrolled) || !enrolled.includes(courseId))) {
+          return muxJson({ success: false, error: 'هذا البث المباشر متاح للمشتركين في الكورس فقط.' }, 403);
+        }
+      }
+
+      const acc1 = resolveAgoraAccount(1);
+      const acc2 = resolveAgoraAccount(2);
+      const { agoraActiveAccount } = await loadMediaActiveAccounts();
+      const active = agoraActiveAccount === 2 ? acc2 : acc1;
+      const fallback = agoraActiveAccount === 2 ? acc1 : acc2;
+      const effective = active.appId ? active : fallback;
+
+      if (!effective.appId) {
+        return muxJson({
+          success: false,
+          error: 'حساب Agora غير مربوط بعد: أضف AGORA_APP_ID_1 في إعدادات متغيرات البيئة على Pages.dev.',
+        }, 400);
+      }
+
+      const safeChannel = channel.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'main_lecture';
+      const uid = toNumericAgoraUid(auth.user.id);
+      const expireSeconds = 14400;
+      const expiresAt = Math.floor(Date.now() / 1000) + expireSeconds;
+      const role = staff.isStaff ? 'publisher' : 'subscriber';
+      const token = effective.appCertificate
+        ? await buildAgoraRtcToken2(effective.appId, effective.appCertificate, safeChannel, uid, role, expireSeconds)
+        : null;
+
+      return muxJson({
+        success: true,
+        token,
+        appId: effective.appId,
+        channel: safeChannel,
+        uid,
+        role,
+        expiresAt,
+        testingMode: !effective.appCertificate,
+        isHost: staff.isStaff,
+        userName: sessionCheck.normUser?.name || auth.user.user_metadata?.name || 'طالب',
+      });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'فشل توليد رمز البث المباشر.' }, 500);
     }
   }
 
@@ -1439,6 +1892,66 @@ export const onRequest = async (context) => {
       });
     } catch {
       return new Response(JSON.stringify({ error: 'فشل حفظ التسليمات.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff)
+  if (path === '/api/courses' && request.method === 'GET') {
+    try {
+      const authHeader = request.headers.get('Authorization');
+      let staffCheck = { isStaff: false, role: 'student' };
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.replace('Bearer ', '').trim();
+        const { data: { user } } = await publicSupabase.auth.getUser(token);
+        if (user) {
+          staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+        }
+      }
+      const coursesRes = await serverSupabase.from('courses').select('*');
+      if (coursesRes.error) throw new Error(coursesRes.error.message);
+      const rawCourses = coursesRes.data?.map((r) => r.catalog_data || r) || [];
+      const safeCourses = staffCheck.isStaff ? rawCourses : rawCourses.map((course) => ({
+        ...course,
+        lessons: (course.lessons || []).map((l) => ({
+          ...l,
+          videos: (l.videos || []).map((v) => ({
+            ...v,
+            quiz: v.quiz ? {
+              ...v.quiz,
+              questions: (v.quiz.questions || []).map((q) => ({
+                ...q,
+                correctOptionIndex: undefined,
+                modelAnswer: '',
+                modelAnswerImage: '',
+              })),
+            } : undefined,
+          })),
+          exams: (l.exams || []).map((ex) => ({
+            ...ex,
+            questions: (ex.questions || []).map((q) => ({
+              ...q,
+              correctOptionIndex: undefined,
+              modelAnswer: '',
+              modelAnswerImage: '',
+            })),
+          })),
+        })),
+      }));
+      return new Response(JSON.stringify({ success: true, courses: safeCourses }), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Vary': 'Authorization',
+          'Cache-Control': staffCheck.isStaff
+            ? 'private, no-store'
+            : 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
+          ...corsHeaders,
+        },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل تحميل الكورسات.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
     }
   }
 

@@ -236,14 +236,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [muxSigningKeyResult, setMuxSigningKeyResult] = useState<{ signingKeyId: string; signingPrivateKey: string } | null>(null);
   const [muxInfraStatus, setMuxInfraStatus] = useState<any>(null);
   const [agoraInfraStatus, setAgoraInfraStatus] = useState<any>(null);
-  const [muxAcc1Id, setMuxAcc1Id] = useState('');
-  const [muxAcc1Secret, setMuxAcc1Secret] = useState('');
-  const [muxAcc2Id, setMuxAcc2Id] = useState('');
-  const [muxAcc2Secret, setMuxAcc2Secret] = useState('');
-  const [agoraAcc1Id, setAgoraAcc1Id] = useState('');
-  const [agoraAcc1Cert, setAgoraAcc1Cert] = useState('');
-  const [agoraAcc2Id, setAgoraAcc2Id] = useState('');
-  const [agoraAcc2Cert, setAgoraAcc2Cert] = useState('');
   const [isSavingMediaInfra, setIsSavingMediaInfra] = useState(false);
   const [pendingDangerConfirm, setPendingDangerConfirm] = useState<
     'clear_sb' | 'clear_cache' | 'clear_courses' | 'clear_students' | 'clear_all' | null
@@ -381,42 +373,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleSaveMuxAccount = async (account: 1 | 2) => {
-    const tokenId = (account === 1 ? muxAcc1Id : muxAcc2Id).trim();
-    const tokenSecret = (account === 1 ? muxAcc1Secret : muxAcc2Secret).trim();
-    if (!tokenId || !tokenSecret) {
-      showFeedback(`يرجى إدخال Token ID و Token Secret لحساب Mux رقم ${account}.`, 'error');
-      return;
-    }
-    setIsSavingMediaInfra(true);
-    try {
-      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/mux/dual-account/credentials', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ account, tokenId, tokenSecret }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setMuxInfraStatus(data);
-        if (account === 1) {
-          setMuxAcc1Id('');
-          setMuxAcc1Secret('');
-        } else {
-          setMuxAcc2Id('');
-          setMuxAcc2Secret('');
-        }
-        showFeedback(data.message || `تم حفظ بيانات حساب Mux رقم ${account} في جلسة الخادم بنجاح!`, 'success');
-      } else {
-        showFeedback(data.error || 'تعذر حفظ بيانات حساب Mux.', 'error');
-      }
-    } catch {
-      showFeedback('تعذر الاتصال بالخادم لحفظ بيانات Mux.', 'error');
-    } finally {
-      setIsSavingMediaInfra(false);
-    }
-  };
-
   const handleSwitchAgoraAccount = async (target: 1 | 2) => {
     setIsSavingMediaInfra(true);
     try {
@@ -435,42 +391,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     } catch {
       showFeedback('تعذر الاتصال بالخادم لتبديل حساب Agora.', 'error');
-    } finally {
-      setIsSavingMediaInfra(false);
-    }
-  };
-
-  const handleSaveAgoraAccount = async (account: 1 | 2) => {
-    const appId = (account === 1 ? agoraAcc1Id : agoraAcc2Id).trim();
-    const appCertificate = (account === 1 ? agoraAcc1Cert : agoraAcc2Cert).trim();
-    if (!appId) {
-      showFeedback(`يرجى إدخال App ID لحساب Agora رقم ${account}.`, 'error');
-      return;
-    }
-    setIsSavingMediaInfra(true);
-    try {
-      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/live/agora/credentials', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ account, appId, appCertificate }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setAgoraInfraStatus(data);
-        if (account === 1) {
-          setAgoraAcc1Id('');
-          setAgoraAcc1Cert('');
-        } else {
-          setAgoraAcc2Id('');
-          setAgoraAcc2Cert('');
-        }
-        showFeedback(data.message || `تم ربط حساب Agora رقم ${account} بنجاح!`, 'success');
-      } else {
-        showFeedback(data.error || 'تعذر حفظ بيانات Agora.', 'error');
-      }
-    } catch {
-      showFeedback('تعذر الاتصال بالخادم لحفظ بيانات Agora.', 'error');
     } finally {
       setIsSavingMediaInfra(false);
     }
@@ -4349,7 +4269,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            {/* Dual-Account Video Storage (Mux) & Live Streaming (Agora) Card */}
+            {/* Dual-Account Video Storage (Mux) & Live Streaming (Agora) Card — Pages.dev Env Secrets Only */}
             <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
@@ -4358,7 +4278,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>تخزين الحصص المسجلة (Mux) والبث المباشر (Agora Dual Accounts)</span>
                   </h4>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    الحصص المسجلة تُرفع على <b className="text-slate-800">Mux</b> مع دعم حسابين والتنقل التلقائي بينهما عند اكتمال الحد، والبث المباشر يعمل عبر <b className="text-slate-800">Agora.io</b> (حسابان = 20,000 دقيقة مجانية شهرياً). جميع المفاتيح السرية تُحفظ على الخادم فقط ولا تظهر أبداً في المتصفح.
+                    جميع المفاتيح تُقرأ حصرياً من متغيرات وأسرار <b className="text-slate-800">Cloudflare Pages (Pages.dev → Settings → Variables and Secrets)</b> ولا تُحفظ نهائياً داخل ملفات المنصة.
                   </p>
                 </div>
                 <button
@@ -4367,7 +4287,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-black flex items-center gap-1.5 self-start cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>تحديث الحالة</span>
+                  <span>فحص حالة المفاتيح</span>
                 </button>
               </div>
 
@@ -4382,7 +4302,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div>
                         <h5 className="font-black text-slate-900 text-sm">حسابات Mux للحصص المسجلة</h5>
                         <span className="text-[11px] text-slate-500 font-bold">
-                          التبديل التلقائي مفعل عند وصول الحساب النشط للحد
+                          تنقل تلقائي للحساب الاحتياطي عند امتلاء الحد
                         </span>
                       </div>
                     </div>
@@ -4414,85 +4334,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Account 1 Inputs */}
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-black text-slate-800">
-                      <span>حساب Mux رقم 1 {muxInfraStatus?.account1TokenPreview ? `(${muxInfraStatus.account1TokenPreview})` : ''}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${muxInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
-                        {muxInfraStatus?.account1Configured ? 'مربوط وجاهز' : 'غير مربوط'}
+                  {/* Account 1 & 2 Status Rows */}
+                  <div className="space-y-2.5">
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">
+                          حساب Mux رقم 1 {muxInfraStatus?.account1TokenPreview ? `(${muxInfraStatus.account1TokenPreview})` : ''}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
+                          MUX_TOKEN_ID_1 • MUX_TOKEN_SECRET_1
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${muxInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {muxInfraStatus?.account1Configured ? 'مفعل من Pages.dev ✅' : 'أضفه في Pages.dev'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={muxAcc1Id}
-                        onChange={(e) => setMuxAcc1Id(e.target.value)}
-                        placeholder="MUX_TOKEN_ID_1"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                      <input
-                        type="password"
-                        dir="ltr"
-                        value={muxAcc1Secret}
-                        onChange={(e) => setMuxAcc1Secret(e.target.value)}
-                        placeholder="MUX_TOKEN_SECRET_1"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSavingMediaInfra}
-                      onClick={() => handleSaveMuxAccount(1)}
-                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                    >
-                      ربط / تحديث حساب Mux 1
-                    </button>
-                  </div>
 
-                  {/* Account 2 Inputs */}
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-black text-slate-800">
-                      <span>حساب Mux رقم 2 {muxInfraStatus?.account2TokenPreview ? `(${muxInfraStatus.account2TokenPreview})` : ''}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${muxInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                        {muxInfraStatus?.account2Configured ? 'مربوط وجاهز' : 'اختياري (احتياطي)'}
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">
+                          حساب Mux رقم 2 {muxInfraStatus?.account2TokenPreview ? `(${muxInfraStatus.account2TokenPreview})` : ''}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
+                          MUX_TOKEN_ID_2 • MUX_TOKEN_SECRET_2
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${muxInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                        {muxInfraStatus?.account2Configured ? 'مفعل من Pages.dev ✅' : 'احتياطي (اختياري)'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={muxAcc2Id}
-                        onChange={(e) => setMuxAcc2Id(e.target.value)}
-                        placeholder="MUX_TOKEN_ID_2"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                      <input
-                        type="password"
-                        dir="ltr"
-                        value={muxAcc2Secret}
-                        onChange={(e) => setMuxAcc2Secret(e.target.value)}
-                        placeholder="MUX_TOKEN_SECRET_2"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSavingMediaInfra}
-                      onClick={() => handleSaveMuxAccount(2)}
-                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                    >
-                      ربط / تحديث حساب Mux 2
-                    </button>
                   </div>
 
                   {/* Mux Signing Key */}
                   <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="text-xs text-indigo-950 font-bold">
-                      <span>مفتاح توقيع الروابط السرية (Signed Playback): </span>
-                      <b className={muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'text-emerald-700' : 'text-amber-700'}>
-                        {muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'مُفعّل ومحمي 🔒' : 'غير مُنشأ بعد'}
-                      </b>
+                    <div className="space-y-0.5">
+                      <div className="text-xs text-indigo-950 font-bold">
+                        <span>مفتاح توقيع الروابط السرية (Signed Playback): </span>
+                        <b className={muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'text-emerald-700' : 'text-amber-700'}>
+                          {muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'مُفعّل ومحمي 🔒' : 'اختياري (غير مضاف)'}
+                        </b>
+                      </div>
+                      <div className="text-[10px] font-mono text-indigo-700" dir="ltr">
+                        MUX_SIGNING_KEY_ID • MUX_SIGNING_PRIVATE_KEY
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -4500,7 +4384,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={handleCreateMuxSigningKey}
                       className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
                     >
-                      {isCreatingMuxSigningKey ? 'جاري التوليد...' : 'توليد مفتاح توقيع Mux 🔒'}
+                      {isCreatingMuxSigningKey ? 'جاري الفحص...' : 'توليد / التحقق 🔒'}
                     </button>
                   </div>
                 </div>
@@ -4547,88 +4431,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Agora Account 1 */}
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-black text-slate-800">
-                      <span>حساب Agora رقم 1 {agoraInfraStatus?.account1AppId ? `(${agoraInfraStatus.account1AppId})` : ''}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${agoraInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
+                  {/* Agora Account 1 & 2 Status Rows */}
+                  <div className="space-y-2.5">
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">
+                          حساب Agora رقم 1 {agoraInfraStatus?.account1AppId ? `(${agoraInfraStatus.account1AppId})` : ''}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
+                          AGORA_APP_ID_1 • AGORA_APP_CERTIFICATE_1
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${agoraInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
                         {agoraInfraStatus?.account1Configured
                           ? agoraInfraStatus?.account1HasCertificate
-                            ? 'مربوط بتوكن مشفر 🔒'
-                            : 'مربوط (Testing Mode)'
-                          : 'غير مربوط'}
+                            ? 'مفعل بتوكن مشفر 🔒'
+                            : 'مفعل (Testing Mode) ✅'
+                          : 'أضفه في Pages.dev'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={agoraAcc1Id}
-                        onChange={(e) => setAgoraAcc1Id(e.target.value)}
-                        placeholder="AGORA_APP_ID_1"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                      <input
-                        type="password"
-                        dir="ltr"
-                        value={agoraAcc1Cert}
-                        onChange={(e) => setAgoraAcc1Cert(e.target.value)}
-                        placeholder="AGORA_APP_CERTIFICATE_1"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSavingMediaInfra}
-                      onClick={() => handleSaveAgoraAccount(1)}
-                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                    >
-                      ربط / تحديث حساب Agora 1
-                    </button>
-                  </div>
 
-                  {/* Agora Account 2 */}
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs font-black text-slate-800">
-                      <span>حساب Agora رقم 2 {agoraInfraStatus?.account2AppId ? `(${agoraInfraStatus.account2AppId})` : ''}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${agoraInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">
+                          حساب Agora رقم 2 {agoraInfraStatus?.account2AppId ? `(${agoraInfraStatus.account2AppId})` : ''}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
+                          AGORA_APP_ID_2 • AGORA_APP_CERTIFICATE_2
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${agoraInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                         {agoraInfraStatus?.account2Configured
                           ? agoraInfraStatus?.account2HasCertificate
-                            ? 'مربوط بتوكن مشفر 🔒'
-                            : 'مربوط (Testing Mode)'
-                          : 'اختياري (10,000 د إضافية)'}
+                            ? 'مفعل بتوكن مشفر 🔒'
+                            : 'مفعل (Testing Mode) ✅'
+                          : 'احتياطي (10,000 د إضافية)'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        dir="ltr"
-                        value={agoraAcc2Id}
-                        onChange={(e) => setAgoraAcc2Id(e.target.value)}
-                        placeholder="AGORA_APP_ID_2"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                      <input
-                        type="password"
-                        dir="ltr"
-                        value={agoraAcc2Cert}
-                        onChange={(e) => setAgoraAcc2Cert(e.target.value)}
-                        placeholder="AGORA_APP_CERTIFICATE_2"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSavingMediaInfra}
-                      onClick={() => handleSaveAgoraAccount(2)}
-                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                    >
-                      ربط / تحديث حساب Agora 2
-                    </button>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
-                    <b>لتثبيت المفاتيح بشكل دائم بعد إعادة تشغيل الخادم:</b> أضف المتغيرات <code className="font-mono">MUX_TOKEN_ID_1/2</code> و <code className="font-mono">MUX_TOKEN_SECRET_1/2</code> و <code className="font-mono">AGORA_APP_ID_1/2</code> و <code className="font-mono">AGORA_APP_CERTIFICATE_1/2</code> في أسرار البيئة بالخادم.
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-950 leading-relaxed">
+                    <b>مسار الإضافة على Cloudflare Pages:</b><br />
+                    Dashboard → Workers &amp; Pages → مشروعك → Settings → Variables and Secrets → Production → Add variable/secret ثم أعد النشر (Retry deployment).
                   </div>
                 </div>
               </div>

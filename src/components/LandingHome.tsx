@@ -75,7 +75,6 @@ interface LandingHomeProps {
 
 const DEFAULT_HOME_SECTIONS: HomeSectionConfig[] = [
   { id: 'hero', label: 'الواجهة الترحيبية الرئيسية (Hero Banner)', visible: true },
-  { id: 'stats', label: 'شريط الإحصائيات السريعة للمنصة', visible: true },
   { id: 'courses', label: 'قسم استكشف الكورسات والمواد الدراسية', visible: true },
   { id: 'features', label: 'قسم لماذا تختار المنصة؟ (المميزات)', visible: true },
 ];
@@ -456,7 +455,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const buildSectionsList = (): HomeSectionConfig[] => {
     const base =
       activeSettings.homeSections && activeSettings.homeSections.length > 0
-        ? activeSettings.homeSections.filter((s) => s.id !== 'custom_blocks' && s.id !== 'teachers' && s.id !== 'competitions')
+        ? activeSettings.homeSections.filter((s) => s.id !== 'custom_blocks' && s.id !== 'teachers' && s.id !== 'competitions' && s.id !== 'stats')
         : [...DEFAULT_HOME_SECTIONS];
 
     // Ensure all customBlocks are represented in the sections ordering list
@@ -1166,56 +1165,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
         );
 
       case 'stats':
-        return (
-          <div key="stats" className={wrapperClass}>
-            {renderAdminControls()}
-            <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-              {statsList.map((stat, idx) => (
-                <ScrollRevealItem
-                  key={idx}
-                  delayIndex={idx + 1}
-                  disabled={isVisualEditMode}
-                  className="flex items-center gap-4 rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#16161A]"
-                >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1769D2]/10 text-[#1769D2]">
-                    {idx === 0 ? <BookOpen className="h-5 w-5" /> : idx === 1 ? <Layers className="h-5 w-5" /> : idx === 2 ? <GraduationCap className="h-5 w-5" /> : <TrendingUp className="h-5 w-5" />}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    {isVisualEditMode ? (
-                      <div className="space-y-1">
-                        <input
-                          type="text"
-                          value={stat.value ?? ''}
-                          onChange={(e) => {
-                            const nextStats = [...statsList];
-                            nextStats[idx] = { ...nextStats[idx], value: e.target.value };
-                            setDraftSettings({ ...draftSettings, customStats: nextStats });
-                          }}
-                          className="w-full rounded border border-neutral-300 px-2 py-1 text-sm font-black text-[#151515]"
-                        />
-                        <input
-                          type="text"
-                          value={stat.label ?? ''}
-                          onChange={(e) => {
-                            const nextStats = [...statsList];
-                            nextStats[idx] = { ...nextStats[idx], label: e.target.value };
-                            setDraftSettings({ ...draftSettings, customStats: nextStats });
-                          }}
-                          className="w-full rounded border border-neutral-300 px-2 py-1 text-[10px] font-bold text-neutral-600"
-                        />
-                      </div>
-                    ) : (
-                      <>
-                        <div className="font-mono-num text-2xl font-black text-[#151515] dark:text-white">{stat.value}</div>
-                        <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">{stat.label}</div>
-                      </>
-                    )}
-                  </div>
-                </ScrollRevealItem>
-              ))}
-            </section>
-          </div>
-        );
+        return null;
 
       case 'teachers':
         return null;
@@ -1559,7 +1509,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
               {/* 6 Features Grid (Khaled Sakr Style) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
-                {WHY_CHOOSE_FEATURES.map((feat) => {
+                {WHY_CHOOSE_FEATURES.map((feat, idx) => {
                   const IconComp = feat.icon;
                   return (
                     <div
@@ -1568,9 +1518,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
-                          <div className="h-10 w-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center transition-colors group-hover:bg-[#E31B23] group-hover:text-white">
-                            <IconComp className="h-5 w-5" />
-                          </div>
+                          {idx >= 3 && (
+                            <div className="h-10 w-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center transition-colors group-hover:bg-[#E31B23] group-hover:text-white">
+                              <IconComp className="h-5 w-5" />
+                            </div>
+                          )}
                           <span className="font-mono text-xs font-black text-neutral-400 dark:text-neutral-500">
                             {feat.number}
                           </span>

@@ -1,9 +1,5 @@
-import fs from 'fs';
-import path from 'path';
 import agoraToken from 'agora-token';
 const { RtcTokenBuilder, RtcRole } = agoraToken;
-
-const AGORA_SECRETS_FILE = path.join(process.cwd(), 'data', 'agora_secrets.json');
 
 export interface AgoraAccount {
   appId: string;
@@ -11,79 +7,20 @@ export interface AgoraAccount {
   label?: string;
 }
 
-export interface AgoraConfigState {
-  activeAccountIndex: 1 | 2;
-  account1: AgoraAccount;
-  account2: AgoraAccount;
-  autoRotateOnLimit: boolean;
-}
-
-const agoraState: AgoraConfigState = {
-  activeAccountIndex: 1,
-  account1: {
-    appId: process.env.AGORA_APP_ID_1 || process.env.AGORA_APP_ID || '',
-    appCertificate: process.env.AGORA_APP_CERTIFICATE_1 || process.env.AGORA_APP_CERTIFICATE || '',
-    label: 'حساب Agora الأساسي (10,000 دقيقة مجانية)',
-  },
-  account2: {
-    appId: process.env.AGORA_APP_ID_2 || '',
-    appCertificate: process.env.AGORA_APP_CERTIFICATE_2 || '',
-    label: 'حساب Agora الاحتياطي (10,000 دقيقة إضافية)',
-  },
-  autoRotateOnLimit: true,
-};
-
-function loadPersistedAgoraSecrets() {
-  try {
-    if (!fs.existsSync(AGORA_SECRETS_FILE)) return;
-    const raw = JSON.parse(fs.readFileSync(AGORA_SECRETS_FILE, 'utf8'));
-    if (!raw || typeof raw !== 'object') return;
-    if (raw.activeAccountIndex === 1 || raw.activeAccountIndex === 2) {
-      agoraState.activeAccountIndex = raw.activeAccountIndex;
-    }
-    if (raw.account1?.appId) agoraState.account1.appId = String(raw.account1.appId);
-    if (raw.account1?.appCertificate) agoraState.account1.appCertificate = String(raw.account1.appCertificate);
-    if (raw.account1?.label) agoraState.account1.label = String(raw.account1.label);
-    if (raw.account2?.appId) agoraState.account2.appId = String(raw.account2.appId);
-    if (raw.account2?.appCertificate) agoraState.account2.appCertificate = String(raw.account2.appCertificate);
-    if (raw.account2?.label) agoraState.account2.label = String(raw.account2.label);
-  } catch {}
-}
-
-function persistAgoraSecrets() {
-  try {
-    const dir = path.dirname(AGORA_SECRETS_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      AGORA_SECRETS_FILE,
-      JSON.stringify(
-        {
-          activeAccountIndex: agoraState.activeAccountIndex,
-          account1: agoraState.account1,
-          account2: agoraState.account2,
-        },
-        null,
-        2
-      ),
-      { mode: 0o600 }
-    );
-  } catch {}
-}
-
-loadPersistedAgoraSecrets();
+let activeAgoraAccountIndex: 1 | 2 = 1;
 
 function getResolvedAccount(idx: 1 | 2): AgoraAccount {
   if (idx === 1) {
     return {
-      appId: (agoraState.account1.appId || process.env.AGORA_APP_ID_1 || process.env.AGORA_APP_ID || '').trim(),
-      appCertificate: (agoraState.account1.appCertificate || process.env.AGORA_APP_CERTIFICATE_1 || process.env.AGORA_APP_CERTIFICATE || '').trim(),
-      label: agoraState.account1.label,
+      appId: (process.env.AGORA_APP_ID_1 || process.env.AGORA_APP_ID || '').trim(),
+      appCertificate: (process.env.AGORA_APP_CERTIFICATE_1 || process.env.AGORA_APP_CERTIFICATE || '').trim(),
+      label: 'حساب Agora الأساسي (10,000 دقيقة مجانية)',
     };
   }
   return {
-    appId: (agoraState.account2.appId || process.env.AGORA_APP_ID_2 || '').trim(),
-    appCertificate: (agoraState.account2.appCertificate || process.env.AGORA_APP_CERTIFICATE_2 || '').trim(),
-    label: agoraState.account2.label,
+    appId: (process.env.AGORA_APP_ID_2 || '').trim(),
+    appCertificate: (process.env.AGORA_APP_CERTIFICATE_2 || '').trim(),
+    label: 'حساب Agora الاحتياطي (10,000 دقيقة إضافية)',
   };
 }
 
@@ -93,13 +30,13 @@ function getResolvedAccount(idx: 1 | 2): AgoraAccount {
 export function getSafeAgoraClientConfig() {
   const acc1 = getResolvedAccount(1);
   const acc2 = getResolvedAccount(2);
-  const active = agoraState.activeAccountIndex === 1 ? acc1 : acc2;
-  const fallback = agoraState.activeAccountIndex === 1 ? acc2 : acc1;
+  const active = activeAgoraAccountIndex === 1 ? acc1 : acc2;
+  const fallback = activeAgoraAccountIndex === 1 ? acc2 : acc1;
   const effective = active.appId ? active : fallback;
 
   return {
     appId: effective.appId || '',
-    activeAccount: active.appId ? agoraState.activeAccountIndex : (fallback.appId ? (agoraState.activeAccountIndex === 1 ? 2 : 1) : 1),
+    activeAccount: active.appId ? activeAgoraAccountIndex : (fallback.appId ? (activeAgoraAccountIndex === 1 ? 2 : 1) : 1),
     account1Configured: Boolean(acc1.appId),
     account2Configured: Boolean(acc2.appId),
     account1AppId: acc1.appId ? `${acc1.appId.slice(0, 8)}••••` : '',
@@ -114,29 +51,17 @@ export function getSafeAgoraClientConfig() {
  * Switch active Agora account (1 or 2)
  */
 export function switchAgoraAccount(target: 1 | 2) {
-  agoraState.activeAccountIndex = target;
-  persistAgoraSecrets();
+  activeAgoraAccountIndex = target;
   return getSafeAgoraClientConfig();
 }
 
 /**
- * Updates Agora credentials dynamically in server memory and persists securely on disk (secrets stay server-side only)
+ * Environment-only mode: credentials live on Pages.dev / server env vars, never in platform files
  */
 export function updateAgoraCredentials(
-  account: 1 | 2,
-  credentials: { appId?: string; appCertificate?: string; label?: string }
+  _account: 1 | 2,
+  _credentials: { appId?: string; appCertificate?: string; label?: string }
 ) {
-  const target = account === 1 ? agoraState.account1 : agoraState.account2;
-  if (credentials.appId !== undefined && credentials.appId.trim()) {
-    target.appId = credentials.appId.trim();
-  }
-  if (credentials.appCertificate !== undefined && credentials.appCertificate.trim()) {
-    target.appCertificate = credentials.appCertificate.trim();
-  }
-  if (credentials.label !== undefined && credentials.label.trim()) {
-    target.label = credentials.label.trim();
-  }
-  persistAgoraSecrets();
   return getSafeAgoraClientConfig();
 }
 
@@ -164,8 +89,8 @@ export function generateAgoraRtcToken(
 ): { token: string | null; appId: string; channel: string; uid: number; role: string; expiresAt: number; testingMode: boolean } {
   const acc1 = getResolvedAccount(1);
   const acc2 = getResolvedAccount(2);
-  const active = agoraState.activeAccountIndex === 1 ? acc1 : acc2;
-  const fallback = agoraState.activeAccountIndex === 1 ? acc2 : acc1;
+  const active = activeAgoraAccountIndex === 1 ? acc1 : acc2;
+  const fallback = activeAgoraAccountIndex === 1 ? acc2 : acc1;
   const effective = active.appId ? active : fallback;
 
   const appId = effective.appId;
