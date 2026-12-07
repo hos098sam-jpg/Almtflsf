@@ -3,16 +3,162 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 
-// Mux credentials must be supplied by the server runtime. Never commit credentials.
+// Mux credentials must be supplied by the server runtime (process.env or Admin runtime session). Never commit credentials.
 const MUX_API_BASE = 'https://api.mux.com/video/v1';
+const MUX_SECRETS_FILE = path.join(process.cwd(), 'data', 'mux_secrets.json');
 
-function getMuxAuthHeader(): string {
-  const tokenId = process.env.MUX_TOKEN_ID?.trim();
-  const tokenSecret = process.env.MUX_TOKEN_SECRET?.trim();
-  if (!tokenId || !tokenSecret) {
-    throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID و MUX_TOKEN_SECRET إلى أسرار الخادم.');
+let activeMuxAccountIndex: 1 | 2 = 1;
+
+interface RuntimeMuxAccount {
+  tokenId: string;
+  tokenSecret: string;
+  label: string;
+}
+
+const runtimeMuxAccounts: { 1: RuntimeMuxAccount; 2: RuntimeMuxAccount } = {
+  1: { tokenId: '', tokenSecret: '', label: 'حساب Mux الأساسي' },
+  2: { tokenId: '', tokenSecret: '', label: 'حساب Mux الاحتياطي' },
+};
+
+let runtimeSigningKeyId = '';
+let runtimeSigningPrivateKey = '';
+
+function loadPersistedMuxSecrets() {
+  try {
+    if (!fs.existsSync(MUX_SECRETS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(MUX_SECRETS_FILE, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    if (raw.activeMuxAccountIndex === 1 || raw.activeMuxAccountIndex === 2) {
+      activeMuxAccountIndex = raw.activeMuxAccountIndex;
+    }
+    if (raw.accounts?.[1]) {
+      runtimeMuxAccounts[1] = {
+        tokenId: String(raw.accounts[1].tokenId || ''),
+        tokenSecret: String(raw.accounts[1].tokenSecret || ''),
+        label: String(raw.accounts[1].label || runtimeMuxAccounts[1].label),
+      };
+    }
+    if (raw.accounts?.[2]) {
+      runtimeMuxAccounts[2] = {
+        tokenId: String(raw.accounts[2].tokenId || ''),
+        tokenSecret: String(raw.accounts[2].tokenSecret || ''),
+        label: String(raw.accounts[2].label || runtimeMuxAccounts[2].label),
+      };
+    }
+    if (raw.signingKeyId) runtimeSigningKeyId = String(raw.signingKeyId);
+    if (raw.signingPrivateKey) runtimeSigningPrivateKey = String(raw.signingPrivateKey);
+  } catch {}
+}
+
+function persistMuxSecrets() {
+  try {
+    const dir = path.dirname(MUX_SECRETS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      MUX_SECRETS_FILE,
+      JSON.stringify(
+        {
+          activeMuxAccountIndex,
+          accounts: runtimeMuxAccounts,
+          signingKeyId: runtimeSigningKeyId,
+          signingPrivateKey: runtimeSigningPrivateKey,
+        },
+        null,
+        2
+      ),
+      { mode: 0o600 }
+    );
+  } catch {}
+}
+
+loadPersistedMuxSecrets();
+
+function resolveAccountCredentials(idx: 1 | 2): { tokenId: string; tokenSecret: string; label: string } {
+  if (idx === 1) {
+    const tokenId =
+      runtimeMuxAccounts[1].tokenId.trim() ||
+      process.env.MUX_TOKEN_ID_1?.trim() ||
+      process.env.MUX_TOKEN_ID?.trim() ||
+      '';
+    const tokenSecret =
+      runtimeMuxAccounts[1].tokenSecret.trim() ||
+      process.env.MUX_TOKEN_SECRET_1?.trim() ||
+      process.env.MUX_TOKEN_SECRET?.trim() ||
+      '';
+    return { tokenId, tokenSecret, label: runtimeMuxAccounts[1].label };
   }
-  const auth = Buffer.from(`${tokenId}:${tokenSecret}`).toString('base64');
+  const tokenId = runtimeMuxAccounts[2].tokenId.trim() || process.env.MUX_TOKEN_ID_2?.trim() || '';
+  const tokenSecret = runtimeMuxAccounts[2].tokenSecret.trim() || process.env.MUX_TOKEN_SECRET_2?.trim() || '';
+  return { tokenId, tokenSecret, label: runtimeMuxAccounts[2].label };
+}
+
+function getEffectiveSigningKeys(): { kid: string; privateKey: string } {
+  const kid = runtimeSigningKeyId.trim() || process.env.MUX_SIGNING_KEY_ID?.trim() || '';
+  const privateKey = runtimeSigningPrivateKey.trim() || process.env.MUX_SIGNING_PRIVATE_KEY?.trim() || '';
+  return { kid, privateKey };
+}
+
+export function switchMuxAccount(target: 1 | 2) {
+  activeMuxAccountIndex = target;
+  persistMuxSecrets();
+  return getMuxAccountStatus();
+}
+
+export function updateMuxCredentials(
+  account: 1 | 2,
+  credentials: { tokenId?: string; tokenSecret?: string; label?: string }
+) {
+  const target = runtimeMuxAccounts[account];
+  if (credentials.tokenId !== undefined && credentials.tokenId.trim()) {
+    target.tokenId = credentials.tokenId.trim();
+  }
+  if (credentials.tokenSecret !== undefined && credentials.tokenSecret.trim()) {
+    target.tokenSecret = credentials.tokenSecret.trim();
+  }
+  if (credentials.label !== undefined && credentials.label.trim()) {
+    target.label = credentials.label.trim();
+  }
+  persistMuxSecrets();
+  return getMuxAccountStatus();
+}
+
+export function clearRuntimeMuxAccount(account: 1 | 2) {
+  runtimeMuxAccounts[account].tokenId = '';
+  runtimeMuxAccounts[account].tokenSecret = '';
+  persistMuxSecrets();
+  return getMuxAccountStatus();
+}
+
+export function getMuxAccountStatus() {
+  const acc1 = resolveAccountCredentials(1);
+  const acc2 = resolveAccountCredentials(2);
+  const signing = getEffectiveSigningKeys();
+  const acc1Ready = Boolean(acc1.tokenId && acc1.tokenSecret);
+  const acc2Ready = Boolean(acc2.tokenId && acc2.tokenSecret);
+
+  return {
+    activeAccount: activeMuxAccountIndex,
+    account1Configured: acc1Ready,
+    account2Configured: acc2Ready,
+    account1TokenPreview: acc1.tokenId ? `${acc1.tokenId.slice(0, 6)}••••` : '',
+    account2TokenPreview: acc2.tokenId ? `${acc2.tokenId.slice(0, 6)}••••` : '',
+    account1Label: acc1.label,
+    account2Label: acc2.label,
+    dualAccountReady: Boolean(acc1Ready && acc2Ready),
+    signingKeyConfigured: Boolean(signing.kid && signing.privateKey),
+  };
+}
+
+function getMuxAuthHeader(preferredIndex?: 1 | 2): string {
+  const idx = preferredIndex || activeMuxAccountIndex;
+  const primary = resolveAccountCredentials(idx);
+  const secondary = resolveAccountCredentials(idx === 1 ? 2 : 1);
+
+  const chosen = primary.tokenId && primary.tokenSecret ? primary : secondary;
+  if (!chosen.tokenId || !chosen.tokenSecret) {
+    throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID و MUX_TOKEN_SECRET في أسرار الخادم أو من لوحة الإعدادات.');
+  }
+  const auth = Buffer.from(`${chosen.tokenId}:${chosen.tokenSecret}`).toString('base64');
   return `Basic ${auth}`;
 }
 
@@ -21,6 +167,7 @@ export interface MuxDirectUploadResult {
   uploadId: string;
   uploadUrl: string;
   assetId?: string;
+  accountUsed?: 1 | 2;
 }
 
 export interface MuxAssetInfo {
@@ -35,38 +182,91 @@ export interface MuxAssetInfo {
 
 /**
  * Creates a direct upload URL on Mux for uploading from browser or server
+ * Automatically fails over to secondary Mux account if primary account hits plan limit.
  */
 export async function createMuxDirectUpload(title?: string): Promise<MuxDirectUploadResult> {
-  const hasSigningKeys = Boolean(process.env.MUX_SIGNING_KEY_ID?.trim() && process.env.MUX_SIGNING_PRIVATE_KEY?.trim());
-  const response = await axios.post(
-    `${MUX_API_BASE}/uploads`,
-    {
-      new_asset_settings: {
-        playback_policy: [hasSigningKeys ? 'signed' : 'public'],
-        passthrough: title ? JSON.stringify({ title }) : undefined,
+  const { kid, privateKey } = getEffectiveSigningKeys();
+  const hasSigningKeys = Boolean(kid && privateKey);
+
+  const attemptUpload = async (idx: 1 | 2) => {
+    const response = await axios.post(
+      `${MUX_API_BASE}/uploads`,
+      {
+        new_asset_settings: {
+          playback_policy: [hasSigningKeys ? 'signed' : 'public'],
+          passthrough: title ? JSON.stringify({ title }) : undefined,
+        },
+        cors_origin: '*',
       },
-      cors_origin: '*',
-    },
-    {
-      headers: {
-        Authorization: getMuxAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-      timeout: 15000,
+      {
+        headers: {
+          Authorization: getMuxAuthHeader(idx),
+          'Content-Type': 'application/json',
+        },
+        timeout: 15000,
+      }
+    );
+
+    const data = response.data?.data;
+    if (!data || !data.id || !data.url) {
+      throw new Error('فشل إنشاء جلسة الرفع على Mux.');
     }
-  );
 
-  const data = response.data?.data;
-  if (!data || !data.id || !data.url) {
-    throw new Error('فشل إنشاء جلسة الرفع على Mux.');
-  }
-
-  return {
-    success: true,
-    uploadId: data.id,
-    uploadUrl: data.url,
-    assetId: data.asset_id,
+    return {
+      success: true,
+      uploadId: data.id,
+      uploadUrl: data.url,
+      assetId: data.asset_id,
+      accountUsed: idx,
+    };
   };
+
+  const primaryIdx = activeMuxAccountIndex;
+  const fallbackIdx: 1 | 2 = primaryIdx === 1 ? 2 : 1;
+  const fallbackCreds = resolveAccountCredentials(fallbackIdx);
+
+  try {
+    return await attemptUpload(primaryIdx);
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (fallbackCreds.tokenId && fallbackCreds.tokenSecret && (status === 400 || status === 402 || status === 403 || status === 429)) {
+      activeMuxAccountIndex = fallbackIdx;
+      return await attemptUpload(fallbackIdx);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Creates a new Mux URL Signing Key via the active Mux account and keeps the private key server-side only.
+ */
+export async function createMuxSigningKey(): Promise<{ success: boolean; signingKeyId?: string; error?: string }> {
+  try {
+    const res = await axios.post(
+      `${MUX_API_BASE}/signing-keys`,
+      {},
+      {
+        headers: {
+          Authorization: getMuxAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+        timeout: 15000,
+      }
+    );
+    const data = res.data?.data;
+    if (!data?.id || !data?.private_key) {
+      return { success: false, error: 'لم يرجع Mux بيانات مفتاح التوقيع بشكل صحيح.' };
+    }
+    runtimeSigningKeyId = String(data.id).trim();
+    runtimeSigningPrivateKey = String(data.private_key).trim();
+    persistMuxSecrets();
+    return { success: true, signingKeyId: runtimeSigningKeyId };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.response?.data?.error?.messages?.[0] || err?.response?.data?.error?.message || err?.message || 'فشل إنشاء مفتاح التوقيع على Mux.',
+    };
+  }
 }
 
 /**
@@ -101,7 +301,6 @@ export async function getMuxUploadStatus(uploadId: string): Promise<{
       };
     }
 
-    // Asset has been created, get playback id
     const asset = await getMuxAsset(assetId);
     return {
       success: true,
@@ -120,7 +319,7 @@ export async function getMuxUploadStatus(uploadId: string): Promise<{
 }
 
 /**
- * Retrieves asset details including public playback ID and stream URL
+ * Retrieves asset details including public/signed playback ID and stream URL
  */
 export async function getMuxAsset(assetId: string): Promise<MuxAssetInfo> {
   const res = await axios.get(`${MUX_API_BASE}/assets/${encodeURIComponent(assetId)}`, {
@@ -170,7 +369,6 @@ export async function uploadLocalFileToMux(filePath: string, title?: string): Pr
   const stat = fs.statSync(filePath);
   const directUpload = await createMuxDirectUpload(title);
 
-  // Read file stream and PUT to direct upload URL
   const fileStream = fs.createReadStream(filePath);
   await axios.put(directUpload.uploadUrl, fileStream, {
     headers: {
@@ -179,10 +377,9 @@ export async function uploadLocalFileToMux(filePath: string, title?: string): Pr
     },
     maxBodyLength: Infinity,
     maxContentLength: Infinity,
-    timeout: 300000, // 5 minutes
+    timeout: 300000,
   });
 
-  // Poll for asset creation and playback ID
   let assetId = '';
   let playbackId = '';
   let playbackUrl = '';
@@ -227,8 +424,9 @@ export async function uploadLocalFileToMux(filePath: string, title?: string): Pr
  * Generates a signed JWT playback token for Mux video playback
  */
 export function generateMuxPlaybackToken(playbackId: string, signingKeyId?: string, signingPrivateKey?: string): string {
-  const kid = signingKeyId?.trim() || process.env.MUX_SIGNING_KEY_ID?.trim();
-  const privateKey = signingPrivateKey?.trim() || process.env.MUX_SIGNING_PRIVATE_KEY?.trim();
+  const effective = getEffectiveSigningKeys();
+  const kid = signingKeyId?.trim() || effective.kid;
+  const privateKey = signingPrivateKey?.trim() || effective.privateKey;
 
   if (!playbackId || !kid || !privateKey) {
     return '';
@@ -244,18 +442,18 @@ export function generateMuxPlaybackToken(playbackId: string, signingKeyId?: stri
   const payload = {
     sub: playbackId,
     aud: 'v',
-    exp: now + 7200, // 2 hours validity
+    exp: now + 7200,
     nbf: now - 60,
   };
 
-  const base64UrlEncode = (str: string) => Buffer.from(str).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const base64UrlEncode = (str: string) =>
+    Buffer.from(str).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 
   try {
     const encodedHeader = base64UrlEncode(JSON.stringify(header));
     const encodedPayload = base64UrlEncode(JSON.stringify(payload));
     const signingInput = `${encodedHeader}.${encodedPayload}`;
 
-    // Format private key properly if it's base64 or raw string
     let formattedKey = privateKey;
     if (!formattedKey.includes('-----BEGIN')) {
       try {
@@ -278,7 +476,9 @@ export function generateMuxPlaybackToken(playbackId: string, signingKeyId?: stri
 }
 
 export function isMuxCredentialsConfigured(): boolean {
-  return Boolean(process.env.MUX_TOKEN_ID?.trim() && process.env.MUX_TOKEN_SECRET?.trim());
+  const acc1 = resolveAccountCredentials(1);
+  const acc2 = resolveAccountCredentials(2);
+  return Boolean((acc1.tokenId && acc1.tokenSecret) || (acc2.tokenId && acc2.tokenSecret));
 }
 
 /**
@@ -335,7 +535,6 @@ export async function ensurePublicPlaybackForPlaybackId(playbackId: string): Pro
       };
     }
 
-    // Asset currently uses 'signed' policy without signing keys; find or create a public playback ID
     const assetRes = await axios.get(`${MUX_API_BASE}/assets/${encodeURIComponent(lookup.assetId)}`, {
       headers: { Authorization: getMuxAuthHeader() },
       timeout: 12000,
@@ -431,5 +630,3 @@ export async function deleteMuxAsset(params: { assetId?: string; playbackId?: st
     };
   }
 }
-
-

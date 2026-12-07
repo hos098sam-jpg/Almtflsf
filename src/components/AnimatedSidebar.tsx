@@ -181,10 +181,35 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
               {!compact && <span>تسجيل الخروج</span>}
             </button>
           ) : (
-            <button type="button" onClick={() => { onOpenAuth('login'); setMobileOpen(false); }} className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-xs font-black text-white transition hover:bg-indigo-700 ${compact ? 'px-0' : 'px-3.5'}`}>
-              <LogIn className="h-4 w-4 shrink-0" />
-              {!compact && <span>تسجيل الدخول</span>}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => { onOpenAuth('login'); setMobileOpen(false); }}
+                title="تسجيل الدخول"
+                className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-xs font-black text-white transition hover:bg-indigo-700 ${compact ? 'px-0' : 'px-3.5'}`}
+              >
+                <LogIn className="h-4 w-4 shrink-0" />
+                {!compact && <span>تسجيل الدخول</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => { onOpenAuth('signup'); setMobileOpen(false); }}
+                title="إنشاء حساب جديد"
+                className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#E31B23] text-xs font-black text-white transition hover:bg-[#B5121B] ${compact ? 'px-0' : 'px-3.5'}`}
+              >
+                <User className="h-4 w-4 shrink-0" />
+                {!compact && <span>إنشاء حساب جديد</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => { onOpenAuth('parent'); setMobileOpen(false); }}
+                title="متابعة ولي الأمر"
+                className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-white transition hover:bg-white/20 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] ${compact ? 'px-0' : 'px-3.5'}`}
+              >
+                <Users className="h-4 w-4 shrink-0" />
+                {!compact && <span>متابعة ولي الأمر</span>}
+              </button>
+            </div>
           )}
         </div>
       </div>

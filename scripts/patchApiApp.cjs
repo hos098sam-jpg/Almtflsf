@@ -139,7 +139,7 @@ if (startGetCourses !== -1 && endGetCourses !== -1) {
     let cloudCourses: any[] = [];
     if (safeDb) {
       try {
-        const docSnap = await safeDb.collection("qalbalelm_data").doc("courses").get();
+        const docSnap = await safeDb.collection("platform_courses_data").doc("courses").get();
         if (docSnap.exists && Array.isArray(docSnap.data()?.data)) {
           cloudCourses = docSnap.data()?.data;
         }

@@ -26,8 +26,9 @@ import {
   Globe,
   Film,
   Link as LinkIcon,
+  Radio,
 } from 'lucide-react';
-import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion } from '../types';
+import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion, User } from '../types';
 import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
@@ -53,6 +54,7 @@ import { getClientAuthHeaders } from '../utils/authToken';
 
 interface CourseLessonManagerModalProps {
   course: Course;
+  currentUser?: User | null;
   isOpen: boolean;
   onClose: () => void;
   onSaveCourse: (updatedCourse: Course) => void;
@@ -60,10 +62,19 @@ interface CourseLessonManagerModalProps {
 
 export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> = ({
   course,
+  currentUser,
   isOpen,
   onClose,
   onSaveCourse,
 }) => {
+  const effectiveStaffUser: User =
+    currentUser ||
+    ({
+      id: 'staff_preview',
+      name: 'معاينة المعلم / الإدارة',
+      phone: '',
+      role: 'teacher',
+    } as User);
   const [lessons, setLessons] = useState<CourseLesson[]>(course.lessons || []);
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
     course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null
@@ -91,8 +102,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [existingVideoQuizQuestions, setExistingVideoQuizQuestions] = useState<ExamQuestion[]>([]);
   const [existingVideoQuizPassing, setExistingVideoQuizPassing] = useState<number>(60);
 
-  // Video Source Mode: 'vcdn' = Upload from Device (Encrypted Cloud Vault), 'url' = Add Video Link
-  const [videoSourceMode, setVideoSourceMode] = useState<'url' | 'vcdn'>('vcdn');
+  // Video Source Mode: 'mux' = Recorded Upload to Mux, 'agora' = Agora Interactive Live, 'url' = External Protected Link
+  const [videoSourceMode, setVideoSourceMode] = useState<'mux' | 'agora' | 'url'>('mux');
+  const [agoraChannelInput, setAgoraChannelInput] = useState<string>('');
+  const [agoraIsLiveNow, setAgoraIsLiveNow] = useState<boolean>(true);
   const [vcdnFile, setVcdnFile] = useState<File | null>(null);
   const [isUploadingVcdn, setIsUploadingVcdn] = useState(false);
   const [vcdnUploadProgress, setVcdnUploadProgress] = useState<VcdnUploadProgress | null>(null);
@@ -586,11 +599,6 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleUploadToGitHubHls = async (file: File) => {
     if (!file) return;
-    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
-    if (courseVideoCount >= 3) {
-      setGhHlsError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
-      return;
-    }
     setGhHlsError(null);
     setGhHlsSuccessMsg(null);
 
@@ -635,10 +643,6 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         speedMBps: '0.0',
         statusText: `جاري قراءة وتجهيز الفيديو (${totalMB} MB)...`,
       });
-
-      if (lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0) >= 3) {
-        throw new Error('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط.');
-      }
 
       const muxResult = await uploadVideoDirectlyToMux(
         file,
@@ -1142,20 +1146,26 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     e.preventDefault();
     const currentLesson = lessons.find((l) => l.id === lessonId);
     const nextIdx = (currentLesson?.videos?.length || 0) + 1;
-    const courseVideoCount = lessons.reduce((total, lesson) => total + (lesson.videos?.length || 0), 0);
-    const isReplacingExisting = (currentLesson?.videos || []).some((video) => video.url === videoUrl.trim());
-    if (courseVideoCount >= 3 && !isReplacingExisting) {
-      setVcdnUploadError('وصل الكورس إلى الحد الأقصى: 3 فيديوهات مسجلة فقط. احذف فيديو قبل إضافة آخر.');
-      return;
-    }
     const effectiveVideoTitle =
-      videoTitle.trim() || `الجزء ${nextIdx} - ${currentLesson?.title || 'فيديو الشرح'}`;
+      videoTitle.trim() ||
+      (videoSourceMode === 'agora'
+        ? `بث مباشر تفاعلي #${nextIdx} - ${currentLesson?.title || 'حصة لايف'}`
+        : `الجزء ${nextIdx} - ${currentLesson?.title || 'فيديو الشرح'}`);
 
-    if (!videoUrl.trim()) {
-      if (videoSourceMode === 'vcdn') {
-        setVcdnUploadError('يرجى الضغط على زر (اختر ملف الفيديو من على الجهاز) لرفع الفيديو أولاً قبل الحفظ، أو الانتقال لتبويب (إضافة رابط) لإضافة رابط مباشر.');
+    let rawTargetUrl = videoUrl.trim();
+    let generatedAgoraChannel = '';
+    if (videoSourceMode === 'agora') {
+      generatedAgoraChannel = (
+        agoraChannelInput.trim() || `live_${course.id}_${lessonId}_${Date.now()}`
+      )
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 60);
+      rawTargetUrl = `agora://${generatedAgoraChannel}`;
+    } else if (!rawTargetUrl) {
+      if (videoSourceMode === 'mux') {
+        setVcdnUploadError('يرجى رفع ملف الفيديو إلى Mux أولاً أو اختيار تبويب (رابط خارجي) أو (بث مباشر Agora).');
       } else {
-        setVcdnUploadError('يرجى إدخال رابط الفيديو (يوتيوب، درايف، أو رابط مباشر) أولاً قبل الحفظ.');
+        setVcdnUploadError('يرجى إدخال رابط الفيديو (يوتيوب، درايف، OneDrive، Streamtape، أو رابط مباشر) قبل الحفظ.');
       }
       return;
     }
@@ -1187,28 +1197,35 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
     const nextOrder = (currentLesson?.videos?.length || 0) + 1;
 
-    const isAvcap = videoUrl.includes('avcaption');
-    const isStape = /streamtape|strtape|strcloud|stape|shavetape/i.test(videoUrl);
-    const isPixeldrain = /pixeldrain\.com/i.test(videoUrl);
-    const isOneDrive = isOneDriveUrl(videoUrl);
-    const vcdnMatch = videoUrl.match(/(?:\/api\/vcdn\/stream\/|vcdn:|embed\.vcdn\.me\/embed\/)([a-zA-Z0-9_-]{8,})/i);
-    const extractedVcdnId = vcdnMatch && vcdnMatch[1] ? decodeURIComponent(vcdnMatch[1]) : undefined;
+    const isAgoraMode = videoSourceMode === 'agora' || rawTargetUrl.startsWith('agora://');
+    const agoraChannel = isAgoraMode
+      ? generatedAgoraChannel || rawTargetUrl.replace(/^agora:\/\//, '').trim()
+      : '';
+    const isAvcap = !isAgoraMode && rawTargetUrl.includes('avcaption');
+    const isStape = !isAgoraMode && /streamtape|strtape|strcloud|stape|shavetape/i.test(rawTargetUrl);
+    const isPixeldrain = !isAgoraMode && /pixeldrain\.com/i.test(rawTargetUrl);
+    const isOneDrive = !isAgoraMode && isOneDriveUrl(rawTargetUrl);
+    const vcdnMatch = rawTargetUrl.match(/(?:\/api\/vcdn\/stream\/|vcdn:|embed\.vcdn\.me\/embed\/)([a-zA-Z0-9_-]{8,})/i);
+    const extractedVcdnId = !isAgoraMode && vcdnMatch && vcdnMatch[1] ? decodeURIComponent(vcdnMatch[1]) : undefined;
     const isVcdnVideo = Boolean(extractedVcdnId);
-    const muxMatch = videoUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
-    const extractedMuxPlaybackId = muxMatch && muxMatch[1] ? muxMatch[1] : undefined;
+    const muxMatch = rawTargetUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+    const extractedMuxPlaybackId = !isAgoraMode && muxMatch && muxMatch[1] ? muxMatch[1] : undefined;
     const matchedPendingMux =
+      !isAgoraMode &&
       pendingMuxUploadRef.current &&
-      (pendingMuxUploadRef.current.playbackUrl === videoUrl.trim() ||
+      (pendingMuxUploadRef.current.playbackUrl === rawTargetUrl ||
         (extractedMuxPlaybackId && pendingMuxUploadRef.current.playbackId === extractedMuxPlaybackId))
         ? pendingMuxUploadRef.current
         : null;
     const isMuxUrl = Boolean(extractedMuxPlaybackId || matchedPendingMux);
-    const finalVideoUrl = isOneDrive ? normalizeOneDriveUrl(videoUrl.trim()).url : videoUrl.trim();
+    const finalVideoUrl = isOneDrive ? normalizeOneDriveUrl(rawTargetUrl).url : rawTargetUrl;
     const newVideo: LessonVideo = {
       id: 'vid_' + Date.now(),
       title: effectiveVideoTitle,
       url: finalVideoUrl,
-      sourceType: isMuxUrl
+      sourceType: isAgoraMode
+        ? 'agora'
+        : isMuxUrl
         ? 'mux'
         : isVcdnVideo
         ? 'vcdn'
@@ -1221,6 +1238,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         : isAvcap
         ? 'avcaption'
         : 'url',
+      ...(isAgoraMode
+        ? {
+            agoraChannel,
+            isLive: agoraIsLiveNow,
+          }
+        : {}),
       ...(isMuxUrl
         ? {
             muxPlaybackId: matchedPendingMux?.playbackId || extractedMuxPlaybackId,
@@ -1234,7 +1257,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             vcdnHlsUrl: `/api/vcdn/stream/${encodeURIComponent(extractedVcdnId)}`,
           }
         : {}),
-      duration: videoDuration.trim() || '30 دقيقة',
+      duration: videoDuration.trim() || (isAgoraMode ? 'بث مباشر' : '30 دقيقة'),
       description: videoDesc.trim(),
       order: nextOrder,
       quiz: attachedQuiz,
@@ -1276,12 +1299,14 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     setAddingVideoLessonId(null);
     setVideoTitle('');
     setVideoUrl('');
+    setAgoraChannelInput('');
+    setAgoraIsLiveNow(true);
     setVideoDuration('');
     setVideoDesc('');
     setAttachQuizToVideo(false);
     setVideoQuizPassingPercentage(60);
     setVideoQuizQuestions([]);
-    setVideoSourceMode('url');
+    setVideoSourceMode('mux');
     setVcdnUploadError(null);
   };
 
@@ -1813,50 +1838,161 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 />
                               </div>
 
-                              {/* Mux-only upload: recorded course videos stay inside the platform player. */}
-                              <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
-                                <div className="flex items-center gap-2 text-xs font-black text-indigo-900">
-                                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                                  رفع الفيديو إلى Mux — بحد أقصى 3 فيديوهات مسجلة للكورس
-                                </div>
-                                <input
-                                  ref={ghHlsFileInputRef}
-                                  type="file"
-                                  accept="video/*,.mp4,.mkv,.mov,.webm"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    if (f) handleUploadToGitHubHls(f);
-                                    e.currentTarget.value = '';
-                                  }}
-                                />
+                              {/* 3-Mode Selector: Mux Recorded | Agora Live | Protected External Link */}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <button
                                   type="button"
-                                  disabled={isUploadingGhHls || lessons.reduce((n, item) => n + (item.videos?.length || 0), 0) >= 3}
-                                  onClick={() => ghHlsFileInputRef.current?.click()}
-                                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                                  onClick={() => {
+                                    setVideoSourceMode('mux');
+                                    setVcdnUploadError(null);
+                                  }}
+                                  className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
+                                    videoSourceMode === 'mux'
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  }`}
                                 >
                                   <CloudUpload className="w-4 h-4" />
-                                  <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى Mux...' : '📤 اختر ملف الفيديو من الجهاز'}</span>
+                                  <span>رفع مسجل على Mux</span>
                                 </button>
-                                {ghHlsProgress && (
-                                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
-                                    <div className="flex items-center justify-between text-[11px] font-black text-blue-950">
-                                      <span>{ghHlsProgress.statusText}</span><span>{ghHlsProgress.percentage}%</span>
-                                    </div>
-                                    <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
-                                      <div className="h-full bg-blue-600 transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
-                                    </div>
-                                  </div>
-                                )}
-                                {ghHlsError && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">⚠️ {ghHlsError}</div>}
-                                {ghHlsSuccessMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">{ghHlsSuccessMsg}</div>}
-                                {videoUrl && videoUrl.includes('stream.mux.com') && !isUploadingGhHls && (
-                                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold">
-                                    تم رفع الفيديو إلى Mux. اكتب العنوان ثم احفظ الفيديو داخل الدرس.
-                                  </div>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVideoSourceMode('agora');
+                                    setVcdnUploadError(null);
+                                    if (!agoraChannelInput) {
+                                      setAgoraChannelInput(`live_${course.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}_${Date.now().toString(36)}`);
+                                    }
+                                  }}
+                                  className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
+                                    videoSourceMode === 'agora'
+                                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <Radio className="w-4 h-4" />
+                                  <span>بث مباشر (Agora Live)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVideoSourceMode('url');
+                                    setVcdnUploadError(null);
+                                  }}
+                                  className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
+                                    videoSourceMode === 'url'
+                                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <LinkIcon className="w-4 h-4" />
+                                  <span>رابط خارجي محمي</span>
+                                </button>
                               </div>
+
+                              {videoSourceMode === 'mux' && (
+                                <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
+                                  <div className="flex items-center gap-2 text-xs font-black text-indigo-900">
+                                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                                    <span>رفع الحصص المسجلة على سحابة Mux (تعمل بحماية وتبديل تلقائي بين الحسابين)</span>
+                                  </div>
+                                  <input
+                                    ref={ghHlsFileInputRef}
+                                    type="file"
+                                    accept="video/*,.mp4,.mkv,.mov,.webm"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) handleUploadToGitHubHls(f);
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isUploadingGhHls}
+                                    onClick={() => ghHlsFileInputRef.current?.click()}
+                                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                                  >
+                                    <CloudUpload className="w-4 h-4" />
+                                    <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى Mux...' : '📤 اختر ملف الفيديو من الجهاز للرفع على Mux'}</span>
+                                  </button>
+                                  {ghHlsProgress && (
+                                    <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+                                      <div className="flex items-center justify-between text-[11px] font-black text-blue-950">
+                                        <span>{ghHlsProgress.statusText}</span><span>{ghHlsProgress.percentage}%</span>
+                                      </div>
+                                      <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
+                                        <div className="h-full bg-blue-600 transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
+                                      </div>
+                                    </div>
+                                  )}
+                                  {ghHlsError && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">⚠️ {ghHlsError}</div>}
+                                  {ghHlsSuccessMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">{ghHlsSuccessMsg}</div>}
+                                  {videoUrl && videoUrl.includes('stream.mux.com') && !isUploadingGhHls && (
+                                    <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold">
+                                      تم رفع الفيديو إلى Mux بنجاح. راجع العنوان ثم اضغط حفظ لإضافته إلى الدرس.
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {videoSourceMode === 'agora' && (
+                                <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-rose-200 animate-fadeIn">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2 text-xs font-black text-rose-900">
+                                      <Radio className="w-4 h-4 text-rose-600 animate-pulse" />
+                                      <span>إنشاء غرفة بث مباشر تفاعلي عبر Agora.io داخل مشغل المنصة الموحد</span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setAgoraChannelInput(`live_${course.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}_${Date.now().toString(36)}`)}
+                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-black border border-rose-200 cursor-pointer"
+                                    >
+                                      توليد اسم قناة جديد
+                                    </button>
+                                  </div>
+                                  <div className="space-y-1">
+                                    <label className="font-bold text-slate-700 block text-[11px]">معرف قناة البث (Agora Channel Name)</label>
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={agoraChannelInput}
+                                      onChange={(e) => setAgoraChannelInput(e.target.value)}
+                                      placeholder="live_chemistry_lesson_1"
+                                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
+                                    />
+                                  </div>
+                                  <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={agoraIsLiveNow}
+                                      onChange={(e) => setAgoraIsLiveNow(e.target.checked)}
+                                      className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                                    />
+                                    <span>تعيين حالة الغرفة: مباشر الآن (يظهر للطلاب كبث حي عبر Agora)</span>
+                                  </label>
+                                </div>
+                              )}
+
+                              {videoSourceMode === 'url' && (
+                                <div className="space-y-2.5 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
+                                  <div className="flex items-center gap-2 text-xs font-black text-slate-900">
+                                    <Globe className="w-4 h-4 text-indigo-600" />
+                                    <span>تشغيل جميع الروابط الخارجية (YouTube, Google Drive, OneDrive, Streamtape, Pixeldrain, AVCaption, HLS/MP4) داخل المشغل الموحد</span>
+                                  </div>
+                                  <input
+                                    type="url"
+                                    dir="ltr"
+                                    value={videoUrl}
+                                    onChange={(e) => setVideoUrl(e.target.value)}
+                                    placeholder="https://www.youtube.com/watch?v=... أو رابط Drive / OneDrive / Streamtape / HLS (.m3u8)"
+                                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
+                                  />
+                                  <p className="text-[11px] text-slate-500">
+                                    يتم إخفاء الرابط الأصلي عن الطالب وتطبيق العلامة المائية وصلاحيات الحماية تلقائياً داخل مشغل المنصة.
+                                  </p>
+                                </div>
+                              )}
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div className="space-y-1">
@@ -2252,6 +2388,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         <div className="min-w-0">
                                           <div className="font-bold text-slate-900 text-xs truncate flex items-center gap-1.5 flex-wrap">
                                             <span>{vid.title}</span>
+                                            {(vid.sourceType === 'agora' || safeVidUrl.startsWith('agora://')) && (
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                                                🔴 بث مباشر Agora
+                                              </span>
+                                            )}
+                                            {(vid.sourceType === 'mux' || safeVidUrl.includes('stream.mux.com')) && (
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">
+                                                🎬 Mux مسجل
+                                              </span>
+                                            )}
                                             {isVidVcdn && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-indigo-100 text-indigo-700 border border-indigo-200 shrink-0">
                                                 ☁️ VCDN HLS
@@ -2317,7 +2463,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                           <Play className="w-3 h-3 fill-current" />
                                           <span>{previewingVideo?.id === vid.id ? 'إغلاق المعاينة ✕' : 'معاينة وتشغيل ▶️'}</span>
                                         </button>
-                                        {!isVidVcdn && (
+                                        {!isVidVcdn && vid.sourceType !== 'agora' && vid.sourceType !== 'mux' && !safeVidUrl.startsWith('agora://') && (
                                           <a
                                             href={vid.url}
                                             target="_blank"
@@ -2345,6 +2491,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                           <SecureVideoPlayer
                                             key={vid.id}
                                             video={{ ...vid, courseId: course.id }}
+                                            currentUser={effectiveStaffUser}
                                           />
                                         </div>
                                       </div>

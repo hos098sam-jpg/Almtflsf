@@ -45,12 +45,12 @@
 
     <!-- Main Title -->
     <text x="800" y="180" fill="#ffffff" font-family="'Cairo', 'Tajawal', sans-serif" font-size="52" font-weight="900" text-anchor="end" direction="rtl">
-      منصة قلب العلم التعليمية
+      المنصة التعليمية المتكاملة
     </text>
 
     <!-- Subtitle / Supervisor Credit -->
     <text x="800" y="240" fill="#fbbf24" font-family="'Cairo', 'Tajawal', sans-serif" font-size="30" font-weight="800" text-anchor="end" direction="rtl">
-      إشراف وإدارة: حسام أحمد مساعد
+      منصتك الأولى للتفوق والدرجة النهائية
     </text>
 
     <!-- Description Line -->

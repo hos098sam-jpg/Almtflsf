@@ -34,6 +34,14 @@ import {
   Megaphone,
   ClipboardCheck,
   PlayCircle,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  Radio,
+  Tv2,
+  Headphones,
 } from 'lucide-react';
 import learningDeskImg from '../assets/images/learning_desk_visual_1795340027547.jpg';
 import courseCoverFallback from '../assets/images/course_cover_fallback_1795340027848.jpg';
@@ -98,23 +106,39 @@ const PLATFORM_HIGHLIGHTS = [
 const WHY_CHOOSE_FEATURES = [
   {
     number: '01',
-    title: 'تدرج تعليمي واضح ومنظم',
-    description: 'كل كورس مقسم إلى دروس متتالية تضم الشرح بالفيديو وملفات المراجعة والامتحان التتابعي.',
+    title: 'شروحات وافية ومفصلة من الصفر',
+    description: 'تغطية شاملة لكل أجزاء المنهج خطوة بخطوة من المفاهيم الأساسية حتى أعمق تفاصيل أسئلة الفهم ونواتج التعلم الحديثة.',
+    icon: BookOpen,
   },
   {
     number: '02',
-    title: 'تصحيح فوري + مراجعة المقالي بالصور',
-    description: 'تحصل على نتيجتك في الأسئلة الاختيارية فور التسليم، مع تصحيح المعلمة للأسئلة المقالية.',
+    title: 'بنك أسئلة وتدريبات تفاعلية ضخمة',
+    description: 'آلاف الأسئلة المتدرجة والمصنفة حسب مستويات التفكير مع حل وتفسير بالفيديو لأصعب الأفكار والتريكات.',
+    icon: Sparkles,
   },
   {
     number: '03',
-    title: 'حماية المحتوى وأكواد تفعيل خاصة',
-    description: 'تفعيل سريع وآمن للكورسات عبر المحفظة، فودافون كاش، إنستا باي، أو أكواد الاشتراك.',
+    title: 'متابعة مباشرة وتقارير لولي الأمر',
+    description: 'إرسال تقارير دورية عبر واتساب تتضمن درجات الامتحانات، نسب حضور الحصص، ومستوى التطور الدراسي.',
+    icon: UserCheck,
   },
   {
     number: '04',
-    title: 'تقارير دورية لولي الأمر',
-    description: 'متابعة دقيقة لدرجات الطالب وحضوره وإرسال التقارير مباشرة لولي الأمر.',
+    title: 'مذكرات وملخصات PDF شاملة',
+    description: 'مذكرات ملونة وخرائط ذهنية منسقة بدقة فائقة تغنيك تماماً عن أي كتب خارجية أو ملازم مشتتة.',
+    icon: FileText,
+  },
+  {
+    number: '05',
+    title: 'حصص بث مباشر تفاعلية دورية',
+    description: 'لايفات أسبوعية تفاعلية لحل أسئلة الطلاب، المراجعة السريعة، وتثبيت نقاط الصعوبة في المنهج صوت وصورة.',
+    icon: Radio,
+  },
+  {
+    number: '06',
+    title: 'فريق دعم علمي ومساعدين متاحين 24/7',
+    description: 'متابعة يومية وشات مخصص للرد الفوري على كل ما يواجهك في المذاكرة وحل الواجبات والاستفسارات العلمية.',
+    icon: Headphones,
   },
 ];
 
@@ -203,6 +227,48 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const [newBlockButtonText, setNewBlockButtonText] = useState('');
   const [newBlockTargetView, setNewBlockTargetView] = useState<AppView>('courses');
   const [newBlockTheme, setNewBlockTheme] = useState<'indigo' | 'emerald' | 'amber' | 'rose' | 'slate'>('indigo');
+
+  // Khaled Sakr Style Courses Carousel & Expandable Details State
+  const coursesCarouselRef = useRef<HTMLDivElement>(null);
+  const [canScrollCarouselPrev, setCanScrollCarouselPrev] = useState(false);
+  const [canScrollCarouselNext, setCanScrollCarouselNext] = useState(true);
+  const [activeCarouselSlide, setActiveCarouselSlide] = useState(0);
+
+  const checkCarouselScroll = () => {
+    const el = coursesCarouselRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const maxScroll = scrollWidth - clientWidth;
+    const absScroll = Math.abs(scrollLeft);
+    setCanScrollCarouselPrev(absScroll > 20);
+    setCanScrollCarouselNext(absScroll < maxScroll - 20);
+
+    const cardStep = 426; // 410px width + 16px gap
+    const idx = Math.round(absScroll / cardStep);
+    setActiveCarouselSlide(Math.max(0, Math.min(idx, 10)));
+  };
+
+  const handleScrollCarousel = (direction: 'prev' | 'next') => {
+    const el = coursesCarouselRef.current;
+    if (!el) return;
+    const step = el.clientWidth > 640 ? 426 : el.clientWidth * 0.85;
+    // In RTL, moving forward in list (next) scrolls towards the negative in Chrome/Firefox or positive
+    // Using scrollBy with sign detection
+    const isRtl = document.dir === 'rtl' || document.documentElement.dir === 'rtl';
+    const sign = direction === 'next' ? (isRtl ? -1 : 1) : (isRtl ? 1 : -1);
+    el.scrollBy({ left: sign * step, behavior: 'smooth' });
+    setTimeout(checkCarouselScroll, 350);
+  };
+
+  const handleScrollToSlide = (idx: number) => {
+    const el = coursesCarouselRef.current;
+    if (!el) return;
+    const cards = el.querySelectorAll('[data-course-carousel-card]');
+    if (cards[idx]) {
+      cards[idx].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      setActiveCarouselSlide(idx);
+    }
+  };
 
   useEffect(() => {
     setDraftSettings(platformSettings);
@@ -1019,7 +1085,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         className="font-display font-black leading-[1.2] tracking-tight text-white dark:text-[#151515]"
                         style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.75rem)', textWrap: 'balance' }}
                       >
-                        منصة <span className="text-[#E31B23]">المتفلسفة</span> التعليمية
+                        {activeSettings.heroTitle || (
+                          <>
+                            منصتك الأولى <span className="text-[#E31B23]">لتعلم وفهم المواد الدراسية والتفوق</span>
+                          </>
+                        )}
                       </h1>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-2 md:justify-start">
                         <button
@@ -1051,14 +1121,21 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               onClick={() => !isVisualEditMode && onOpenAuth('signup')}
                               className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-5 text-xs font-bold text-white transition-colors hover:bg-white/15 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] dark:hover:bg-neutral-200 sm:text-sm"
                             >
-                              <span>إنشاء حساب طالب جديد</span>
+                              <span>إنشاء حساب جديد</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => !isVisualEditMode && onOpenAuth('login')}
-                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap px-3 text-xs font-bold text-neutral-200 underline-offset-4 hover:text-white hover:underline dark:text-neutral-700 dark:hover:text-[#151515] sm:text-sm"
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border border-white/20 bg-white/5 px-4 text-xs font-bold text-neutral-200 transition-colors hover:bg-white/15 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] dark:hover:bg-neutral-200 sm:text-sm"
                             >
-                              تسجيل الدخول
+                              <span>تسجيل الدخول</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => !isVisualEditMode && onOpenAuth('parent')}
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap px-3 text-xs font-bold text-amber-300 underline-offset-4 hover:text-white hover:underline dark:text-[#1769D2] dark:hover:text-[#151515] sm:text-sm"
+                            >
+                              <span>متابعة ولي الأمر</span>
                             </button>
                           </>
                         )}
@@ -1148,75 +1225,110 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
           <div key="courses" className={wrapperClass}>
             {renderAdminControls()}
             <section id="courses" className="space-y-6">
+              {/* Header with Title and Swiper Navigation Controls */}
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 pb-4 dark:border-neutral-800">
                 <div>
-                  <p className="text-xs font-bold text-[#1769D2]">
-                    المحتوى الدراسي — الصف الأول الثانوي
-                  </p>
-                  <h2 className="font-display mt-1 text-2xl font-extrabold text-[#151515] dark:text-white sm:text-3xl">
-                    {activeSettings.coursesSectionTitle || 'الكورسات والامتحانات المتاحة'}
+                  <h2 className="font-display text-2xl font-extrabold text-[#151515] dark:text-white sm:text-3xl">
+                    {activeSettings.coursesSectionTitle || 'الكورسات والمحاضرات المتاحة'}
                   </h2>
-                  <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400 sm:text-sm">
-                    {activeSettings.coursesSectionSubtitle ||
-                      'كل كورس مقسم إلى دروس مرتبة تضم فيديوهات الشرح والملفات والامتحانات التفاعلية.'}
-                  </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => !isVisualEditMode && onNavigate('courses')}
-                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:border-neutral-700 dark:bg-[#16161A] dark:text-white dark:hover:bg-[#1F1F26]"
-                >
-                  <span>كافة الكورسات</span>
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                </button>
+                {/* Swiper Prev/Next Arrows */}
+                <div className="flex items-center gap-2">
+
+                  {/* Swiper Button Prev (Right in RTL) */}
+                  <button
+                    type="button"
+                    onClick={() => handleScrollCarousel('prev')}
+                    disabled={!canScrollCarouselPrev}
+                    aria-label="السابق"
+                    className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
+                      !canScrollCarouselPrev
+                        ? 'border-neutral-200 dark:border-neutral-800 text-neutral-300 dark:text-neutral-700 opacity-40 cursor-not-allowed'
+                        : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 hover:border-[#E31B23] hover:bg-[#E31B23] hover:text-white cursor-pointer shadow-sm'
+                    }`}
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+
+                  {/* Swiper Button Next (Left in RTL) */}
+                  <button
+                    type="button"
+                    onClick={() => handleScrollCarousel('next')}
+                    disabled={!canScrollCarouselNext}
+                    aria-label="التالي"
+                    className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
+                      !canScrollCarouselNext
+                        ? 'border-neutral-200 dark:border-neutral-800 text-neutral-300 dark:text-neutral-700 opacity-40 cursor-not-allowed'
+                        : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 hover:border-[#E31B23] hover:bg-[#E31B23] hover:text-white cursor-pointer shadow-sm'
+                    }`}
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex gap-4 overflow-x-auto pb-4 pt-1 snap-x [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden md:grid md:grid-cols-2 lg:grid-cols-3">
-                {publishedCourses.slice(0, 6).map((course, idx) => {
-                  const enrolled = isCourseEnrolled(course.id);
-                  const totalLessonsCount = course.lessons?.length || 0;
-                  const totalVideosCount =
-                    course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
-                  const totalFilesCount =
-                    course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0;
-                  const totalExamsCount =
-                    (course.exams?.length || 0) +
-                    (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
-                  const isIntegrated =
-                    course.courseType === 'integrated' || totalLessonsCount > 0;
-                  const typeLabel = isIntegrated ? 'شرح متكامل' : 'بنك امتحانات';
-                  const hasDiscount =
-                    typeof course.originalPrice === 'number' &&
-                    course.originalPrice > course.price &&
-                    course.originalPrice > 0;
-                  const discountPercent = hasDiscount
-                    ? course.discountPercentage && course.discountPercentage > 0
-                      ? Math.round(course.discountPercentage)
-                      : Math.round(((course.originalPrice! - course.price) / course.originalPrice!) * 100)
-                    : 0;
+              {/* Swiper Track Container with Edge Fade Masks */}
+              <div className="relative">
+                {/* Right Edge Fade (shows when user scrolled left in RTL) */}
+                <div
+                  className={`pointer-events-none absolute right-0 top-0 bottom-4 w-12 sm:w-20 bg-gradient-to-l from-white dark:from-[#0D0D0F] to-transparent z-20 transition-opacity duration-300 ${
+                    canScrollCarouselPrev ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
 
-                  const teacherName = course.teacherName || course.instructor || 'أ/ سوزان كريم فهمي';
-                  const gradeName = course.schoolYear || 'الصف الأول الثانوي';
-                  const subjectName = course.subject || 'فلسفة ومنطق';
+                {/* Left Edge Fade (shows when more cards available to scroll) */}
+                <div
+                  className={`pointer-events-none absolute left-0 top-0 bottom-4 w-12 sm:w-20 bg-gradient-to-r from-white dark:from-[#0D0D0F] to-transparent z-20 transition-opacity duration-300 ${
+                    canScrollCarouselNext ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
 
-                  return (
-                    <ScrollRevealItem
-                      key={course.id}
-                      delayIndex={(idx % 3) + 1}
-                      disabled={isVisualEditMode}
-                      className="w-[82%] sm:w-[60%] shrink-0 snap-start md:w-auto"
-                    >
+                {/* Horizontal Scroll Track */}
+                <div
+                  ref={coursesCarouselRef}
+                  onScroll={checkCarouselScroll}
+                  className="flex gap-4 overflow-x-auto pb-4 pt-1 snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {publishedCourses.map((course, idx) => {
+                    const enrolled = isCourseEnrolled(course.id);
+                    const totalLessonsCount = course.lessons?.length || 0;
+                    const totalVideosCount =
+                      course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
+                    const totalFilesCount =
+                      course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0;
+                    const totalExamsCount =
+                      (course.exams?.length || 0) +
+                      (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
+                    const hasDiscount =
+                      typeof course.originalPrice === 'number' &&
+                      course.originalPrice > course.price &&
+                      course.originalPrice > 0;
+                    const discountPercent = hasDiscount
+                      ? course.discountPercentage && course.discountPercentage > 0
+                        ? Math.round(course.discountPercentage)
+                        : Math.round(((course.originalPrice! - course.price) / course.originalPrice!) * 100)
+                      : 0;
+
+                    const teacherName = course.teacherName || course.instructor || 'أ/ سوزان كريم فهمي';
+                    const gradeName = course.schoolYear || 'الصف الأول الثانوي';
+                    const subjectName = course.subject || 'فلسفة ومنطق';
+
+                    return (
                       <div
-                        onClick={() => !isVisualEditMode && onSelectCourse(course)}
-                        className="group flex h-full cursor-pointer flex-col justify-between overflow-hidden rounded-[28px] border border-neutral-200 bg-white transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl dark:border-neutral-800 dark:bg-[#16161A] hover:-translate-y-1"
+                        key={course.id}
+                        data-course-carousel-card
+                        className="w-[320px] sm:w-[410px] shrink-0 snap-start flex flex-col justify-between h-auto rounded-[28px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] overflow-hidden shadow-sm hover:shadow-2xl hover:border-[#E31B23]/70 transition-all duration-300"
                       >
                         <div>
-                          {/* Cover Aspect Container */}
-                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
+                          {/* Course Cover with Floating Badges */}
+                          <div
+                            onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                            className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer group"
+                          >
                             <img
                               src={course.coverImage || courseCoverFallback}
-                              alt={`كورس ${course.title} - ${course.schoolYear} - ${course.subject}`}
+                              alt={`كورس ${course.title} - ${course.schoolYear}`}
                               className="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
                               referrerPolicy="no-referrer"
                               loading="lazy"
@@ -1231,7 +1343,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
                             {/* Floating Top Badges */}
                             <div className="absolute inset-x-3.5 top-3.5 z-10 flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-xl bg-black/60 backdrop-blur-md px-3 py-1 text-[11px] font-black text-white border border-white/10 shadow-sm">
+                              <span className="inline-flex items-center gap-1.5 rounded-xl bg-black/65 backdrop-blur-md px-3 py-1 text-[11px] font-black text-white border border-white/10 shadow-sm">
                                 <GraduationCap className="h-3.5 w-3.5 text-amber-400" />
                                 <span>{gradeName}</span>
                               </span>
@@ -1245,7 +1357,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 ) : course.price === 0 ? (
                                   <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-xs font-black text-white shadow-md">
                                     <Sparkles className="h-3.5 w-3.5" />
-                                    <span>مجاني</span>
+                                    <span>كورس مجاني</span>
                                   </span>
                                 ) : (
                                   <span className="font-mono-num rounded-xl bg-[#E31B23] px-3 py-1 text-xs font-black text-white shadow-md">
@@ -1261,14 +1373,14 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               </div>
                             </div>
 
-                            {/* Center Hover Play Button */}
+                            {/* Central Hover Play Icon */}
                             <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
                               <div className="h-12 w-12 rounded-full bg-[#E31B23]/90 text-white flex items-center justify-center shadow-lg shadow-[#E31B23]/40 transform scale-75 group-hover:scale-100 transition-transform duration-300">
                                 <Play className="h-5 w-5 fill-white pr-0.5" />
                               </div>
                             </div>
 
-                            {/* Bottom Subject Pill on Cover */}
+                            {/* Subject Pill */}
                             <div className="absolute right-3.5 bottom-3 z-10">
                               <span className="rounded-lg bg-white/20 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold text-white border border-white/15">
                                 {subjectName}
@@ -1276,7 +1388,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             </div>
                           </div>
 
-                          {/* Course Body Information */}
+                          {/* Body Information */}
                           <div className="p-5 space-y-3">
                             {/* Teacher Byline */}
                             <div className="flex items-center gap-2">
@@ -1289,7 +1401,10 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             </div>
 
                             {/* Title */}
-                            <h3 className="font-display line-clamp-2 text-base font-black leading-snug text-[#151515] transition-colors group-hover:text-[#E31B23] dark:text-white">
+                            <h3
+                              onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                              className="font-display line-clamp-2 text-base font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white cursor-pointer"
+                            >
                               {course.title}
                             </h3>
 
@@ -1297,82 +1412,125 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             <div className="grid grid-cols-3 gap-1.5 pt-1">
                               <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
                                 <Video className="h-3 w-3 text-[#E31B23] shrink-0" />
-                                <span className="truncate">{totalVideosCount > 0 ? `${totalVideosCount} فيديو` : `${totalLessonsCount} حصة`}</span>
+                                <span className="truncate">
+                                  {totalVideosCount > 0 ? `${totalVideosCount} فيديو` : `${totalLessonsCount} حصة`}
+                                </span>
                               </div>
                               <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
                                 <FileText className="h-3 w-3 text-[#1769D2] shrink-0" />
-                                <span className="truncate">{totalFilesCount > 0 ? `${totalFilesCount} مذكرة` : 'مذكرة PDF'}</span>
+                                <span className="truncate">
+                                  {totalFilesCount > 0 ? `${totalFilesCount} مذكرة` : 'مذكرة PDF'}
+                                </span>
                               </div>
                               <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
                                 <ClipboardCheck className="h-3 w-3 text-emerald-500 shrink-0" />
-                                <span className="truncate">{totalExamsCount > 0 ? `${totalExamsCount} كويز` : 'امتحان'}</span>
+                                <span className="truncate">
+                                  {totalExamsCount > 0 ? `${totalExamsCount} كويز` : 'امتحان'}
+                                </span>
                               </div>
                             </div>
                           </div>
                         </div>
 
-                        {/* Footer Call to Action (CTA) */}
-                        <div className="border-t border-neutral-100 dark:border-neutral-800 px-5 py-3.5">
+                        {/* Footer Action Buttons (Khaled Sakr Style Dual Actions) */}
+                        <div className="border-t border-neutral-100 dark:border-neutral-800 p-4 space-y-2">
                           {enrolled ? (
-                            <div className="flex items-center justify-between text-xs font-black text-emerald-600 dark:text-emerald-400">
-                              <span className="flex items-center gap-1.5">
-                                <Check className="h-4 w-4" />
-                                <span>متابعة الحصص الآن</span>
-                              </span>
-                              <ArrowLeft className="h-4 w-4 transform group-hover:-translate-x-1 transition-transform" />
-                            </div>
-                          ) : course.price === 0 ? (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (isVisualEditMode) return;
-                                if (onEnrollCourse) {
-                                  onEnrollCourse(course);
-                                } else {
-                                  onSelectCourse(course);
-                                }
-                              }}
-                              className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2 text-xs font-black shadow-sm"
+                              onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                              className="w-full flex items-center justify-between rounded-xl bg-emerald-600/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 px-4 py-2.5 text-xs font-black cursor-pointer hover:bg-emerald-600/25 transition-colors"
                             >
-                              <Sparkles className="h-3.5 w-3.5" />
-                              <span>فتح الكورس مجاناً ←</span>
+                              <span className="flex items-center gap-1.5">
+                                <Check className="h-4 w-4" />
+                                <span>متابعة الحصص والمحاضرات</span>
+                              </span>
+                              <ArrowLeft className="h-4 w-4" />
                             </button>
-                          ) : (
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-1.5">
-                                {hasDiscount && (
-                                  <span className="font-mono-num text-[11px] text-neutral-400 line-through">
-                                    {course.originalPrice} ج.م
-                                  </span>
-                                )}
-                                <span className="font-mono-num font-black text-xs text-[#E31B23]">
-                                  {course.price} {course.priceCurrency || 'ج.م'}
-                                </span>
-                              </div>
+                          ) : course.price === 0 ? (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                                className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>الدخول للكورس</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (isVisualEditMode) return;
-                                  if (onEnrollCourse) {
-                                    onEnrollCourse(course);
-                                  } else {
-                                    onSelectCourse(course);
-                                  }
+                                  if (onEnrollCourse) onEnrollCourse(course);
+                                  else onSelectCourse(course);
                                 }}
-                                className="inline-flex items-center gap-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white px-3.5 py-1.5 text-xs font-black shadow-sm transition-colors cursor-pointer"
+                                className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black shadow-sm transition-colors cursor-pointer"
                               >
-                                <span>اشتراك</span>
-                                <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
+                                <Sparkles className="h-3.5 w-3.5" />
+                                <span>دخول مجاني !</span>
                               </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between text-xs px-1">
+                                <span className="font-bold text-neutral-500 dark:text-neutral-400">سعر الاشتراك:</span>
+                                <div className="flex items-center gap-2">
+                                  {hasDiscount && (
+                                    <span className="font-mono-num text-[11px] text-neutral-400 line-through">
+                                      {course.originalPrice} ج.م
+                                    </span>
+                                  )}
+                                  <span className="font-mono-num font-black text-sm text-[#E31B23]">
+                                    {course.price} {course.priceCurrency || 'ج.م'}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                                  className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>الدخول للكورس</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isVisualEditMode) return;
+                                    if (onEnrollCourse) onEnrollCourse(course);
+                                    else onSelectCourse(course);
+                                  }}
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white py-2.5 text-xs font-black shadow-md shadow-[#E31B23]/25 transition-colors cursor-pointer"
+                                >
+                                  <span>الاشتراك في الكورس !</span>
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
                       </div>
-                    </ScrollRevealItem>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+
+                {/* Swiper Clickable Pagination Dots */}
+                <div className="flex items-center justify-center gap-2 pt-3">
+                  {publishedCourses.map((_, dotIdx) => (
+                    <button
+                      key={dotIdx}
+                      type="button"
+                      onClick={() => handleScrollToSlide(dotIdx)}
+                      aria-label={`شريحة رقم ${dotIdx + 1}`}
+                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
+                        dotIdx === activeCarouselSlide
+                          ? 'w-7 bg-[#E31B23]'
+                          : 'w-2.5 bg-neutral-300 dark:bg-neutral-700 hover:bg-neutral-400'
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
             </section>
           </div>
@@ -1388,37 +1546,42 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <section id="features" className="space-y-6 w-full">
               <div className="border-b border-neutral-200 pb-4 dark:border-neutral-800">
                 <p className="text-xs font-bold text-[#E31B23]">
-                  مميزات المنصة الأكاديمية
+                  ليه تشترك معانا؟
                 </p>
                 <h2 className="font-display mt-1 text-2xl font-extrabold text-[#151515] dark:text-white sm:text-3xl">
-                  {activeSettings.featuresSectionTitle || 'لماذا تختار منصة المتفلسفة؟'}
+                  {activeSettings.featuresSectionTitle || 'أهم مميزات المنصة لاجتياز الامتحانات والتفوق'}
                 </h2>
                 <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400 sm:text-sm">
                   {activeSettings.featuresSectionSubtitle ||
-                    'بيئة تعليمية متكاملة تجمع بين الشرح المبسط والامتحانات التسلسلية ومتابعة ولي الأمر.'}
+                    'منظومة تعليمية متكاملة تضمن لك أعلى درجات الفهم والمتابعة المستمرة حتى باب لجنة الامتحان.'}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 w-full">
-                {WHY_CHOOSE_FEATURES.filter((feat) => feat.number !== '03').map((feat) => {
-                  const cardBgMap: Record<string, string> = {
-                    '01': '#ff0000',
-                    '02': '#ecee1d',
-                    '04': '#80a55c',
-                  };
-                  const bgColor = cardBgMap[feat.number] || '#ffffff';
+              {/* 6 Features Grid (Khaled Sakr Style) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
+                {WHY_CHOOSE_FEATURES.map((feat) => {
+                  const IconComp = feat.icon;
                   return (
                     <div
                       key={feat.number}
-                      style={{ backgroundColor: bgColor }}
-                      className="rounded-2xl border border-neutral-200 p-6 transition-all hover:border-[#E31B23]/60 dark:border-neutral-800"
+                      className="group relative flex flex-col justify-between rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] p-5 shadow-xs transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl hover:-translate-y-1"
                     >
-                      <h3 className="font-display text-base font-bold text-[#151515] dark:text-white">
-                        {feat.title}
-                      </h3>
-                      <p className="mt-1.5 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
-                        {feat.description}
-                      </p>
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="h-10 w-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center transition-colors group-hover:bg-[#E31B23] group-hover:text-white">
+                            <IconComp className="h-5 w-5" />
+                          </div>
+                          <span className="font-mono text-xs font-black text-neutral-400 dark:text-neutral-500">
+                            {feat.number}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-base font-bold text-[#151515] dark:text-white transition-colors group-hover:text-[#E31B23]">
+                          {feat.title}
+                        </h3>
+                        <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+                          {feat.description}
+                        </p>
+                      </div>
                     </div>
                   );
                 })}

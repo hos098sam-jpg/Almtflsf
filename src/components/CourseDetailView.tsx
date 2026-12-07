@@ -2661,7 +2661,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 )}
                                               </div>
 
-                                              <h5 className="font-black text-slate-900 text-xs sm:text-sm leading-tight truncate">{vid.title}</h5>
+                                              <h5 className="font-black text-slate-900 text-xs sm:text-sm leading-tight truncate flex items-center gap-1.5 flex-wrap">
+                                                <span>{vid.title}</span>
+                                                {(vid.sourceType === 'agora' || vid.url?.startsWith('agora://')) && (
+                                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                                                    🔴 بث مباشر (Agora)
+                                                  </span>
+                                                )}
+                                              </h5>
 
                                               <div className="flex items-center gap-2 text-[10px] text-slate-500">
                                                 <span className="flex items-center gap-1 shrink-0">

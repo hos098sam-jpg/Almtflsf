@@ -1766,6 +1766,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         <CourseLessonManagerModal
           isOpen={Boolean(managingLessonsCourse)}
           course={managingLessonsCourse}
+          currentUser={currentTeacher}
           onClose={() => setManagingLessonsCourse(null)}
           onSaveCourse={(updatedCourse) => {
             const exists = allCourses.some((c) => c.id === updatedCourse.id);

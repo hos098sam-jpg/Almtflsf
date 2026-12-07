@@ -60,7 +60,10 @@ export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminNam
       })
       .finally(() => setIsLoading(false));
 
-    const timer = setInterval(fetchTickets, 3500);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchTickets();
+    }, 20000);
 
     let sbChannel: any = null;
     if (isSupabaseConfigured()) {

@@ -84,7 +84,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 20),
                 const Text(
-                  'منصة قلب العلم التعليمية',
+                  'المنصة التعليمية المتكاملة',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white,

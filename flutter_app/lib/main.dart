@@ -23,7 +23,7 @@ class QalbAlElmApp extends StatelessWidget {
     final isLoggedIn = ApiService().authToken != null;
 
     return MaterialApp(
-      title: 'منصة قلب العلم التعليمية',
+      title: 'المنصة التعليمية المتكاملة',
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar', 'EG'),
       supportedLocales: const [

@@ -498,6 +498,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
         <CourseLessonManagerModal
           isOpen={true}
           course={managingLessonsCourse}
+          currentUser={currentTeacher}
           onClose={() => {
             setManagingLessonsCourse(null);
             onNavigate('teacher_dashboard');

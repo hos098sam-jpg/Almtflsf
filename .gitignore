@@ -24,7 +24,6 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 /.aistudio/
-/qalbalelm-hosting-bundle.tar.gz
 /seed_data.js
 /seed_data.cjs
 /seed_data.mjs

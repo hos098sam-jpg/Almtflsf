@@ -16,6 +16,7 @@ import {
   Palette,
   ChevronDown,
   Search,
+  Home,
 } from 'lucide-react';
 import { User, AppView, PlatformSettings } from '../types';
 import { NotificationBell } from './NotificationBell';
@@ -97,18 +98,25 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="sticky top-[5px] z-[9998] mx-auto w-[calc(100%-2rem)] max-w-[1400px] rounded-2xl border border-neutral-800 bg-[#0D0D0F]/95 text-white backdrop-blur-md transition-colors dark:border-neutral-200/90 dark:bg-[#FFFFFF]/95 dark:text-[#151515]">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8 lg:px-8">
-        {/* Zone 1: Menu Trigger (Mobile) */}
+        {/* Zone 1: Menu Trigger / Pre-login Auth Menu Trigger */}
         <button
           type="button"
           onClick={() => {
-            window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
+            if (!currentUser) {
+              setMobileOpen((prev) => !prev);
+            } else {
+              window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
+            }
           }}
-          aria-label="فتح القائمة"
-          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#df3e3e] text-white dark:border-neutral-200 dark:text-[#151515] md:hidden"
+          aria-expanded={!currentUser ? mobileOpen : undefined}
+          aria-label={!currentUser ? 'خيارات تسجيل الدخول والحساب' : 'فتح القائمة'}
+          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#df3e3e] text-white dark:border-neutral-200 dark:text-white ${
+            !currentUser ? 'lg:hidden' : 'md:hidden'
+          }`}
         >
-          <Menu className="h-5 w-5" />
+          {mobileOpen && !currentUser ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
-        <div className="hidden md:block" />
+        <div className="hidden lg:block" />
 
         {/* Compact Search Bar */}
         <div className="hidden md:flex items-center">
@@ -223,6 +231,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <GraduationCap className="h-4 w-4" />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => navigateAndClose('home')}
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                    >
+                      <span>الصفحة الرئيسية</span>
+                      <Home className="h-4 w-4 text-[#E31B23]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateAndClose('courses')}
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                    >
+                      <span>جميع الكورسات</span>
+                      <BookOpen className="h-4 w-4 text-emerald-600" />
+                    </button>
 
                     {!isTeacher && (
                       <button
@@ -359,10 +385,10 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Mobile / Pre-login Auth Drawer */}
       {mobileOpen && (
-        <div className="border-t border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-[#0D0D0F] md:hidden">
-          <div className="flex flex-col gap-2">
+        <div className={`border-t border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-[#0D0D0F] ${!currentUser ? 'lg:hidden' : 'md:hidden'}`}>
+          <div className="flex flex-col gap-2.5">
             {currentUser ? (
               <>
                 {primaryRoleTarget && (
@@ -400,19 +426,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    onOpenAuth('signup');
-                  }}
-                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg bg-[#E31B23] px-4 text-sm font-bold text-white"
-                >
-                  إنشاء حساب مجاني
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileOpen(false);
                     onOpenAuth('login');
                   }}
-                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-neutral-200 px-4 text-sm font-semibold text-[#151515] dark:border-neutral-700 dark:text-neutral-200"
+                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg bg-[#1769D2] px-4 text-sm font-bold text-white transition-colors hover:bg-blue-700"
                 >
                   تسجيل الدخول
                 </button>
@@ -420,11 +436,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
+                    onOpenAuth('signup');
+                  }}
+                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg bg-[#E31B23] px-4 text-sm font-bold text-white transition-colors hover:bg-[#B5121B]"
+                >
+                  إنشاء حساب جديد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
                     onOpenAuth('parent');
                   }}
-                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-neutral-200 px-4 text-sm font-semibold text-[#1769D2] dark:border-neutral-700"
+                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-neutral-300 bg-neutral-50 px-4 text-sm font-bold text-[#151515] transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                 >
-                  دخول ولي الأمر
+                  متابعة ولي الأمر
                 </button>
               </>
             )}

@@ -833,10 +833,10 @@ export default function App() {
     (currentUser?.role === 'teacher' || lowerCurrentEmail === 'almtflsft@gmail.com');
 
   useEffect(() => {
-    if (isAdminUser && (currentView === 'home' || currentView === 'my_courses')) {
+    if (isAdminUser && currentView === 'my_courses') {
       setIsHomeVisualEditorOpen(false);
       setCurrentView('admin');
-    } else if (isTeacherUser && (currentView === 'home' || currentView === 'my_courses')) {
+    } else if (isTeacherUser && currentView === 'my_courses') {
       setCurrentView('teacher_dashboard');
     }
   }, [isAdminUser, isTeacherUser, currentView]);
@@ -1232,7 +1232,7 @@ export default function App() {
       } catch {}
     };
 
-    // Online activity heartbeat sender (every 25s when tab is active)
+    // Online activity heartbeat sender (every 4 minutes when tab is active)
     const sendHeartbeat = async (isOnline = true) => {
       if (isLoggingOutRef.current) return;
       const activeMe = currentUserRef.current;
@@ -1251,12 +1251,12 @@ export default function App() {
       } catch {}
     };
 
-    const checkSessionInterval = setInterval(verifyActiveSession, 4000);
+    const checkSessionInterval = setInterval(verifyActiveSession, 90000);
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         sendHeartbeat(true);
       }
-    }, 25000);
+    }, 240000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -1689,6 +1689,15 @@ export default function App() {
           setCurrentView('admin');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenHomeVisualEditor={
+          isAdminUser
+            ? () => {
+                setCurrentView('home');
+                setIsHomeVisualEditorOpen(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            : undefined
+        }
         onOpenThemeCustomizer={isAdminUser ? () => setIsThemeCustomizerOpen(true) : undefined}
       />
       <div className="flex-1 min-w-0 w-full flex flex-col transition-all duration-300">
@@ -1845,7 +1854,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            {currentView === 'home' && !isAdminUser && !isTeacherUser && (
+            {currentView === 'home' && (
               <LandingHome
                 platformSettings={platformSettings}
                 courses={courses}
@@ -1867,10 +1876,14 @@ export default function App() {
                 onOpenAuth={(mode) => handleOpenAuth(mode)}
                 onEnrollCourse={handleEnrollCourseClick}
                 onDeleteTeacher={handleDeleteTeacherAndCourses}
-                isVisualEditMode={false}
-                onSaveVisualSettings={() => {}}
+                isVisualEditMode={Boolean(isAdminUser && isHomeVisualEditorOpen)}
+                onSaveVisualSettings={(updatedSettings) => {
+                  handleUpdateSettings(updatedSettings);
+                }}
                 onExitVisualEditMode={() => {
                   setIsHomeVisualEditorOpen(false);
+                  setCurrentView('admin');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               />
             )}
@@ -2122,7 +2135,16 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 onOpenAuth={() => handleOpenAuth('login')}
                 onOpenThemeCustomizer={() => setIsThemeCustomizerOpen(true)}
-                onOpenHomeVisualEditor={() => setIsHomeVisualEditorOpen(true)}
+                onNavigateHome={() => {
+                  setIsHomeVisualEditorOpen(false);
+                  setCurrentView('home');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenHomeVisualEditor={() => {
+                  setIsHomeVisualEditorOpen(true);
+                  setCurrentView('home');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onActiveTabChange={(tab) => setAdminRequestedTab(tab)}
               />
             )}

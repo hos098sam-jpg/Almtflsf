@@ -44,7 +44,7 @@ class QuickDrawer extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          student?.name ?? 'طالب منصة قلب العلم',
+                          student?.name ?? 'طالب المنصة التعليمية',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 16,

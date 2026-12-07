@@ -68,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 10),
             const Text(
-              'منصة قلب العلم',
+              'المنصة التعليمية',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,

@@ -273,14 +273,42 @@ export interface LessonVideo {
   order: number;
   quiz?: CourseExam; // كويز اختباري خاص بهذا الفيديو يوضع تحته مباشرة
   quizId?: string;
-  // VCDN & Platform Video Integration
-  sourceType?: 'url' | 'vcdn' | 'avcaption' | 'streamtape' | 'pixeldrain' | 'onedrive' | 'mux';
+  // VCDN & Platform Video Integration (Mux for VOD, Agora for Interactive Live)
+  sourceType?: 'url' | 'vcdn' | 'avcaption' | 'streamtape' | 'pixeldrain' | 'onedrive' | 'mux' | 'agora';
   muxAssetId?: string;
   muxPlaybackId?: string;
   vcdnVideoId?: string;
   vcdnStatus?: 'uploading' | 'processing' | 'ready' | 'failed';
   vcdnThumbnailUrl?: string;
   fileSize?: number;
+  isLive?: boolean;
+  agoraChannel?: string;
+  agoraAppId?: string;
+}
+
+export interface AgoraLiveConfig {
+  account1: {
+    appId: string;
+    appCertificate?: string;
+  };
+  account2: {
+    appId: string;
+    appCertificate?: string;
+  };
+  activeAccount: 1 | 2;
+  autoFallbackEnabled: boolean;
+}
+
+export interface MuxDualAccountConfig {
+  account1: {
+    tokenId: string;
+    tokenSecret?: string;
+  };
+  account2: {
+    tokenId: string;
+    tokenSecret?: string;
+  };
+  activeAccount: 1 | 2;
 }
 
 export interface LessonPdf {

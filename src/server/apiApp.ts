@@ -72,7 +72,18 @@ import {
   ensurePublicPlaybackForPlaybackId,
   deleteMuxAsset,
   isMuxCredentialsConfigured,
+  switchMuxAccount,
+  getMuxAccountStatus,
+  updateMuxCredentials,
+  clearRuntimeMuxAccount,
+  createMuxSigningKey,
 } from "./muxService";
+import {
+  getSafeAgoraClientConfig,
+  switchAgoraAccount,
+  updateAgoraCredentials,
+  generateAgoraRtcToken,
+} from "./agoraService";
 
 // ============================================================================
 // 0. SERVER-SIDE PERSISTENCE FILE PATHS & CACHES (Declared at top level)
@@ -1286,7 +1297,12 @@ export function validateStudentSessionFromRequest(
   if (incomingToken && incomingToken !== storedMeta.current_session_token) {
     return { valid: false, message: "تم تسجيل الدخول من جهاز آخر" };
   }
-  if (!incomingToken && req.path.startsWith("/api/video/sign-url")) {
+  const requiresSessionToken =
+    req.path.startsWith("/api/video/sign-url") ||
+    req.path.startsWith("/api/mux/playback-token") ||
+    req.path.startsWith("/api/live/agora/token") ||
+    req.path.startsWith("/api/vcdn/videos/");
+  if (!incomingToken && requiresSessionToken) {
     return { valid: false, message: "تم تسجيل الدخول من جهاز آخر" };
   }
   if (storedMeta.device_fingerprint && incomingFp && storedMeta.device_fingerprint !== incomingFp) {
@@ -1863,8 +1879,6 @@ app.post("/api/auth/forgot-password-otp/request", rateLimiter(8, 60 * 1000), asy
     const storedEmail = String(foundUser.email || "").trim().toLowerCase();
     const isStoredSynthetic =
       storedEmail.endsWith("@al-motafalsifa.edu") ||
-      storedEmail.endsWith("@qalb-alam.edu") ||
-      storedEmail.endsWith("@qalbalelm.edu") ||
       !storedEmail.includes("@");
 
     let recipientEmail = "";
@@ -4024,6 +4038,12 @@ app.get("/api/courses", async (req, res) => {
     }
 
     const safeCourses = isStaff ? cleanDisk : cleanDisk.map(stripExamAnswersFromCourse);
+    res.setHeader("Vary", "Authorization");
+    if (isStaff) {
+      res.setHeader("Cache-Control", "private, no-store");
+    } else {
+      res.setHeader("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+    }
     res.json({ success: true, courses: safeCourses, deletedCourseIds: deleted.courses });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to load courses" });
@@ -5120,10 +5140,9 @@ app.get("/api/mobile/download-zip", (req, res) => {
 /**
  * 9. Download Ready-To-Install Android APK File (al_motafalsifa.apk)
  */
-app.get(["/al_motafalsifa.apk", "/qalbalelm.apk", "/api/download/app.apk", "/app-release.apk"], (req, res) => {
+app.get(["/al_motafalsifa.apk", "/api/download/app.apk", "/app-release.apk"], (req, res) => {
   const motafPath = path.join(process.cwd(), "public", "al_motafalsifa.apk");
-  const legacyPath = path.join(process.cwd(), "public", "qalbalelm.apk");
-  const apkPath = fs.existsSync(motafPath) ? motafPath : legacyPath;
+  const apkPath = motafPath;
   if (fs.existsSync(apkPath)) {
     res.setHeader("Content-Disposition", 'attachment; filename="al_motafalsifa.apk"');
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
@@ -8212,7 +8231,7 @@ app.get("/api/video/avcaption-clean-embed", async (req: express.Request, res: ex
             if (typeof data === 'string') {
               try { data = JSON.parse(data); } catch (e) { return; }
             }
-            if (data.target !== 'almotafalsifa_avcaption_bridge' && data.target !== 'qalbalelm_avcaption_bridge') return;
+            if (data.target !== 'almotafalsifa_avcaption_bridge') return;
 
             var v = getActiveVideoElement();
             var jw = getJwInstance();
@@ -12807,6 +12826,142 @@ app.post("/api/mux/delete", verifyCloudAuthToken, requireRestrictedTeacher, asyn
   }
 });
 
+// ============================================================================
+// AGORA LIVE STREAMING & DUAL ACCOUNT ROTATION ENDPOINTS
+// ============================================================================
+
+// 1. Get Agora Safe Configuration (App ID & active account status)
+app.get("/api/live/agora/config", (_req, res) => {
+  return res.json({ success: true, ...getSafeAgoraClientConfig() });
+});
+
+// 2. Generate Agora RTC Token for Teacher (Host) or Student (Audience)
+app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const channel = String(req.query.channel || "main_lecture").trim();
+    const courseId = String(req.query.courseId || "").trim();
+    const u = req.user as any;
+    if (!u) {
+      return res.status(401).json({ success: false, error: "يرجى تسجيل الدخول للانضمام إلى البث المباشر" });
+    }
+
+    const uid = u?.uid || u?.id || `guest_${Date.now()}`;
+    const isTeacher = u?.role === "teacher" || u?.role === "admin" || u?.role === "assistant" || u?.admin === true;
+
+    if (!isTeacher && courseId) {
+      const diskCourses = readDiskCourses();
+      const targetCourse = diskCourses.find((c: any) => c.id === courseId);
+      const isFreeCourse = targetCourse && Number(targetCourse.price || 0) === 0;
+
+      let enrolled = Array.isArray(u.enrolledCourseIds) && u.enrolledCourseIds.includes(courseId);
+      if (!enrolled && !isFreeCourse) {
+        const lookupKey = String(u.email || u.phone_number || u.uid || "").trim();
+        const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
+        if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(courseId)) {
+          enrolled = true;
+        }
+        if (!enrolled) {
+          const diskUsers = readDiskUsers();
+          const matched = diskUsers.find(
+            (item: any) =>
+              (u.uid && (item.id === u.uid || item.auth_uid === u.uid)) ||
+              (u.email && String(item.email || "").toLowerCase() === String(u.email).toLowerCase()) ||
+              (u.phone_number && matchesPhone(u.phone_number, item.phone))
+          );
+          if (matched && Array.isArray(matched.enrolledCourseIds) && matched.enrolledCourseIds.includes(courseId)) {
+            enrolled = true;
+          }
+        }
+      }
+
+      if (!enrolled && !isFreeCourse) {
+        return res.status(403).json({ success: false, error: "هذا البث المباشر متاح للمشتركين في الكورس فقط." });
+      }
+    }
+
+    const role = isTeacher ? "publisher" : "subscriber";
+    const result = generateAgoraRtcToken(channel, uid, role);
+    if (!result.appId) {
+      return res.status(400).json({
+        success: false,
+        error: "حساب Agora غير مربوط بعد: أضف AGORA_APP_ID_1 في إعدادات السيرفر أو لوحة التحكم.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      ...result,
+      isHost: isTeacher,
+      userName: u?.name || "طالب",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "فشل توليد رمز البث المباشر" });
+  }
+});
+
+// 3. Switch active Agora account (1 or 2) to benefit from 2 free 10,000-min plans
+app.post("/api/live/agora/switch-account", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const target = req.body?.target === 2 ? 2 : 1;
+  const status = switchAgoraAccount(target);
+  return res.json({ success: true, message: `تم تفعيل حساب Agora رقم ${target} بنجاح!`, ...status });
+});
+
+// 4. Update Agora credentials dynamically from dashboard
+app.post("/api/live/agora/credentials", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const account = req.body?.account === 2 ? 2 : 1;
+  const status = updateAgoraCredentials(account, {
+    appId: req.body?.appId,
+    appCertificate: req.body?.appCertificate,
+    label: req.body?.label,
+  });
+  return res.json({ success: true, message: `تم تحديث بيانات حساب Agora رقم ${account} بنجاح!`, ...status });
+});
+
+// ============================================================================
+// MUX DUAL ACCOUNT SWITCH, CREDENTIALS & SIGNING KEY ENDPOINTS
+// ============================================================================
+app.get("/api/mux/dual-account/status", (_req, res) => {
+  return res.json({ success: true, ...getMuxAccountStatus() });
+});
+
+app.post("/api/mux/dual-account/switch", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const target = req.body?.target === 2 ? 2 : 1;
+  const status = switchMuxAccount(target);
+  return res.json({ success: true, message: `تم تفعيل حساب Mux رقم ${target} بنجاح!`, ...status });
+});
+
+app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const account = req.body?.account === 2 ? 2 : 1;
+  const tokenId = typeof req.body?.tokenId === "string" ? req.body.tokenId.trim() : "";
+  const tokenSecret = typeof req.body?.tokenSecret === "string" ? req.body.tokenSecret.trim() : "";
+  if (req.body?.clear === true) {
+    const status = clearRuntimeMuxAccount(account);
+    return res.json({ success: true, message: `تم مسح بيانات الجلسة لحساب Mux رقم ${account}.`, ...status });
+  }
+  if (!tokenId || !tokenSecret) {
+    return res.status(400).json({ success: false, error: "يرجى إدخال Token ID و Token Secret بالكامل." });
+  }
+  const status = updateMuxCredentials(account, {
+    tokenId,
+    tokenSecret,
+    label: req.body?.label,
+  });
+  return res.json({ success: true, message: `تم ربط حساب Mux رقم ${account} في جلسة الخادم بنجاح!`, ...status });
+});
+
+app.post("/api/mux/signing-key/create", verifyCloudAuthToken, requireRestrictedTeacher, async (_req, res) => {
+  const result = await createMuxSigningKey();
+  if (!result.success) {
+    return res.status(400).json({ success: false, error: result.error || "فشل إنشاء مفتاح التوقيع على Mux." });
+  }
+  return res.json({
+    success: true,
+    signingKeyId: result.signingKeyId,
+    message: "تم إنشاء وتفعيل مفتاح توقيع Mux السري بنجاح على الخادم! 🔒",
+    ...getMuxAccountStatus(),
+  });
+});
+
 // 1. Initialize temporary chunked upload before AES-128 slicing
 app.post("/api/github-hls/upload/init", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
   const cfg = getGitHubHlsConfig();
@@ -13400,8 +13555,7 @@ app.get("/api/template-export/mohamed-saber-platform.zip", (_req, res) => {
 // 9. One-command Cloud Hosting deployer script for motafalsifa.vercel.app
 app.get("/api/hosting-bundle.tar.gz", (_req, res) => {
   const tarMotaf = path.join(process.cwd(), "public", "al-motafalsifa-hosting-bundle.tar.gz");
-  const tarLegacy = path.join(process.cwd(), "public", "qalbalelm-hosting-bundle.tar.gz");
-  const tarPath = fs.existsSync(tarMotaf) ? tarMotaf : tarLegacy;
+  const tarPath = tarMotaf;
   if (!fs.existsSync(tarPath)) {
     return res.status(404).send("Hosting bundle not found.");
   }

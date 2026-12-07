@@ -1204,6 +1204,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       {managingLessonsCourse && (
         <CourseLessonManagerModal
           course={managingLessonsCourse}
+          currentUser={currentTeacher}
           isOpen={true}
           onClose={() => setManagingLessonsCourse(null)}
           onSaveCourse={(updatedCourse) => {

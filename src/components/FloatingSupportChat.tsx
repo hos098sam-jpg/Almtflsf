@@ -74,7 +74,7 @@ export const FloatingSupportChat: React.FC<FloatingSupportChatProps> = ({
       .replace(/[^0-9+]/g, '')
       .replace(/^\+?20/, '0');
 
-  // Poll / Sync active ticket in real-time when chat is active or saved phone exists
+  // Poll active ticket every 20 seconds ONLY while the chat window is open (and tab visible)
   useEffect(() => {
     const cleanPhone = normalizePhone(studentPhone);
     if (!cleanPhone || cleanPhone.length < 8) return;
@@ -82,7 +82,17 @@ export const FloatingSupportChat: React.FC<FloatingSupportChatProps> = ({
     const ticketId = `support_${cleanPhone}`;
     let isMounted = true;
 
-    const fetchLatestTicket = async () => {
+    try {
+      const cached = localStorage.getItem(`al_motafalsifa_support_ticket_${cleanPhone}`);
+      if (cached && !activeTicket) {
+        setActiveTicket(JSON.parse(cached));
+      }
+    } catch {}
+
+    const fetchLatestTicket = async (forceInitial = false) => {
+      if (!forceInitial && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
       try {
         const ticketHeaders = await getClientAuthHeaders();
         const res = await fetch(`/api/support-chat/ticket/${encodeURIComponent(ticketId)}`, { headers: ticketHeaders });
@@ -109,15 +119,15 @@ export const FloatingSupportChat: React.FC<FloatingSupportChatProps> = ({
       } catch {}
     };
 
-    fetchLatestTicket();
-    const interval = setInterval(fetchLatestTicket, 3500);
+    // Perform a single initial sync, then only poll every 20s while the chat window is open
+    fetchLatestTicket(true);
+    if (!isOpen) {
+      return () => {
+        isMounted = false;
+      };
+    }
 
-    try {
-      const cached = localStorage.getItem(`al_motafalsifa_support_ticket_${cleanPhone}`);
-      if (cached && !activeTicket) {
-        setActiveTicket(JSON.parse(cached));
-      }
-    } catch {}
+    const interval = setInterval(() => fetchLatestTicket(false), 20000);
 
     return () => {
       isMounted = false;
