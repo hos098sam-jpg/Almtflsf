@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users,
   Search,
@@ -16,9 +16,9 @@ import {
   ExternalLink,
   UserCheck
 } from 'lucide-react';
-import { Course, User, AppView } from '../types';
+import { Course, User, AppView, StudentExamSubmission } from '../types';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
-import { getSavedSubmissions } from '../data/initialData';
+import { getSavedSubmissions, fetchAndMergeSubmissions } from '../data/initialData';
 
 interface TeacherStudentsPageProps {
   currentTeacher: User;
@@ -56,7 +56,16 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
   const [genderFilter, setGenderFilter] = useState<'all' | 'ذكر' | 'أنثى'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [reportStudent, setReportStudent] = useState<User | null>(null);
-  const allSubmissions = useMemo(() => getSavedSubmissions(), []);
+  const [allSubmissions, setAllSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
+
+  useEffect(() => {
+    fetchAndMergeSubmissions().then(setAllSubmissions).catch(() => {});
+    const handleSubUpdate = (e: any) => {
+      if (Array.isArray(e.detail)) setAllSubmissions(e.detail);
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+  }, []);
 
   // Find enrolled students in this teacher's courses
   const enrolledStudents = useMemo(() => {

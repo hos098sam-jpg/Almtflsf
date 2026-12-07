@@ -40,8 +40,10 @@ import type {
 import {
   getSavedSubmissions,
   saveSubmissions,
+  fetchAndMergeSubmissions,
   saveUsers,
   saveSingleUserToServer,
+  saveStudentEnrolledCourses,
   saveCourses,
   deleteCourseFromServer,
   addDeletedCourseId,
@@ -96,6 +98,16 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   lockedAssistantMode,
 }) => {
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
+
+  useEffect(() => {
+    fetchAndMergeSubmissions().then(setSubmissions).catch(() => {});
+    const handleSubUpdate = (e: any) => {
+      if (Array.isArray(e.detail)) setSubmissions(e.detail);
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+  }, []);
+
   const [activeTab, setActiveTab] = useState<
     | 'scientific_support'
     | 'courses'
@@ -358,9 +370,28 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     }
   };
 
+  const ownedExamIds = useMemo(() => {
+    const ids = new Set<string>();
+    courses.forEach((c) => {
+      (c.exams || []).forEach((e) => ids.add(e.id));
+      (c.lessons || []).forEach((l) => {
+        (l.exams || []).forEach((e) => ids.add(e.id));
+        (l.videos || []).forEach((v) => {
+          if (v.quiz?.id) ids.add(v.quiz.id);
+        });
+      });
+    });
+    return ids;
+  }, [courses]);
+
   const visibleSubmissions = useMemo(
-    () => submissions.filter((submission) => submission.courseId && courseIds.has(submission.courseId)),
-    [submissions, courseIds]
+    () =>
+      submissions.filter(
+        (submission) =>
+          (submission.courseId && courseIds.has(submission.courseId)) ||
+          (submission.examId && ownedExamIds.has(submission.examId))
+      ),
+    [submissions, courseIds, ownedExamIds]
   );
 
   const pendingGradingCount = useMemo(
@@ -446,27 +477,35 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     saveSubmissions(updated);
 
     if (selectedSubmission.studentId) {
-      const updatedStudents = allStudents.map((student) =>
-        student.id === selectedSubmission.studentId
-          ? {
-              ...student,
-              examResults: {
-                ...(student.examResults || {}),
-                [selectedSubmission.examId]: {
-                  ...(student.examResults?.[selectedSubmission.examId] || {}),
-                  score: totalScore,
-                  maxScore: selectedSubmission.maxScore,
-                  percentage,
-                  passed: percentage >= ((selectedSubmission as any).passingPercentage || 60),
-                  status: 'graded' as const,
-                  completedAt: new Date().toISOString().split('T')[0],
-                },
+      let targetStudent: User | null = null;
+      const updatedStudents = allStudents.map((student) => {
+        if (student.id === selectedSubmission.studentId) {
+          const updatedStudent = {
+            ...student,
+            updatedAt: new Date().toISOString(),
+            examResults: {
+              ...(student.examResults || {}),
+              [selectedSubmission.examId]: {
+                ...(student.examResults?.[selectedSubmission.examId] || {}),
+                score: totalScore,
+                maxScore: selectedSubmission.maxScore,
+                percentage,
+                passed: percentage >= ((selectedSubmission as any).passingPercentage || 60),
+                status: 'graded' as const,
+                completedAt: new Date().toISOString().split('T')[0],
               },
-            }
-          : student
-      );
+            },
+          };
+          targetStudent = updatedStudent;
+          return updatedStudent;
+        }
+        return student;
+      });
       onUpdateStudents?.(updatedStudents);
       saveUsers(updatedStudents);
+      if (targetStudent) {
+        saveSingleUserToServer(targetStudent).catch(() => {});
+      }
     }
 
     try {
@@ -1162,7 +1201,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                             return (
                               <button
                                 key={c.id}
-                                onClick={() => {
+                                onClick={async () => {
                                   const cur = st.enrolledCourseIds || [];
                                   const updatedCourses = isEnrolled
                                     ? cur.filter((id) => id !== c.id)
@@ -1171,13 +1210,15 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                                     ...st,
                                     enrolledCourseIds: updatedCourses,
                                     status: 'active',
+                                    updatedAt: new Date().toISOString(),
                                   };
                                   const nextStudents = allStudents.map((s) =>
                                     s.id === st.id ? updatedUser : s
                                   );
                                   onUpdateStudents?.(nextStudents);
                                   saveUsers(nextStudents);
-                                  saveSingleUserToServer(updatedUser).catch(() => {});
+                                  saveStudentEnrolledCourses(st.id, updatedCourses);
+                                  await saveSingleUserToServer(updatedUser).catch(() => {});
                                   showToast(
                                     isEnrolled
                                       ? `تم إلغاء اشتراك ${c.title}`

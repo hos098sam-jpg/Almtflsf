@@ -101,20 +101,14 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (currentUser) {
-              setMobileOpen(false);
-              window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
-            } else {
-              setMobileOpen((prev) => !prev);
-            }
+            window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
           }}
-          aria-label={mobileOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
-          aria-expanded={mobileOpen}
-          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#df3e3e] text-white dark:border-neutral-200 dark:text-[#151515] lg:hidden"
+          aria-label="فتح القائمة"
+          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#df3e3e] text-white dark:border-neutral-200 dark:text-[#151515] md:hidden"
         >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          <Menu className="h-5 w-5" />
         </button>
-        <div className="hidden lg:block" />
+        <div className="hidden md:block" />
 
         {/* Compact Search Bar */}
         <div className="hidden md:flex items-center">
@@ -135,7 +129,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="text"
               name="nav_search"
               placeholder="ابحث عن كورس..."
-              className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-700 bg-[#18181D] px-3 pr-8 text-xs text-white placeholder-neutral-400 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-[#F3F4F6] dark:text-[#151515] dark:placeholder-neutral-500"
+              style={{ backgroundColor: '#ffffff' }}
+              className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-300 bg-white px-3 pr-8 text-xs text-neutral-900 placeholder-neutral-500 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-white dark:text-[#151515] dark:placeholder-neutral-500"
             />
             <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-white dark:text-neutral-500 dark:hover:text-[#151515]">
               <Search className="h-3.5 w-3.5" />
@@ -366,7 +361,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="border-t border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-[#0D0D0F] lg:hidden">
+        <div className="border-t border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-[#0D0D0F] md:hidden">
           <div className="flex flex-col gap-2">
             {currentUser ? (
               <>

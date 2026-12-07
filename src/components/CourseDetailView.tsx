@@ -199,7 +199,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
   // Selected Payment Method from the 4 main buttons:
   // 'instapay' | 'vodafone_cash' | 'purchase_card' | 'wallet_balance'
-  const [selectedPaymentTab, setSelectedPaymentTab] = useState<'instapay' | 'vodafone_cash' | 'purchase_card' | 'wallet_balance'>('instapay');
+  const [selectedPaymentTab, setSelectedPaymentTab] = useState<'instapay' | 'vodafone_cash' | 'purchase_card' | 'wallet_balance'>('vodafone_cash');
   const [highlightPaymentMethods, setHighlightPaymentMethods] = useState(false);
   const paymentMethodsGridRef = useRef<HTMLDivElement | null>(null);
   const activePaymentPanelRef = useRef<HTMLDivElement | null>(null);
@@ -253,6 +253,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         }
         if (data.isEnrolledInDb && currentUser) {
           setLocalEnrolled(true);
+          const prev = currentUser.enrolledCourseIds || [];
+          if (!prev.includes(course.id)) {
+            const next = Array.from(new Set([...prev, course.id]));
+            const updated: User = { ...currentUser, enrolledCourseIds: next, updatedAt: new Date().toISOString() };
+            saveCurrentUser(updated);
+            saveStudentEnrolledCourse(currentUser.id, course.id);
+            onUpdateUser?.(updated);
+          }
         }
       } catch {}
     };
@@ -322,10 +330,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         ...currentUser,
         ...(data.updatedUser || {}),
         enrolledCourseIds: nextEnrolled,
+        updatedAt: new Date().toISOString(),
       };
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
+      await saveSingleUserToServer(updatedUser).catch(() => {});
 
       const allUsers = getSavedUsers();
       if (allUsers.some((u) => u.id === currentUser.id)) {
@@ -531,9 +541,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               const updated: User = {
                 ...currentUser,
                 enrolledCourseIds: Array.from(new Set([...(currentUser.enrolledCourseIds || []), course.id])),
+                updatedAt: new Date().toISOString(),
               };
               saveCurrentUser(updated);
               saveStudentEnrolledCourse(currentUser.id, course.id);
+              saveSingleUserToServer(updated).catch(() => {});
               onUpdateUser?.(updated);
             }
             setActivePendingOrder(null);
@@ -1091,10 +1103,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         ...currentUser,
         ...(data.updatedUser || {}),
         enrolledCourseIds: updatedCourseIds,
+        updatedAt: new Date().toISOString(),
       };
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
+      await saveSingleUserToServer(updatedUser).catch(() => {});
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -1142,10 +1156,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         ...currentUser,
         ...(data.updatedUser || {}),
         enrolledCourseIds: updatedCourseIds,
+        updatedAt: new Date().toISOString(),
       };
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
+      await saveSingleUserToServer(updatedUser).catch(() => {});
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -1303,43 +1319,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-900/60 to-transparent" />
 
               <div className="absolute bottom-6 right-6 left-6 space-y-2 text-white">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-black px-3 py-1 bg-indigo-600 rounded-full text-white">
-                    {course.schoolYear}
-                  </span>
-                  {course.division && (
-                    <span className="text-xs font-black px-3 py-1 bg-amber-500 text-slate-950 rounded-full font-bold">
-                      {course.division}
-                    </span>
-                  )}
-                  <span className="text-xs font-black px-3 py-1 bg-white/20 backdrop-blur-md rounded-full text-white">
-                    {course.subject}
-                  </span>
-                  <span className="text-xs font-black px-3 py-1 bg-emerald-500 rounded-full text-white">
-                    {course.price === 0 ? 'كورس مجاني بالكامل' : `${course.price} ${course.priceCurrency}`}
-                  </span>
-                  <span className="text-xs font-black px-3 py-1 bg-purple-600/90 rounded-full text-white flex items-center gap-1">
-                    {isCourseIntegrated ? 'كورس شرح متكامل (فيديوهات + كويزات + مذكرات)' : 'كورس امتحانات تسلسلية'}
-                  </span>
-                </div>
-
                 <h1 className="text-2xl sm:text-3xl font-black text-white leading-tight">
                   {course.title}
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-300 font-medium">
-                  إشراف وتدريس: <b>{course.instructor}</b>
-                </p>
               </div>
             </div>
 
             {/* Course Info Body */}
             <div className="p-6 sm:p-8 space-y-6">
-              <div className="space-y-2">
-                <h3 className="text-base font-black text-slate-900">وصف ومنهجية الكورس:</h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
-                  {course.description}
-                </p>
-              </div>
 
               {/* Quick Metrics Bar */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1463,9 +1450,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             <h3 className="text-2xl sm:text-3xl font-black text-slate-900">
               الاشتراك في كورس: {course.title}
             </h3>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
-              احصل على حق الوصول الكامل لجميع محاضرات الشرح، مذكرات الـ PDF التفاعلية، بنوك الأسئلة، والامتحانات التقييمية المصححة فورياً.
-            </p>
           </div>
 
           {/* Free Course Instant Activation or Paid Wallet/Code Payment Card */}
@@ -1554,11 +1538,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         </>
                       )}
                     </div>
-                  </div>
-
-                  <div className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-black flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <span>اشتراك مؤمّن عبر قاعدة البيانات</span>
                   </div>
                 </div>
 
@@ -1665,35 +1644,10 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   <span className="text-xs sm:text-sm font-black text-white">
                     اختر وسيلة الاشتراك والتفعيل الفوري ({finalPayableAmount} ج.م):
                   </span>
-                  <span className="text-[11px] font-bold text-amber-400">4 طرق متاحة</span>
+                  <span className="text-[11px] font-bold text-amber-400">طريقتان متاحتان</span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {/* Button 1: InstaPay */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedPaymentTab('instapay');
-                      setWalletError(null);
-                      setTimeout(() => activePaymentPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
-                    }}
-                    className={`p-3.5 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-2 ${
-                      selectedPaymentTab === 'instapay'
-                        ? 'bg-gradient-to-b from-purple-600/30 to-indigo-900/40 border-purple-400 text-white shadow-lg shadow-purple-500/20 scale-[1.02]'
-                        : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black shadow-md ${
-                      selectedPaymentTab === 'instapay' ? 'bg-purple-500 text-white' : 'bg-slate-800 text-purple-400'
-                    }`}>
-                      <CreditCard className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-xs sm:text-sm font-black block">إنستا باي</span>
-                      <span className="text-[10px] text-purple-300 font-bold block mt-0.5">InstaPay</span>
-                    </div>
-                  </button>
-
+                <div className="grid grid-cols-2 gap-2.5">
                   {/* Button 2: Vodafone Cash */}
                   <button
                     type="button"
@@ -1741,33 +1695,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     <div>
                       <span className="text-xs sm:text-sm font-black block">كارت شراء الكورس</span>
                       <span className="text-[10px] text-amber-300 font-bold block mt-0.5">كود التفعيل</span>
-                    </div>
-                  </button>
-
-                  {/* Button 4: Subscribe with Current Account Balance */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedPaymentTab('wallet_balance');
-                      setRechargeFeedback(null);
-                      setTimeout(() => activePaymentPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
-                    }}
-                    className={`p-3.5 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-2 ${
-                      selectedPaymentTab === 'wallet_balance'
-                        ? 'bg-gradient-to-b from-emerald-500/30 to-teal-950/40 border-emerald-400 text-white shadow-lg shadow-emerald-500/20 scale-[1.02]'
-                        : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black shadow-md ${
-                      selectedPaymentTab === 'wallet_balance' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-emerald-400'
-                    }`}>
-                      <Wallet className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-xs sm:text-sm font-black block">اشتراك بالرصيد الحالي</span>
-                      <span className="text-[10px] text-emerald-300 font-bold font-mono block mt-0.5">
-                        رصيد الحساب: {effectiveStudentBalance} ج.م
-                      </span>
                     </div>
                   </button>
                 </div>
@@ -2178,10 +2105,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400 pt-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>نظام دفع واشتراك مؤمّن بالكامل عبر قاعدة بيانات منصة المتفلسفة  (حماية ضد التلاعب بالأسعار)</span>
-              </div>
             </div>
           )}
 
@@ -2200,14 +2123,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>تواصل مع الإدارة عبر واتساب (01040672314)</span>
-              </a>
-
-              <a
-                href="tel:01040672314"
-                className="px-4 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs transition-all flex items-center justify-center gap-2"
-              >
-                <Phone className="w-4 h-4" />
-                <span>اتصال هاتفياً</span>
               </a>
             </div>
           </div>

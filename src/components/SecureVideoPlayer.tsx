@@ -336,10 +336,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     ? rawInput.replace(/.*\/api\/video\/embed\//, '').split('?')[0]
     : (video as any)?.gatewayTicket || null;
 
+  const decodedTicketUrl = extractedTicket ? extractVideoUrlFromTicket(extractedTicket) : null;
+  const isEmptyGatewayWrapper = Boolean(rawInput.includes('/api/video/gateway/') && !decodedTicketUrl);
   const resolvedUrl = (video as any)?.originalUrl
     ? cleanRawVideoInput((video as any).originalUrl)
+    : isEmptyGatewayWrapper
+    ? ''
     : extractedTicket
-    ? (extractVideoUrlFromTicket(extractedTicket) || rawInput)
+    ? (decodedTicketUrl || rawInput)
     : rawInput;
 
   const rawCleanedUrl = cleanRawVideoInput(resolvedUrl);
@@ -479,8 +483,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
   }, [isVcdn, vcdnVideoId, currentUser?.id]);
 
-  const isMuxVideo = (video as any)?.sourceType === 'mux' || Boolean((video as any)?.muxPlaybackId);
-  const muxPlaybackId = String((video as any)?.muxPlaybackId || '').trim();
+  const urlMuxPlaybackId = effectiveRawUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i)?.[1] || '';
+  const muxPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || '').trim();
+  const isMuxVideo = (video as any)?.sourceType === 'mux' || Boolean(muxPlaybackId);
   const ytId = extractYouTubeId(effectiveRawUrl) || decryptedYouTubeId;
   const gDriveId = extractGoogleDriveId(effectiveRawUrl);
   const vimeoId = extractVimeoId(effectiveRawUrl);
@@ -633,9 +638,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const lastSavedTimeRef = useRef<number>(0);
 
   // Force YouTube & Streamtape videos into platform custom player, while AVCaption uses its own native embedded player
-  const [playerMode, setPlayerMode] = useState<'hls' | 'embed' | 'direct' | 'youtube' | 'avcaption'>(() => {
+  const computeTargetPlayerMode = (): 'hls' | 'embed' | 'direct' | 'youtube' | 'avcaption' => {
     if (isVcdn) return 'direct';
     if (isStreamtape || isPixeldrain) return 'direct';
+    if (isMuxVideo) return 'hls';
     if (ytId) return 'youtube';
     if (isAvcaption) return 'embed';
     if (isExternalEmbed) return 'embed';
@@ -643,7 +649,16 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     if (isHls) return 'hls';
     if (effectiveRawUrl.startsWith('http://') || effectiveRawUrl.startsWith('https://')) return 'embed';
     return 'direct';
-  });
+  };
+
+  const [playerMode, setPlayerMode] = useState<'hls' | 'embed' | 'direct' | 'youtube' | 'avcaption'>(computeTargetPlayerMode);
+
+  useEffect(() => {
+    const nextMode = computeTargetPlayerMode();
+    if (nextMode !== playerMode) {
+      setPlayerMode(nextMode);
+    }
+  }, [isVcdn, isStreamtape, isPixeldrain, isMuxVideo, ytId, isAvcaption, isExternalEmbed, isDirectFile, isHls, effectiveRawUrl]);
 
   const [embedUrl, setEmbedUrl] = useState<string>(() => resolveEmbedUrl(false));
   const [error, setError] = useState<string | null>(null);
@@ -1617,7 +1632,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         return;
       }
       setLoading(false);
-      setError('لم يتم تحديد رابط فيديو صالح لهذا الدرس.');
+      setError('لم يتم حفظ رابط هذا الفيديو في قاعدة البيانات. يرجى حذفه وإعادة رفعه أو إضافة رابطه من إدارة الدروس.');
       return;
     }
 
@@ -1721,6 +1736,58 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       return { url: targetRawUrl, forceLogout: false };
     };
 
+    let muxTargetSource = activePlayableSource;
+
+    const resolveMuxSource = async (): Promise<{ source: string; token: string; error?: string }> => {
+      if (!muxPlaybackId) {
+        return { source: '', token: '', error: 'بيانات تشغيل الفيديو غير مكتملة.' };
+      }
+      const courseId = String((video as any)?.courseId || '').trim();
+      const defaultSource = `https://stream.mux.com/${encodeURIComponent(muxPlaybackId)}.m3u8`;
+      if (!courseId) {
+        return { source: defaultSource, token: '' };
+      }
+      try {
+        const muxHeaders = await getClientAuthHeaders();
+        const tokenResponse = await fetch(
+          `/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
+          { headers: muxHeaders }
+        );
+        const tokenData = await tokenResponse.json().catch(() => ({}));
+        if (tokenResponse.status === 403) {
+          return { source: '', token: '', error: tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.' };
+        }
+        if (tokenResponse.ok && (tokenData?.token || tokenData?.publicPlayback)) {
+          const resolvedUrl = tokenData.playbackUrl || defaultSource;
+          const resolvedToken = tokenData.token || '';
+          if (resolvedToken) {
+            try {
+              const parsed = new URL(resolvedUrl, window.location.origin);
+              parsed.searchParams.set('token', resolvedToken);
+              return { source: parsed.toString(), token: resolvedToken };
+            } catch {
+              return { source: resolvedUrl, token: resolvedToken };
+            }
+          }
+          return { source: resolvedUrl, token: '' };
+        }
+        const hasClientAccess =
+          currentUser?.role === 'admin' ||
+          currentUser?.role === 'teacher' ||
+          currentUser?.role === 'assistant' ||
+          Boolean(courseId && (currentUser?.enrolledCourseIds || []).includes(courseId));
+        if (
+          (tokenResponse.status === 401 || tokenResponse.status === 404 || tokenResponse.status >= 500) &&
+          (hasClientAccess || effectiveRawUrl.includes('stream.mux.com'))
+        ) {
+          return { source: defaultSource, token: '' };
+        }
+        return { source: '', token: '', error: tokenData?.error || 'تعذر تشغيل فيديو Mux حالياً.' };
+      } catch {
+        return { source: defaultSource, token: '' };
+      }
+    };
+
     if (isM3u8Stream && Hls.isSupported() && activePlayableSource) {
       let hlsNetworkRetried = false;
       const isProtectedPlatformHls =
@@ -1812,23 +1879,15 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       hlsRef.current = hls;
       (async () => {
         if (isMuxVideo) {
-          const courseId = String((video as any)?.courseId || '').trim();
-          if (!courseId || !muxPlaybackId) {
+          const resolvedMux = await resolveMuxSource();
+          if (!isEffectActive) return;
+          if (resolvedMux.error || !resolvedMux.source) {
             setLoading(false);
-            setError('بيانات تشغيل الفيديو غير مكتملة.');
+            setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
             return;
           }
-          const muxHeaders = await getClientAuthHeaders();
-          const tokenResponse = await fetch(`/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`, { headers: muxHeaders });
-          const tokenData = await tokenResponse.json().catch(() => ({}));
-          if (!tokenResponse.ok || (!tokenData?.token && !tokenData?.publicPlayback)) {
-            setLoading(false);
-            setError(tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
-            return;
-          }
-          // Signed playback adds a JWT; public playback is allowed only after
-          // the server has verified the student's enrollment above.
-          muxPlaybackToken = tokenData.token || '';
+          muxPlaybackToken = resolvedMux.token || '';
+          muxTargetSource = resolvedMux.source;
         }
         if (isProtectedPlatformHls) {
           const initial = await fetchSignedVideoUrl(activePlayableSource);
@@ -1840,7 +1899,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           }
         }
         if (!isEffectActive) return;
-        hls.loadSource(activePlayableSource);
+        hls.loadSource(isMuxVideo ? muxTargetSource : activePlayableSource);
         hls.attachMedia(videoEl);
       })();
 
@@ -1967,6 +2026,17 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             return;
           }
           if (data.fatal) {
+            if (isMuxVideo && httpStatus === 412 && !hlsNetworkRetried) {
+              hlsNetworkRetried = true;
+              setTimeout(() => {
+                if (!isEffectActive || !hlsRef.current) return;
+                try {
+                  hls.loadSource(muxTargetSource);
+                  hls.startLoad();
+                } catch {}
+              }, 2500);
+              return;
+            }
             if (!hlsNetworkRetried) {
               hlsNetworkRetried = true;
               try {
@@ -1975,7 +2045,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               } catch {}
             }
             setLoading(false);
-            setError('تعذر تحميل مقطع البث المشفر. اضغط إعادة المحاولة.');
+            if (isMuxVideo) {
+              if (httpStatus === 403) {
+                setError('تصريح تشغيل فيديو Mux مرفوض (403). تأكد من إعداد مفاتيح Mux أو صلاحية التشغيل العام على الحساب.');
+              } else if (httpStatus === 404) {
+                setError('ملف الفيديو غير موجود على حساب Mux (ربما تم حذفه).');
+              } else if (httpStatus === 412) {
+                setError('الفيديو لا يزال قيد المعالجة على سحابة Mux، حاول بعد ثوانٍ.');
+              } else {
+                setError('تعذر تحميل بث فيديو Mux. تأكد من الاتصال بالإنترنت واضغط إعادة المحاولة.');
+              }
+            } else {
+              setError('تعذر تحميل مقطع البث المشفر. اضغط إعادة المحاولة.');
+            }
             return;
           }
         }
@@ -2004,8 +2086,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                 setLoading(false);
                 break;
               }
+              if (isMuxVideo && !videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+                setLoading(false);
+                setError('تعذر تشغيل بث Mux على هذا المتصفح حالياً. اضغط إعادة المحاولة.');
+                break;
+              }
               // Fallback to direct HTML5 video element
-              videoEl.src = activePlayableSource;
+              videoEl.src = isMuxVideo ? muxTargetSource : activePlayableSource;
               videoEl.preload = 'auto';
               videoEl.load();
               break;
@@ -2015,7 +2102,16 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     } else if (isM3u8Stream && activePlayableSource) {
       // Native HLS playback (e.g. Safari on iOS / iPadOS / macOS) with signed rotating URL
       (async () => {
-        if (activePlayableSource.includes('/api/github-hls/') || activePlayableSource.includes('/api/video/')) {
+        if (isMuxVideo) {
+          const resolvedMux = await resolveMuxSource();
+          if (!isEffectActive) return;
+          if (resolvedMux.error || !resolvedMux.source) {
+            setLoading(false);
+            setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
+            return;
+          }
+          videoEl.src = resolvedMux.source;
+        } else if (activePlayableSource.includes('/api/github-hls/') || activePlayableSource.includes('/api/video/')) {
           const signedRes = await fetchSignedVideoUrl(activePlayableSource);
           if (!isEffectActive) return;
           videoEl.src = signedRes.url || activePlayableSource;
@@ -2457,7 +2553,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     const targetPlaying = forcePlayState !== undefined ? forcePlayState : videoEl.paused;
 
     if (targetPlaying) {
-      if ((!videoEl.src || videoEl.src === window.location.href) && playableSrc) {
+      if (playerMode === 'direct' && (!videoEl.src || videoEl.src === window.location.href) && playableSrc) {
         videoEl.src = playableSrc;
         videoEl.load();
       }

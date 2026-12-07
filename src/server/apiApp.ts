@@ -68,6 +68,10 @@ import {
   getMuxUploadStatus,
   getMuxAsset,
   uploadLocalFileToMux,
+  generateMuxPlaybackToken,
+  ensurePublicPlaybackForPlaybackId,
+  deleteMuxAsset,
+  isMuxCredentialsConfigured,
 } from "./muxService";
 
 // ============================================================================
@@ -317,6 +321,76 @@ export async function syncToCloudRest(docName: string, data: any): Promise<boole
   }
 }
 
+export async function upsertCloudPlatformUsers(usersList: any[]): Promise<boolean> {
+  try {
+    const { url, key } = getSupabaseServerConfig();
+    if (!url || !key || !Array.isArray(usersList) || usersList.length === 0) return false;
+
+    let existingById = new Map<string, any>();
+    let existingByEmail = new Map<string, any>();
+    try {
+      const existingRes = await fetch(`${url}/rest/v1/platform_users?select=id,auth_uid,email,role,status,wallet_balance`, {
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+      });
+      if (existingRes.ok) {
+        const rows = await existingRes.json();
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            if (r?.id) existingById.set(String(r.id), r);
+            if (r?.email) existingByEmail.set(String(r.email).trim().toLowerCase(), r);
+          }
+        }
+      }
+    } catch {}
+
+    const nowIso = new Date().toISOString();
+    const payloadRows = usersList
+      .filter((u) => u && u.id)
+      .map((u) => {
+        const cleanEmail = String(u.email || "").trim().toLowerCase() || null;
+        const existing = existingById.get(String(u.id)) || (cleanEmail ? existingByEmail.get(cleanEmail) : null);
+        const enrolled = Array.from(
+          new Set(Array.isArray(u.enrolledCourseIds) ? u.enrolledCourseIds.filter(Boolean) : [])
+        );
+        const profileCopy: any = { ...u, _enrolledSynced: true, enrolledCourseIds: enrolled };
+        delete profileCopy.password;
+        const rawRole = String(u.role || existing?.role || "student");
+        const dbRole = ["student", "teacher", "admin", "assistant", "parent"].includes(rawRole) ? rawRole : "student";
+        const rawStatus = String(u.status || existing?.status || "active");
+        const dbStatus = rawStatus === "pending" ? "pending" : rawStatus === "rejected" ? "rejected" : "active";
+        const rowId = String(existing?.id || u.id);
+        return {
+          id: rowId,
+          ...(existing?.auth_uid ? { auth_uid: existing.auth_uid } : {}),
+          email: cleanEmail,
+          phone: String(u.phone || "").trim() || null,
+          name: String(u.name || ""),
+          role: dbRole,
+          status: dbStatus,
+          wallet_balance: Number(u.walletBalance ?? existing?.wallet_balance ?? 0) || 0,
+          enrolled_course_ids: enrolled,
+          profile_data: { ...profileCopy, id: rowId },
+          updated_at: nowIso,
+        };
+      });
+
+    if (payloadRows.length === 0) return false;
+    const res = await fetch(`${url}/rest/v1/platform_users?on_conflict=id`, {
+      method: "POST",
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates",
+      },
+      body: JSON.stringify(payloadRows),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchCloudDocData(docName: string): Promise<any | null> {
   try {
     const { url, key } = getSupabaseServerConfig();
@@ -373,11 +447,15 @@ export async function fetchPlatformUsersFromCloud(): Promise<any[]> {
             status: r.status || profile.status || "active",
             schoolYear: r.school_year || profile.schoolYear || "الصف الأول الثانوي",
             walletBalance: Number(r.wallet_balance ?? profile.walletBalance ?? 0),
-            enrolledCourseIds: Array.isArray(r.enrolled_course_ids)
+            enrolledCourseIds: Array.isArray(r.enrolled_course_ids) && r.enrolled_course_ids.length > 0
               ? r.enrolled_course_ids
-              : Array.isArray(profile.enrolledCourseIds)
+              : !profile._enrolledSynced && Array.isArray(profile.enrolledCourseIds) && profile.enrolledCourseIds.length > 0
               ? profile.enrolledCourseIds
+              : Array.isArray(r.enrolled_course_ids)
+              ? r.enrolled_course_ids
               : [],
+            updatedAt: profile.updatedAt || r.updated_at || undefined,
+            _enrolledSynced: true,
             platform: "al_motafalsifa",
           };
         });
@@ -3560,12 +3638,35 @@ function mergeCourseLessonsServer(baseLessons: any[] = [], cloudLessons: any[] =
     if (!prev) {
       lessonMap.set(l.id, l);
     } else {
+      const mergeServerVideo = (prevVid: any, nextVid: any) => {
+        if (!prevVid) return nextVid;
+        const resolvedMuxPlaybackId = nextVid?.muxPlaybackId || prevVid?.muxPlaybackId;
+        const resolvedMuxAssetId = nextVid?.muxAssetId || prevVid?.muxAssetId;
+        const resolvedUrl = nextVid?.url || prevVid?.url || (resolvedMuxPlaybackId ? `https://stream.mux.com/${resolvedMuxPlaybackId}.m3u8` : "");
+        const resolvedSourceType =
+          nextVid?.sourceType && nextVid.sourceType !== "url"
+            ? nextVid.sourceType
+            : resolvedMuxPlaybackId
+            ? "mux"
+            : prevVid?.sourceType || nextVid?.sourceType;
+        return {
+          ...prevVid,
+          ...nextVid,
+          url: resolvedUrl,
+          ...(nextVid?.originalUrl || prevVid?.originalUrl ? { originalUrl: nextVid?.originalUrl || prevVid?.originalUrl } : {}),
+          ...(resolvedSourceType ? { sourceType: resolvedSourceType } : {}),
+          ...(resolvedMuxPlaybackId ? { muxPlaybackId: resolvedMuxPlaybackId } : {}),
+          ...(resolvedMuxAssetId ? { muxAssetId: resolvedMuxAssetId } : {}),
+          ...(nextVid?.vcdnVideoId || prevVid?.vcdnVideoId ? { vcdnVideoId: nextVid?.vcdnVideoId || prevVid?.vcdnVideoId } : {}),
+          ...(nextVid?.vcdnHlsUrl || prevVid?.vcdnHlsUrl ? { vcdnHlsUrl: nextVid?.vcdnHlsUrl || prevVid?.vcdnHlsUrl } : {}),
+        };
+      };
       const videoMap = new Map<string, any>();
       (prev.videos || []).forEach((v: any) => {
         if (v && v.id && !delVideos.includes(v.id)) videoMap.set(v.id, v);
       });
       (l.videos || []).forEach((v: any) => {
-        if (v && v.id && !delVideos.includes(v.id)) videoMap.set(v.id, { ...(videoMap.get(v.id) || {}), ...v });
+        if (v && v.id && !delVideos.includes(v.id)) videoMap.set(v.id, mergeServerVideo(videoMap.get(v.id), v));
       });
 
       const pdfMap = new Map<string, any>();
@@ -3938,7 +4039,10 @@ async function compressServerBase64Image(dataUrl: string): Promise<string> {
   if (cached) return cached;
 
   try {
-    const sharp = (await import("sharp")).default;
+    // @ts-ignore
+    const sharpModule: any = await import("sharp").catch(() => null);
+    if (!sharpModule) return dataUrl;
+    const sharp = sharpModule.default || sharpModule;
     const base64Data = dataUrl.replace(/^data:image\/\w+;base64,/, "");
     const buf = Buffer.from(base64Data, "base64");
     const outBuf = await sharp(buf)
@@ -3993,7 +4097,48 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
       if (c && c.id) serverModifiedCourseIds.add(c.id);
     });
 
-    const fullyCompressed = await deepSanitizeAndCompress(courses);
+    const existingDiskCourses = readDiskCourses();
+    const existingVideoById = new Map<string, any>();
+    for (const ec of existingDiskCourses) {
+      for (const el of ec?.lessons || []) {
+        for (const ev of el?.videos || []) {
+          if (ev?.id) existingVideoById.set(ev.id, ev);
+        }
+      }
+    }
+    const preservedCourses = courses.map((c: any) => ({
+      ...c,
+      lessons: Array.isArray(c?.lessons)
+        ? c.lessons.map((l: any) => ({
+            ...l,
+            videos: Array.isArray(l?.videos)
+              ? l.videos.map((v: any) => {
+                  const prev = v?.id ? existingVideoById.get(v.id) : null;
+                  if (!prev) return v;
+                  const muxPlaybackId = v.muxPlaybackId || prev.muxPlaybackId;
+                  const muxAssetId = v.muxAssetId || prev.muxAssetId;
+                  const url = v.url || prev.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : "");
+                  const sourceType =
+                    v.sourceType && v.sourceType !== "url"
+                      ? v.sourceType
+                      : muxPlaybackId
+                      ? "mux"
+                      : prev.sourceType || v.sourceType;
+                  return {
+                    ...prev,
+                    ...v,
+                    url,
+                    ...(sourceType ? { sourceType } : {}),
+                    ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                    ...(muxAssetId ? { muxAssetId } : {}),
+                  };
+                })
+              : l?.videos,
+          }))
+        : c?.lessons,
+    }));
+
+    const fullyCompressed = await deepSanitizeAndCompress(preservedCourses);
     writeDiskCourses(fullyCompressed);
 
     syncToCloudRest("courses", fullyCompressed).catch(() => {});
@@ -4074,8 +4219,24 @@ app.post("/api/users/save", verifyCloudAuthToken, requireRestrictedTeacher, asyn
     const { users } = req.body;
 
     if (Array.isArray(users)) {
+      for (const u of users) {
+        if (u && !u.current_session_token && !u.activeSessionId && u.role === "student") {
+          const prevMeta = getStoredSessionMeta(u.id, u.phone);
+          if (prevMeta?.current_session_token) {
+            activeUserSessionsStore.delete(u.id);
+            activeSessionMetaStore.delete(u.id);
+            if (u.phone) {
+              const cp = String(u.phone).replace(/\D/g, "");
+              activeUserSessionsStore.delete(cp);
+              activeSessionMetaStore.delete(cp);
+            }
+            broadcastForceLogoutToOtherSessions(u.id, u.phone || "", "__terminated__");
+          }
+        }
+      }
       writeDiskUsers(users);
       syncToCloudRest("users", users).catch(() => {});
+      upsertCloudPlatformUsers(users).catch(() => {});
     }
     res.json({ success: true, count: Array.isArray(users) ? users.length : 0 });
   } catch (err: any) {
@@ -4135,16 +4296,29 @@ app.post("/api/users/save-single", verifyCloudAuthToken, async (req: Authenticat
       safeIncomingUser.enrolledCourseIds = [];
     }
 
+    const mergedSingleUser = idx >= 0 ? { ...existing[idx], ...safeIncomingUser } : safeIncomingUser;
+    if (isStaff && !mergedSingleUser.current_session_token && !mergedSingleUser.activeSessionId) {
+      activeUserSessionsStore.delete(mergedSingleUser.id);
+      activeSessionMetaStore.delete(mergedSingleUser.id);
+      if (mergedSingleUser.phone) {
+        const cp = String(mergedSingleUser.phone).replace(/\D/g, "");
+        activeUserSessionsStore.delete(cp);
+        activeSessionMetaStore.delete(cp);
+      }
+      broadcastForceLogoutToOtherSessions(mergedSingleUser.id, mergedSingleUser.phone || "", "__terminated__");
+    }
+
     let updatedUsers: any[];
     if (idx >= 0) {
-      updatedUsers = existing.map((u: any, i: number) => (i === idx ? { ...u, ...safeIncomingUser } : u));
+      updatedUsers = existing.map((u: any, i: number) => (i === idx ? mergedSingleUser : u));
     } else {
-      updatedUsers = [...existing, safeIncomingUser];
+      updatedUsers = [...existing, mergedSingleUser];
     }
     writeDiskUsers(updatedUsers);
     syncToCloudRest("users", updatedUsers).catch(() => {});
+    upsertCloudPlatformUsers([mergedSingleUser]).catch(() => {});
 
-    const clientSafeUser = sanitizeUserForClient(safeIncomingUser);
+    const clientSafeUser = sanitizeUserForClient(mergedSingleUser);
     res.json({ success: true, user: clientSafeUser });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to save single user" });
@@ -5517,6 +5691,7 @@ app.post("/api/auth/login", rateLimiter(20, 60 * 1000), async (req, res) => {
       deviceId,
       role: user.role || 'student',
     });
+    const nowLoginIso = new Date().toISOString();
     const updatedUser = {
       ...bindingEval.updatedUser,
       password: hashPasswordScrypt(cleanPass),
@@ -5525,7 +5700,11 @@ app.post("/api/auth/login", rateLimiter(20, 60 * 1000), async (req, res) => {
       current_session_token: deviceSessionId,
       activeSessionId: deviceSessionId,
       ...(incomingFingerprint ? { device_fingerprint: incomingFingerprint } : {}),
-      lastLoginAt: new Date().toISOString()
+      isOnline: true,
+      lastLoginAt: nowLoginIso,
+      lastActiveAt: nowLoginIso,
+      lastSeenAt: nowLoginIso,
+      updatedAt: nowLoginIso,
     };
 
     const filteredDisk = diskUsers.filter(
@@ -5533,6 +5712,8 @@ app.post("/api/auth/login", rateLimiter(20, 60 * 1000), async (req, res) => {
     );
     const updatedDiskList = [updatedUser, ...filteredDisk];
     writeDiskUsers(updatedDiskList);
+    syncToCloudRest("users", updatedDiskList).catch(() => {});
+    upsertCloudPlatformUsers([updatedUser]).catch(() => {});
 
     const safeUser = sanitizeUserForClient(updatedUser);
     const serverToken = signServerAuthToken({
@@ -5680,7 +5861,11 @@ app.post("/api/auth/register-session", verifyCloudAuthToken, async (req: Authent
           current_session_token: storedToken,
           activeSessionId: storedToken,
           ...(cleanFp ? { device_fingerprint: cleanFp } : {}),
+          isOnline: true,
           lastLoginAt: nowIso,
+          lastActiveAt: nowIso,
+          lastSeenAt: nowIso,
+          updatedAt: nowIso,
         };
         return targetUser;
       }
@@ -5689,6 +5874,8 @@ app.post("/api/auth/register-session", verifyCloudAuthToken, async (req: Authent
 
     if (found) {
       writeDiskUsers(updatedUsers);
+      syncToCloudRest("users", updatedUsers).catch(() => {});
+      if (targetUser) upsertCloudPlatformUsers([targetUser]).catch(() => {});
     }
 
     return res.json({
@@ -5699,6 +5886,104 @@ app.post("/api/auth/register-session", verifyCloudAuthToken, async (req: Authent
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to register session" });
+  }
+});
+
+// Active user heartbeat (tracks live online status and catches concurrent logins)
+app.post("/api/auth/heartbeat", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const uid = String(req.body?.userId || req.user?.uid || "").trim();
+    const phone = String(req.body?.phone || req.user?.phone_number || "").replace(/\D/g, "");
+    const nextOnline = req.body?.isOnline !== false;
+    const sessionCheck = validateStudentSessionFromRequest(req, req.user);
+    if (!sessionCheck.valid) {
+      return res.status(401).json({
+        success: false,
+        code: "FORCE_LOGOUT",
+        forceLogout: true,
+        sessionKilled: true,
+        error: sessionCheck.message || "تم تسجيل الدخول من جهاز آخر",
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const diskUsers = readDiskUsers();
+    let target: any = null;
+    const updated = diskUsers.map((u: any) => {
+      if (u && ((uid && u.id === uid) || (phone && u.phone && matchesPhone(u.phone, phone)))) {
+        target = {
+          ...u,
+          isOnline: nextOnline,
+          lastSeenAt: nowIso,
+          ...(nextOnline ? { lastActiveAt: nowIso } : {}),
+        };
+        return target;
+      }
+      return u;
+    });
+    if (target) {
+      writeDiskUsers(updated);
+      upsertCloudPlatformUsers([target]).catch(() => {});
+    }
+    return res.json({ success: true, isOnline: nextOnline });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Heartbeat failed" });
+  }
+});
+
+// Explicit logout endpoint (clears active session token and marks user offline immediately)
+app.post("/api/auth/logout", async (req, res) => {
+  try {
+    const authUser = await optionalAuthUser(req);
+    const uid = String(req.body?.userId || authUser?.uid || "").trim();
+    const phone = String(req.body?.phone || authUser?.phone_number || "").replace(/\D/g, "");
+    const cleanEmail = String(authUser?.email || req.body?.email || "").trim().toLowerCase();
+
+    if (uid) {
+      activeUserSessionsStore.delete(uid);
+      activeSessionMetaStore.delete(uid);
+    }
+    if (phone) {
+      activeUserSessionsStore.delete(phone);
+      activeSessionMetaStore.delete(phone);
+    }
+
+    const nowIso = new Date().toISOString();
+    const diskUsers = readDiskUsers();
+    let loggedOutUser: any = null;
+    const updated = diskUsers.map((u: any) => {
+      if (
+        u &&
+        ((uid && u.id === uid) ||
+          (cleanEmail && u.email && String(u.email).trim().toLowerCase() === cleanEmail) ||
+          (phone && u.phone && matchesPhone(u.phone, phone)))
+      ) {
+        if (u.id) {
+          activeUserSessionsStore.delete(u.id);
+          activeSessionMetaStore.delete(u.id);
+        }
+        loggedOutUser = {
+          ...u,
+          isOnline: false,
+          activeSessionId: "",
+          current_session_token: "",
+          lastSeenAt: nowIso,
+          lastLogoutAt: nowIso,
+          updatedAt: nowIso,
+        };
+        return loggedOutUser;
+      }
+      return u;
+    });
+
+    if (loggedOutUser) {
+      writeDiskUsers(updated);
+      syncToCloudRest("users", updated).catch(() => {});
+      upsertCloudPlatformUsers([loggedOutUser]).catch(() => {});
+    }
+    return res.json({ success: true });
+  } catch {
+    return res.json({ success: true });
   }
 });
 
@@ -5754,13 +6039,29 @@ app.get("/api/auth/check-session/:userId", verifyCloudAuthToken, async (req: Aut
     const clientFp = String(req.headers['x-device-fingerprint'] || '').trim();
 
     const diskUsers = readDiskUsers();
-    const matched = diskUsers.find(
+    let matched = diskUsers.find(
       (u: any) =>
         u &&
         ((userId && (u.id === userId || (req.user?.uid && u.id === req.user.uid))) ||
           (userEmail && u.email && String(u.email).trim().toLowerCase() === userEmail) ||
           (cleanPhone && u.phone && String(u.phone).replace(/\D/g, '') === cleanPhone))
     );
+
+    if (!matched || (!matched.current_session_token && !matched.activeSessionId)) {
+      const cloudUsers = await fetchPlatformUsersFromCloud().catch(() => []);
+      const cloudMatch = Array.isArray(cloudUsers)
+        ? cloudUsers.find(
+            (u: any) =>
+              u &&
+              ((userId && (u.id === userId || u.uid === userId || (req.user?.uid && (u.id === req.user.uid || u.uid === req.user.uid)))) ||
+                (userEmail && u.email && String(u.email).trim().toLowerCase() === userEmail) ||
+                (cleanPhone && u.phone && String(u.phone).replace(/\D/g, '') === cleanPhone))
+          )
+        : null;
+      if (cloudMatch) {
+        matched = matched ? { ...matched, ...cloudMatch } : cloudMatch;
+      }
+    }
 
     const authz = resolveAuthoritativeRoleForUser(
       userId,
@@ -5856,11 +6157,19 @@ app.post("/api/admin/reset-student-device", verifyCloudAuthToken, requireAdmin, 
     student.currentDeviceName = null;
     student.deviceChangesHistory = [];
     student.activeSessionId = null;
+    student.current_session_token = "";
+    student.isOnline = false;
 
     activeUserSessionsStore.delete(student.id);
-    if (student.phone) activeUserSessionsStore.delete(String(student.phone).replace(/\D/g, ''));
+    activeSessionMetaStore.delete(student.id);
+    if (student.phone) {
+      const cp = String(student.phone).replace(/\D/g, '');
+      activeUserSessionsStore.delete(cp);
+      activeSessionMetaStore.delete(cp);
+    }
     writeDiskUsers(diskUsers);
     syncToCloudRest("users", diskUsers).catch(() => {});
+    upsertCloudPlatformUsers([student]).catch(() => {});
 
     return res.json({
       success: true,
@@ -8591,9 +8900,24 @@ app.get("/api/exams/:examId/review-solutions", verifyCloudAuthToken, async (req:
 app.get("/api/submissions", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
   try {
     const diskSubs = readDiskSubmissions();
+    const byId = new Map<string, any>();
+    for (const s of diskSubs) {
+      const sid = String(s?.submissionId || s?.id || "");
+      if (sid) byId.set(sid, s);
+    }
+    try {
+      const cloudSubs = await fetchCloudDocData("submissions");
+      if (Array.isArray(cloudSubs)) {
+        for (const s of cloudSubs) {
+          const sid = String(s?.submissionId || s?.id || "");
+          if (sid && !byId.has(sid)) byId.set(sid, s);
+        }
+      }
+    } catch {}
+    const allSubs = Array.from(byId.values());
     const submissions = isStaffUser(req.user)
-      ? diskSubs
-      : diskSubs.filter((s: any) => s && s.studentId === req.user?.uid);
+      ? allSubs
+      : allSubs.filter((s: any) => s && s.studentId === req.user?.uid);
     return res.json({ success: true, submissions });
   } catch (err: any) {
     return res.json({ success: true, submissions: [] });
@@ -10329,6 +10653,7 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       diskUsers[uIdx] = studentRecord;
       writeDiskUsers(diskUsers);
       syncToCloudRest("users", diskUsers).catch(() => {});
+      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,
@@ -10400,6 +10725,7 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       diskUsers[uIdx] = studentRecord;
       writeDiskUsers(diskUsers);
       syncToCloudRest("users", diskUsers).catch(() => {});
+      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,
@@ -10501,6 +10827,7 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       diskUsers[uIdx] = studentRecord;
       writeDiskUsers(diskUsers);
       syncToCloudRest("users", diskUsers).catch(() => {});
+      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,
@@ -12370,6 +12697,113 @@ app.get("/api/mux/asset/:assetId", verifyCloudAuthToken, requireRestrictedTeache
     return res.json(asset);
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || "فشل جلب تفاصيل الفيديو من Mux" });
+  }
+});
+
+app.get("/api/mux/playback-token", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const playbackId = String(req.query.playbackId || "").trim();
+    const courseId = String(req.query.courseId || "").trim();
+
+    if (!playbackId) {
+      return res.status(400).json({ success: false, error: "معرف التشغيل غير موجود" });
+    }
+
+    const user = req.user as any;
+    if (!user) {
+      return res.status(401).json({ success: false, error: "غير مصرح بالوصول" });
+    }
+
+    const isAdminOrTeacher = user.admin === true || user.role === 'admin' || user.role === 'teacher' || user.role === 'assistant' || user.isAssistant;
+    if (!isAdminOrTeacher && courseId) {
+      // Check if course is free or user is enrolled in server users store / Supabase
+      const diskCourses = readDiskCourses();
+      const targetCourse = diskCourses.find((c: any) => c.id === courseId);
+      const isFreeCourse = targetCourse && Number(targetCourse.price || 0) === 0;
+
+      let enrolled = Array.isArray(user.enrolledCourseIds) && user.enrolledCourseIds.includes(courseId);
+      if (!enrolled && !isFreeCourse) {
+        const lookupKey = String(user.email || user.phone_number || user.uid || "").trim();
+        const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
+        if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(courseId)) {
+          enrolled = true;
+        }
+        if (!enrolled) {
+          const diskUsers = readDiskUsers();
+          const matched = diskUsers.find((u: any) =>
+            (user.uid && (u.id === user.uid || u.auth_uid === user.uid)) ||
+            (user.email && String(u.email || '').toLowerCase() === String(user.email).toLowerCase()) ||
+            (user.phone_number && matchesPhone(user.phone_number, u.phone))
+          );
+          if (matched && Array.isArray(matched.enrolledCourseIds) && matched.enrolledCourseIds.includes(courseId)) {
+            enrolled = true;
+          }
+        }
+      }
+
+      if (!enrolled && !isFreeCourse) {
+        return res.status(403).json({ success: false, error: "هذا الفيديو متاح للمشتركين في الكورس فقط." });
+      }
+    }
+
+    const token = generateMuxPlaybackToken(playbackId);
+    if (token) {
+      return res.json({
+        success: true,
+        token,
+        playbackId,
+        playbackUrl: `https://stream.mux.com/${playbackId}.m3u8`,
+        publicPlayback: false,
+      });
+    }
+
+    if (isMuxCredentialsConfigured()) {
+      const publicInfo = await ensurePublicPlaybackForPlaybackId(playbackId);
+      return res.json({
+        success: true,
+        publicPlayback: true,
+        playbackId: publicInfo?.playbackId || playbackId,
+        playbackUrl: publicInfo?.playbackUrl || `https://stream.mux.com/${playbackId}.m3u8`,
+      });
+    }
+
+    return res.json({
+      success: true,
+      publicPlayback: true,
+      playbackId,
+      playbackUrl: `https://stream.mux.com/${playbackId}.m3u8`,
+    });
+  } catch (err: any) {
+    console.error("[Mux Playback Token Error]", err);
+    return res.status(500).json({ success: false, error: err?.message || "فشل توليد رمز تشغيل الفيديو" });
+  }
+});
+
+app.delete("/api/mux/asset/:assetId", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
+  try {
+    const assetId = String(req.params.assetId || "").trim();
+    const playbackId = String(req.query.playbackId || "").trim();
+    const result = await deleteMuxAsset({ assetId, playbackId });
+    if (!result.success) {
+      return res.status(500).json(result);
+    }
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من Mux" });
+  }
+});
+
+app.post("/api/mux/delete", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
+  try {
+    const assetId = String(req.body?.assetId || "").trim();
+    const playbackId = String(req.body?.playbackId || "").trim();
+    const result = await deleteMuxAsset({ assetId, playbackId });
+    if (!result.success) {
+      return res.status(500).json(result);
+    }
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من Mux" });
   }
 });
 

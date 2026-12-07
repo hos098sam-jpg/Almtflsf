@@ -140,14 +140,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       {/* The Bell Button */}
       <button
         type="button"
-        onClick={() => {
-          if (onNavigateToNotifications) {
-            setIsOpen(false);
-            onNavigateToNotifications();
-          } else {
-            setIsOpen(!isOpen);
-          }
-        }}
+        onClick={() => setIsOpen((prev) => !prev)}
         className={`p-2 sm:px-3 sm:py-2 rounded-xl border transition-all flex items-center gap-1.5 shadow-2xs relative cursor-pointer ${
           isActive
             ? 'bg-amber-500 border-amber-500 text-slate-950 font-black shadow-md'
@@ -157,7 +150,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
             ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800/80 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
             : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
         }`}
-        title="فتح صفحة الإشعارات والتنبيهات الكاملة"
+        title="فتح وإغلاق قائمة التنبيهات"
         aria-label="الإشعارات"
       >
         <div className="relative">

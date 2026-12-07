@@ -78,6 +78,11 @@ export interface User {
   }>; // سجل تغيير الأجهزة (بحد أقصى مرتان شهرياً)
   isOnline?: boolean;
   lastLoginAt?: string;
+  lastActiveAt?: string;
+  lastSeenAt?: string;
+  lastLogoutAt?: string;
+  updatedAt?: string;
+  _enrolledSynced?: boolean;
   linkedStudentId?: string;
   linkedStudents?: User[];
   guardianVerified?: boolean;

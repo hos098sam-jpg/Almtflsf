@@ -97,6 +97,22 @@ export interface GradeAggregateStats {
   }>;
 }
 
+/**
+ * Returns true only if the user has an active session and has sent a heartbeat
+ * within the allowed idle threshold (default: 2 minutes).
+ */
+export function isStudentCurrentlyOnline(user?: User | null, maxIdleMs = 120000): boolean {
+  if (!user) return false;
+  if (user.isOnline === false) return false;
+  const hasToken = Boolean(user.activeSessionId || user.current_session_token);
+  if (!hasToken) return false;
+  const tsStr = user.lastActiveAt || user.lastSeenAt || user.lastLoginAt;
+  if (!tsStr) return Boolean(user.isOnline);
+  const ts = Date.parse(tsStr);
+  if (Number.isNaN(ts)) return Boolean(user.isOnline);
+  return Date.now() - ts <= maxIdleMs;
+}
+
 export const OFFICIAL_SCHOOL_GRADES = [
   'الصف الأول الثانوي',
 ] as const;
@@ -212,8 +228,8 @@ export function calculateStudentStats(
 
     if (!isMatchingStudent || !sub.examId) return;
 
-    const subScore = Number(sub.totalScore) || 0;
-    const subMax = Number(sub.maxScore) || 100;
+    const subScore = Number(sub.totalScore ?? (sub as any).score) || 0;
+    const subMax = Number(sub.maxScore ?? (sub as any).totalPoints) || 100;
     const subPct = Number(sub.percentage) || (subMax > 0 ? Math.round((subScore / subMax) * 100) : 0);
     const subPassed = typeof sub.passed === 'boolean' ? sub.passed : subPct >= 60;
 
@@ -281,6 +297,15 @@ export function calculateStudentStats(
           if (item) {
             item.examTitle = ex.title || item.examTitle;
             item.courseTitle = item.courseTitle || `${course.title} - ${lesson.title}`;
+          }
+        });
+        (lesson.videos || []).forEach((vid) => {
+          if (vid.quiz) {
+            const item = examMap.get(vid.quiz.id);
+            if (item) {
+              item.examTitle = vid.quiz.title || `كويز فيديو: ${vid.title}`;
+              item.courseTitle = item.courseTitle || `${course.title} - ${lesson.title}`;
+            }
           }
         });
       });
@@ -353,7 +378,7 @@ export function calculateGradeAggregateStats(
 ): GradeAggregateStats {
   const totalStudents = studentsInGrade.length;
   const activeStudents = studentsInGrade.filter((s) => (s.status || 'active') === 'active').length;
-  const loggedInStudents = studentsInGrade.filter((s) => s.activeSessionId).length;
+  const loggedInStudents = studentsInGrade.filter((s) => isStudentCurrentlyOnline(s)).length;
 
   const scoredStudents = studentsInGrade.map((student) => ({
     student,

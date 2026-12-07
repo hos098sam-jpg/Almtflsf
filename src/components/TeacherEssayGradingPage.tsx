@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
   Eye
 } from 'lucide-react';
 import { Course, EssayGradingResult, StudentExamSubmission, User, AppView } from '../types';
-import { getSavedSubmissions, saveSubmissions, saveUsers } from '../data/initialData';
+import { getSavedSubmissions, saveSubmissions, fetchAndMergeSubmissions, saveUsers, saveSingleUserToServer } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile } from '../utils/imageUtils';
 
@@ -53,6 +53,16 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
   const myCourseIds = useMemo(() => new Set(myCourses.map((c) => c.id)), [myCourses]);
 
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
+
+  useEffect(() => {
+    fetchAndMergeSubmissions().then(setSubmissions).catch(() => {});
+    const handleSubUpdate = (e: any) => {
+      if (Array.isArray(e.detail)) setSubmissions(e.detail);
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+  }, []);
+
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'under_review' | 'graded'>('all');
   const [activeSubmission, setActiveSubmission] = useState<StudentExamSubmission | null>(null);
@@ -67,10 +77,26 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  const ownedExamIds = useMemo(() => {
+    const ids = new Set<string>();
+    myCourses.forEach((c) => {
+      (c.exams || []).forEach((e) => ids.add(e.id));
+      (c.lessons || []).forEach((l) => {
+        (l.exams || []).forEach((e) => ids.add(e.id));
+        (l.videos || []).forEach((v) => {
+          if (v.quiz?.id) ids.add(v.quiz.id);
+        });
+      });
+    });
+    return ids;
+  }, [myCourses]);
+
   // Submissions strictly belonging to courses owned by this teacher
   const visibleSubmissions = useMemo(() => {
-    return submissions.filter((sub) => sub.courseId && myCourseIds.has(sub.courseId));
-  }, [submissions, myCourseIds]);
+    return submissions.filter(
+      (sub) => (sub.courseId && myCourseIds.has(sub.courseId)) || (sub.examId && ownedExamIds.has(sub.examId))
+    );
+  }, [submissions, myCourseIds, ownedExamIds]);
 
   // Filtered submissions
   const filteredSubmissions = useMemo(() => {
@@ -167,31 +193,39 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
 
       // Update student's user profile exam results
       if (activeSubmission.studentId) {
-        const updatedStudents = allStudents.map((s) =>
-          s.id === activeSubmission.studentId
-            ? {
-                ...s,
-                examResults: {
-                  ...(s.examResults || {}),
-                  [activeSubmission.examId]: {
-                    ...(s.examResults?.[activeSubmission.examId] || {}),
-                    score: totalScore,
-                    maxScore: activeSubmission.maxScore,
-                    percentage,
-                    passed: percentage >= ((activeSubmission as any).passingPercentage || 60),
-                    status: 'graded' as const,
-                    completedAt: new Date().toISOString().split('T')[0],
-                    startedAt: activeSubmission.startedAt || s.examResults?.[activeSubmission.examId]?.startedAt,
-                    submittedAt: activeSubmission.submittedAt || s.examResults?.[activeSubmission.examId]?.submittedAt,
-                    durationTakenSeconds: activeSubmission.durationTakenSeconds ?? s.examResults?.[activeSubmission.examId]?.durationTakenSeconds,
-                    durationTakenFormatted: activeSubmission.durationTakenFormatted || s.examResults?.[activeSubmission.examId]?.durationTakenFormatted,
-                  },
+        let targetStudent: User | null = null;
+        const updatedStudents = allStudents.map((s) => {
+          if (s.id === activeSubmission.studentId) {
+            const updated = {
+              ...s,
+              updatedAt: new Date().toISOString(),
+              examResults: {
+                ...(s.examResults || {}),
+                [activeSubmission.examId]: {
+                  ...(s.examResults?.[activeSubmission.examId] || {}),
+                  score: totalScore,
+                  maxScore: activeSubmission.maxScore,
+                  percentage,
+                  passed: percentage >= ((activeSubmission as any).passingPercentage || 60),
+                  status: 'graded' as const,
+                  completedAt: new Date().toISOString().split('T')[0],
+                  startedAt: activeSubmission.startedAt || s.examResults?.[activeSubmission.examId]?.startedAt,
+                  submittedAt: activeSubmission.submittedAt || s.examResults?.[activeSubmission.examId]?.submittedAt,
+                  durationTakenSeconds: activeSubmission.durationTakenSeconds ?? s.examResults?.[activeSubmission.examId]?.durationTakenSeconds,
+                  durationTakenFormatted: activeSubmission.durationTakenFormatted || s.examResults?.[activeSubmission.examId]?.durationTakenFormatted,
                 },
-              }
-            : s
-        );
+              },
+            };
+            targetStudent = updated;
+            return updated;
+          }
+          return s;
+        });
         onUpdateStudents(updatedStudents);
         saveUsers(updatedStudents);
+        if (targetStudent) {
+          saveSingleUserToServer(targetStudent).catch(() => {});
+        }
       }
 
       // Sync to backend if token available

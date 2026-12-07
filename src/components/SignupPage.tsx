@@ -226,7 +226,8 @@ export const SignupPage: React.FC<SignupPageProps> = ({
             ? { current_session_token: issuedSessionToken, activeSessionId: issuedSessionToken }
             : {}),
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-        };
+          _freshServerSession: true,
+        } as any;
       } else if (!newUser) {
         throw new Error(signupData?.error || 'تعذر إنشاء الحساب على الخادم.');
       } else if (newUser) {
@@ -237,7 +238,8 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           current_session_token: sid,
           activeSessionId: sid,
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-        };
+          _freshServerSession: true,
+        } as any;
       }
 
       const prevUsers = getSavedUsers();

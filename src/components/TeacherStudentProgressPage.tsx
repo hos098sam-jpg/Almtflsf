@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   TrendingUp,
   Search,
@@ -14,7 +14,8 @@ import {
   Star,
   Users
 } from 'lucide-react';
-import { Course, User, AppView } from '../types';
+import { Course, User, AppView, StudentExamSubmission } from '../types';
+import { getSavedSubmissions, fetchAndMergeSubmissions } from '../data/initialData';
 
 interface TeacherStudentProgressPageProps {
   currentTeacher: User;
@@ -49,6 +50,16 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
   const [levelFilter, setLevelFilter] = useState<'all' | 'excellent' | 'very_good' | 'average' | 'needs_attention'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
+
+  useEffect(() => {
+    fetchAndMergeSubmissions().then(setSubmissions).catch(() => {});
+    const handleSubUpdate = (e: any) => {
+      if (Array.isArray(e.detail)) setSubmissions(e.detail);
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+  }, []);
 
   // Enrolled students
   const enrolledStudents = useMemo(() => {
@@ -82,13 +93,13 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
       });
 
       // Video completion percentage
+      // Video completion percentage
       const videoPercentage = totalVideosCount > 0
         ? Math.round((completedVideosCount / totalVideosCount) * 100)
-        : 100;
+        : 0;
 
       // Exam results in teacher's courses
-      const examEntries = Object.entries(student.examResults || {});
-      const relevantExams: {
+      const relevantExamsMap = new Map<string, {
         examTitle: string;
         score: number;
         maxScore: number;
@@ -96,14 +107,25 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
         passed: boolean;
         submittedAt?: string;
         durationTakenFormatted?: string;
-      }[] = [];
-      let totalExamPercentage = 0;
+      }>();
 
+      const studentCleanPhone = (student.phone || '').replace(/\D/g, '');
+
+      const isSubOfStudent = (sub: StudentExamSubmission) => {
+        const subCleanPhone = (sub.studentPhone || '').replace(/\D/g, '');
+        return (
+          (sub.studentId && sub.studentId === student.id) ||
+          (studentCleanPhone && subCleanPhone && studentCleanPhone === subCleanPhone) ||
+          (sub.studentName && student.name && sub.studentName.trim() === student.name.trim())
+        );
+      };
+
+      // 1. Check student.examResults across course exams, lesson exams, and video quizzes
       enrolledInTeacher.forEach((course) => {
         (course.exams || []).forEach((exam) => {
           if (student.examResults?.[exam.id]) {
             const res = student.examResults[exam.id];
-            relevantExams.push({
+            relevantExamsMap.set(exam.id, {
               examTitle: exam.title,
               score: res.score,
               maxScore: res.maxScore,
@@ -112,14 +134,13 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
               submittedAt: res.submittedAt || res.completedAt,
               durationTakenFormatted: res.durationTakenFormatted,
             });
-            totalExamPercentage += res.percentage;
           }
         });
         (course.lessons || []).forEach((lesson) => {
           (lesson.exams || []).forEach((exam) => {
             if (student.examResults?.[exam.id]) {
               const res = student.examResults[exam.id];
-              relevantExams.push({
+              relevantExamsMap.set(exam.id, {
                 examTitle: exam.title,
                 score: res.score,
                 maxScore: res.maxScore,
@@ -128,25 +149,74 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                 submittedAt: res.submittedAt || res.completedAt,
                 durationTakenFormatted: res.durationTakenFormatted,
               });
-              totalExamPercentage += res.percentage;
+            }
+          });
+          (lesson.videos || []).forEach((vid) => {
+            if (vid.quiz && student.examResults?.[vid.quiz.id]) {
+              const res = student.examResults[vid.quiz.id];
+              relevantExamsMap.set(vid.quiz.id, {
+                examTitle: vid.quiz.title || `كويز فيديو: ${vid.title}`,
+                score: res.score,
+                maxScore: res.maxScore,
+                percentage: res.percentage,
+                passed: res.passed,
+                submittedAt: res.submittedAt || res.completedAt,
+                durationTakenFormatted: res.durationTakenFormatted,
+              });
             }
           });
         });
       });
 
+      // 2. Also incorporate live submissions matching this student in these courses
+      submissions.forEach((sub) => {
+        if (!sub.examId || !isSubOfStudent(sub)) return;
+        const subScore = Number(sub.totalScore ?? (sub as any).score) || 0;
+        const subMax = Number(sub.maxScore ?? (sub as any).totalPoints) || 100;
+        const subPct = Number(sub.percentage) || (subMax > 0 ? Math.round((subScore / subMax) * 100) : 0);
+        const subPassed = typeof sub.passed === 'boolean' ? sub.passed : subPct >= 60;
+
+        const existing = relevantExamsMap.get(sub.examId);
+        if (!existing || subScore > existing.score) {
+          relevantExamsMap.set(sub.examId, {
+            examTitle: existing?.examTitle || sub.examTitle || 'امتحان إلكتروني',
+            score: subScore,
+            maxScore: subMax,
+            percentage: subPct,
+            passed: subPassed,
+            submittedAt: sub.submittedAt,
+            durationTakenFormatted: sub.durationTakenFormatted,
+          });
+        }
+      });
+
+      const relevantExams = Array.from(relevantExamsMap.values());
+      const totalExamPercentage = relevantExams.reduce((sum, e) => sum + e.percentage, 0);
+
       const averageExamScore = relevantExams.length > 0
         ? Math.round(totalExamPercentage / relevantExams.length)
-        : videoPercentage;
+        : 0;
 
-      // Overall composite score (60% exams, 40% videos)
-      const overallScore = Math.round(averageExamScore * 0.6 + videoPercentage * 0.4);
+      // Overall composite score
+      let overallScore = 0;
+      if (relevantExams.length > 0 && totalVideosCount > 0) {
+        overallScore = Math.round(averageExamScore * 0.6 + videoPercentage * 0.4);
+      } else if (relevantExams.length > 0) {
+        overallScore = averageExamScore;
+      } else if (totalVideosCount > 0) {
+        overallScore = videoPercentage;
+      }
 
       // Determine level badge
-      let level: 'excellent' | 'very_good' | 'average' | 'needs_attention' = 'average';
-      let levelLabel = 'مستوى متوسط 👍';
-      let levelColor = 'text-blue-600 bg-blue-50 border-blue-200 dark:bg-blue-950 dark:text-blue-300';
+      let level: 'excellent' | 'very_good' | 'average' | 'needs_attention' = 'needs_attention';
+      let levelLabel = 'يحتاج متابعة وتنبيه ⚠️';
+      let levelColor = 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950 dark:text-rose-300';
 
-      if (overallScore >= 90) {
+      if (relevantExams.length === 0 && completedVideosCount === 0) {
+        level = 'needs_attention';
+        levelLabel = 'لم يبدأ المتابعة بعد ⏳';
+        levelColor = 'text-slate-600 bg-slate-100 border-slate-300 dark:bg-slate-800 dark:text-slate-300';
+      } else if (overallScore >= 90) {
         level = 'excellent';
         levelLabel = 'مستوى متميز 🏆';
         levelColor = 'text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-950 dark:text-amber-300';
@@ -158,10 +228,6 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
         level = 'average';
         levelLabel = 'مستوى متوسط 👍';
         levelColor = 'text-indigo-600 bg-indigo-50 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300';
-      } else {
-        level = 'needs_attention';
-        levelLabel = 'يحتاج متابعة وتنبيه ⚠️';
-        levelColor = 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950 dark:text-rose-300';
       }
 
       return {

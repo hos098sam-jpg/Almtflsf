@@ -24,6 +24,7 @@ import {
 } from '../utils/secureStorage';
 import { DEFAULT_COURSES } from './defaultCourses';
 import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
+import { deleteMuxVideoFromServer } from '../utils/muxUploadClient';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   deleteCourseFromSupabase,
@@ -83,28 +84,7 @@ export const INITIAL_STUDENTS: User[] = [
 export const INITIAL_COMPETITIONS: Competition[] = [];
 export const INITIAL_ACCESS_CODES: CourseAccessCode[] = [];
 export const INITIAL_SUBMISSIONS: StudentExamSubmission[] = [];
-export const INITIAL_NOTIFICATIONS: PlatformNotification[] = [
-  {
-    id: 'notif-welcome-2027',
-    title: 'مرحباً بكم في منصة المتفلسفة  لدفعة 2027 🎓',
-    message: 'نرحب بجميع الطلاب وأولياء الأمور في انطلاق المنصة التعليمية لدفعة 2027 تحت إشراف إدارة المنصة. تابعوا جدول الكورسات والامتحانات الدورية.',
-    senderName: 'إدارة المنصة',
-    timestamp: new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-    priority: 'urgent',
-    target: 'all',
-    read: false,
-  },
-  {
-    id: 'notif-system-tracking',
-    title: 'تنبيه: الكورسات والامتحانات التتابعية مفعلة ⚡',
-    message: 'تذكر أن كل درس يتبعه امتحان إلكتروني لا يمكن فتح الدرس التالي إلا بعد اجتيازه. يتم تسجيل أوقات الدخول والخروج بالثانية ومشاركتها مع ولي الأمر تلقائياً.',
-    senderName: 'كنترول المنصة',
-    timestamp: new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-    priority: 'normal',
-    target: 'students',
-    read: false,
-  },
-];
+export const INITIAL_NOTIFICATIONS: PlatformNotification[] = [];
 
 export const INITIAL_COURSES: Course[] = DEFAULT_COURSES;
 
@@ -732,10 +712,33 @@ function mergeLessonsList(baseLessons: CourseLesson[] = [], incLessons: CourseLe
     if (!existing) {
       lessonMap.set(b.id, b);
     } else {
-      // Merge videos so newly added videos are never lost
+      // Merge videos so newly added videos and existing URLs/Mux IDs are never lost
+      const mergeVideoRecord = (prev: LessonVideo | undefined, next: LessonVideo): LessonVideo => {
+        if (!prev) return next;
+        const resolvedMuxPlaybackId = next.muxPlaybackId || prev.muxPlaybackId;
+        const resolvedMuxAssetId = next.muxAssetId || prev.muxAssetId;
+        const resolvedUrl = next.url || prev.url || (resolvedMuxPlaybackId ? `https://stream.mux.com/${resolvedMuxPlaybackId}.m3u8` : '');
+        const resolvedSourceType =
+          (next.sourceType && next.sourceType !== 'url')
+            ? next.sourceType
+            : resolvedMuxPlaybackId
+            ? 'mux'
+            : (prev.sourceType || next.sourceType);
+        return {
+          ...prev,
+          ...next,
+          url: resolvedUrl,
+          ...((next as any).originalUrl || (prev as any).originalUrl ? { originalUrl: (next as any).originalUrl || (prev as any).originalUrl } : {}),
+          ...(resolvedSourceType ? { sourceType: resolvedSourceType } : {}),
+          ...(resolvedMuxPlaybackId ? { muxPlaybackId: resolvedMuxPlaybackId } : {}),
+          ...(resolvedMuxAssetId ? { muxAssetId: resolvedMuxAssetId } : {}),
+          ...(next.vcdnVideoId || prev.vcdnVideoId ? { vcdnVideoId: next.vcdnVideoId || prev.vcdnVideoId } : {}),
+          ...(next.vcdnHlsUrl || prev.vcdnHlsUrl ? { vcdnHlsUrl: next.vcdnHlsUrl || prev.vcdnHlsUrl } : {}),
+        };
+      };
       const videoMap = new Map<string, LessonVideo>();
       (existing.videos || []).forEach((v) => { if (v?.id) videoMap.set(v.id, v); });
-      (b.videos || []).forEach((v) => { if (v?.id) videoMap.set(v.id, v); }); // local additions win
+      (b.videos || []).forEach((v) => { if (v?.id) videoMap.set(v.id, mergeVideoRecord(videoMap.get(v.id), v)); });
       const mergedVideos = Array.from(videoMap.values()).sort((x, y) => (x.order || 0) - (y.order || 0));
 
       // Merge PDFs
@@ -845,6 +848,12 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
   return Array.from(courseMap.values());
 }
 
+function getSafeUserTs(value?: string): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 export function mergeUsers(existingUsers: User[], incomingUsers: User[]): User[] {
   const userMap = new Map<string, User>();
   const deletedIds = getDeletedUserIds();
@@ -856,37 +865,84 @@ export function mergeUsers(existingUsers: User[], incomingUsers: User[]): User[]
     }
   });
 
-  // 2. Merge incoming users
+  // 2. Merge incoming users with timestamp-aware revocation & session handling
   (incomingUsers || []).forEach((inc) => {
     if (!inc || !inc.id || isDemoOrDeletedUser(inc) || deletedIds.includes(inc.id)) return;
     const base = userMap.get(inc.id);
     if (!base) {
       userMap.set(inc.id, inc);
-    } else {
-      const mergedEnrolled = Array.from(new Set([
-        ...(base.enrolledCourseIds || []),
-        ...(inc.enrolledCourseIds || []),
-      ]));
-      const mergedExamResults = {
-        ...(inc.examResults || {}),
-        ...(base.examResults || {}),
-      };
-      const mergedCompletedVideos = {
-        ...(inc.completedVideos || {}),
-        ...(base.completedVideos || {}),
-      };
-      userMap.set(inc.id, {
-        ...inc,
-        ...base,
-        name: base.name && base.name !== 'طالب منصة المتفلسفة ' && base.name !== 'مستخدم منصة المتفلسفة ' ? base.name : inc.name,
-        enrolledCourseIds: mergedEnrolled,
-        examResults: mergedExamResults,
-        completedVideos: mergedCompletedVideos,
-        walletBalance: typeof base.walletBalance === 'number' ? base.walletBalance : (typeof inc.walletBalance === 'number' ? inc.walletBalance : 0),
-        walletTransactions: (base.walletTransactions && base.walletTransactions.length > 0) ? base.walletTransactions : (inc.walletTransactions || []),
-        status: base.status === 'active' || inc.status === 'active' ? 'active' : (base.status || inc.status),
-      });
+      return;
     }
+
+    const baseTs = getSafeUserTs(base.updatedAt);
+    const incTs = getSafeUserTs(inc.updatedAt);
+    const incIsNewer = incTs > baseTs;
+    const baseIsNewer = baseTs > incTs;
+
+    const mergedEnrolled = incIsNewer
+      ? Array.from(new Set((inc.enrolledCourseIds || []).filter(Boolean)))
+      : baseIsNewer
+      ? Array.from(new Set((base.enrolledCourseIds || []).filter(Boolean)))
+      : Array.from(new Set([...(base.enrolledCourseIds || []), ...(inc.enrolledCourseIds || [])].filter(Boolean)));
+
+    const mergedExamResults = incIsNewer
+      ? { ...(base.examResults || {}), ...(inc.examResults || {}) }
+      : { ...(inc.examResults || {}), ...(base.examResults || {}) };
+
+    const mergedCompletedVideos = {
+      ...(inc.completedVideos || {}),
+      ...(base.completedVideos || {}),
+    };
+
+    const newer = incIsNewer ? inc : base;
+    const older = incIsNewer ? base : inc;
+
+    userMap.set(inc.id, {
+      ...older,
+      ...newer,
+      name:
+        newer.name && newer.name !== 'طالب منصة المتفلسفة ' && newer.name !== 'مستخدم منصة المتفلسفة '
+          ? newer.name
+          : older.name,
+      enrolledCourseIds: mergedEnrolled,
+      examResults: mergedExamResults,
+      completedVideos: mergedCompletedVideos,
+      walletBalance:
+        typeof newer.walletBalance === 'number'
+          ? newer.walletBalance
+          : typeof older.walletBalance === 'number'
+          ? older.walletBalance
+          : 0,
+      walletTransactions:
+        newer.walletTransactions && newer.walletTransactions.length > 0
+          ? newer.walletTransactions
+          : older.walletTransactions || [],
+      status: newer.status === 'active' || older.status === 'active' ? 'active' : newer.status || older.status,
+      isOnline: incIsNewer ? inc.isOnline : baseIsNewer ? base.isOnline : (inc.isOnline ?? base.isOnline),
+      activeSessionId: incIsNewer
+        ? inc.activeSessionId
+        : baseIsNewer
+        ? base.activeSessionId
+        : base.activeSessionId ?? inc.activeSessionId,
+      current_session_token: incIsNewer
+        ? inc.current_session_token
+        : baseIsNewer
+        ? base.current_session_token
+        : base.current_session_token ?? inc.current_session_token,
+      lastActiveAt:
+        getSafeUserTs(inc.lastActiveAt) >= getSafeUserTs(base.lastActiveAt)
+          ? inc.lastActiveAt || base.lastActiveAt
+          : base.lastActiveAt,
+      lastSeenAt:
+        getSafeUserTs(inc.lastSeenAt) >= getSafeUserTs(base.lastSeenAt)
+          ? inc.lastSeenAt || base.lastSeenAt
+          : base.lastSeenAt,
+      lastLogoutAt:
+        getSafeUserTs(inc.lastLogoutAt) >= getSafeUserTs(base.lastLogoutAt)
+          ? inc.lastLogoutAt || base.lastLogoutAt
+          : base.lastLogoutAt,
+      updatedAt: newer.updatedAt || older.updatedAt,
+    });
   });
 
   return Array.from(userMap.values());
@@ -1158,6 +1214,26 @@ export async function deleteCourseFromServer(courseId: string): Promise<boolean>
   addDeletedCourseId(courseId);
   try {
     const current = getSavedCourses();
+    const targetCourse = current.find((c) => c.id === courseId);
+    if (targetCourse) {
+      for (const lesson of targetCourse.lessons || []) {
+        for (const vid of lesson.videos || []) {
+          const isMux =
+            vid.sourceType === 'mux' ||
+            Boolean(vid.muxAssetId) ||
+            Boolean(vid.muxPlaybackId) ||
+            (vid.url || '').includes('stream.mux.com');
+          if (isMux) {
+            deleteMuxVideoFromServer({
+              assetId: vid.muxAssetId,
+              playbackId: vid.muxPlaybackId,
+              url: vid.url,
+              courseId,
+            }).catch(() => {});
+          }
+        }
+      }
+    }
     const filtered = current.filter((c) => c.id !== courseId);
     const activeUser = getCurrentUser();
     setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(filtered, activeUser?.role));
@@ -1225,36 +1301,47 @@ export async function deleteUserFromServer(userId: string): Promise<boolean> {
 
 export async function saveSingleUserToServer(user: User): Promise<boolean> {
   try {
-    const current = getSavedUsers();
-    const idx = current.findIndex((u) => u.id === user.id || (user.phone && u.phone === user.phone));
-    let updated: User[];
-    if (idx >= 0) {
-      updated = current.map((u, i) => (i === idx ? { ...u, ...user } : u));
-    } else {
-      updated = [...current, user];
+    const stampedUser: User = {
+      ...user,
+      updatedAt: user.updatedAt || new Date().toISOString(),
+      _enrolledSynced: true,
+    };
+    delete (stampedUser as any)._freshServerSession;
+
+    if (stampedUser.id && Array.isArray(stampedUser.enrolledCourseIds)) {
+      saveStudentEnrolledCourses(stampedUser.id, stampedUser.enrolledCourseIds);
     }
+
+    const current = getSavedUsers();
+    const idx = current.findIndex((u) => u.id === stampedUser.id || (stampedUser.phone && u.phone === stampedUser.phone));
+    const updated: User[] =
+      idx >= 0
+        ? current.map((u, i) => (i === idx ? { ...u, ...stampedUser } : u))
+        : [...current, stampedUser];
+
     const activeUser = getCurrentUser();
-    setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(updated, activeUser || user));
+    setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(updated, activeUser || stampedUser));
 
     const apiHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
 
-    // 1. Server API
-    fetch('/api/users/save-single', {
-      method: 'POST',
-      headers: apiHeaders,
-      body: JSON.stringify({ user }),
-    }).catch(() => {});
+    const ops: Promise<any>[] = [
+      fetch('/api/users/save-single', {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({ user: stampedUser }),
+      }).catch(() => null),
+    ];
 
-    // 2. Supabase sync (when configured)
     if (isSupabaseConfigured()) {
-      saveSingleUserToSupabase(user).catch(() => {});
+      ops.push(saveSingleUserToSupabase(stampedUser).catch(() => false));
     }
 
-    // 3. Update users list ONLY if Admin or Teacher
-    const effectiveRole = activeUser?.role || user.role;
+    const effectiveRole = activeUser?.role || stampedUser.role;
     if (effectiveRole === 'admin' || effectiveRole === 'teacher') {
-      saveToCloud('users', updated).catch(() => {});
+      ops.push(saveToCloud('users', updated).catch(() => false));
     }
+
+    await Promise.all(ops);
     return true;
   } catch {
     return false;
@@ -1610,18 +1697,27 @@ export async function redeemStudentWalletCode(
 
 export function deduplicateSubmissions(submissions: StudentExamSubmission[]): StudentExamSubmission[] {
   if (!Array.isArray(submissions)) return [];
-  const seenIds = new Set<string>();
-  const result: StudentExamSubmission[] = [];
+  const byKey = new Map<string, StudentExamSubmission>();
 
   for (const sub of submissions) {
     if (!sub) continue;
     const idKey = sub.submissionId || (sub as any).id || `${sub.examId || 'ex'}-${sub.studentId || 'st'}-${sub.submittedAt || ''}`;
-    if (!seenIds.has(idKey)) {
-      seenIds.add(idKey);
-      result.push(sub);
+    const existing = byKey.get(idKey);
+    if (!existing) {
+      byKey.set(idKey, sub);
+      continue;
+    }
+
+    const existingGraded = existing.status === 'graded' ? 1 : 0;
+    const incomingGraded = sub.status === 'graded' ? 1 : 0;
+    const existingReviewTs = getSafeUserTs(existing.reviewedAt || existing.submittedAt);
+    const incomingReviewTs = getSafeUserTs(sub.reviewedAt || sub.submittedAt);
+
+    if (incomingGraded > existingGraded || (incomingGraded === existingGraded && incomingReviewTs >= existingReviewTs)) {
+      byKey.set(idKey, { ...existing, ...sub });
     }
   }
-  return result;
+  return Array.from(byKey.values());
 }
 
 export function getSavedSubmissions(): StudentExamSubmission[] {
@@ -1640,11 +1736,41 @@ export function saveSubmissions(submissions: StudentExamSubmission[]) {
       fetch('/api/submissions/save', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ submissions: deduped.slice(0, 50) }),
+        body: JSON.stringify({ submissions: deduped.slice(0, 100) }),
       })
     )
     .catch(() => {});
   saveToCloud("submissions", deduped);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('al_motafalsifa_submissions_updated', { detail: deduped }));
+  }
+}
+
+export async function fetchAndMergeSubmissions(): Promise<StudentExamSubmission[]> {
+  const local = getSavedSubmissions();
+  try {
+    const headers = await getClientAuthHeaders();
+    const [apiRes, sbSubs, storeSubs] = await Promise.all([
+      fetch('/api/submissions', { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      isSupabaseConfigured() ? loadSubmissionsFromSupabase().catch(() => null) : Promise.resolve(null),
+      isSupabaseConfigured() ? loadStoreKeyFromSupabase<StudentExamSubmission[]>('submissions').catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const apiList = Array.isArray(apiRes?.submissions) ? apiRes.submissions : [];
+    const sbList = Array.isArray(sbSubs) ? sbSubs : [];
+    const storeList = Array.isArray(storeSubs) ? storeSubs : [];
+
+    const merged = deduplicateSubmissions([...local, ...storeList, ...sbList, ...apiList]);
+    setSecureCache(STORAGE_KEYS.SUBMISSIONS, merged);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('al_motafalsifa_submissions_updated', { detail: merged }));
+    }
+    return merged;
+  } catch {
+    return local;
+  }
 }
 
 export function getSavedNotifications(): PlatformNotification[] {

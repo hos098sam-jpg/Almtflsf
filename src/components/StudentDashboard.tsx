@@ -11,24 +11,15 @@ import {
   FileText,
   BarChart3,
   Calendar,
-  Sparkles,
   ArrowRight,
   Printer,
-  Share2,
   Trophy,
   Target,
-  Tablet,
-  ShieldCheck,
   Percent,
   RefreshCw,
-  ExternalLink,
-  Wallet,
-  Key,
-  Loader2
+  ExternalLink
 } from 'lucide-react';
 import { Course, User, CourseExam, AppView } from '../types';
-import { redeemStudentWalletCode } from '../data/initialData';
-import { getClientAuthHeaders } from '../utils/authToken';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -44,111 +35,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   courses,
   onSelectCourse,
   onNavigate,
-  onTakeExam,
-  onUpdateUser
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams' | 'certificates'>('overview');
   const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<Course | null>(null);
-  const [walletCodeInput, setWalletCodeInput] = useState('');
-  const [isRedeemingWallet, setIsRedeemingWallet] = useState(false);
-  const [walletFeedback, setWalletFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  const [localWalletBalance, setLocalWalletBalance] = useState<number>(currentUser.walletBalance || 0);
-  const [localWalletTxs, setLocalWalletTxs] = useState(currentUser.walletTransactions || []);
-
-  // Referral System State ("ادعُ صديقك واشحن محفظتك")
-  const myReferralCode = useMemo(() => {
-    if (currentUser.referralCode && currentUser.referralCode.trim().length >= 5) {
-      return currentUser.referralCode.trim().toUpperCase();
-    }
-    const cleanId = String(currentUser.id || '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(-4)
-      .toUpperCase();
-    const phoneTail = String(currentUser.phone || '99')
-      .replace(/\D/g, '')
-      .slice(-2);
-    return `MTAF-${cleanId || 'ST'}${phoneTail || '25'}`;
-  }, [currentUser.referralCode, currentUser.id, currentUser.phone]);
-
-  const [friendReferralInput, setFriendReferralInput] = useState('');
-  const [isRedeemingReferral, setIsRedeemingReferral] = useState(false);
-  const [referralFeedback, setReferralFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  const [copiedReferral, setCopiedReferral] = useState(false);
-
-  const handleRedeemFriendReferral = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!friendReferralInput.trim()) return;
-    setIsRedeemingReferral(true);
-    setReferralFeedback(null);
-    try {
-      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/referral/redeem', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          studentId: currentUser.id,
-          referralCode: friendReferralInput.trim().toUpperCase(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setReferralFeedback({ text: data.error || 'تعذر تفعيل كود الدعوة.', type: 'error' });
-      } else {
-        setFriendReferralInput('');
-        if (data.studentUser) {
-          setLocalWalletBalance(data.studentUser.walletBalance || 0);
-          setLocalWalletTxs(data.studentUser.walletTransactions || []);
-          onUpdateUser?.(data.studentUser);
-        }
-        setReferralFeedback({
-          text: data.message || 'تم تفعيل كود الدعوة وإضافة المكافأة لمحفظتك بنجاح! 🎉',
-          type: 'success',
-        });
-      }
-    } catch {
-      setReferralFeedback({ text: 'حدث خطأ في الاتصال بالخادم.', type: 'error' });
-    } finally {
-      setIsRedeemingReferral(false);
-    }
-  };
-
-  React.useEffect(() => {
-    setLocalWalletBalance(currentUser.walletBalance || 0);
-    setLocalWalletTxs(currentUser.walletTransactions || []);
-  }, [currentUser.walletBalance, currentUser.walletTransactions]);
-
-  const handleRedeemWalletCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!walletCodeInput.trim()) {
-      setWalletFeedback({ text: 'يرجى إدخال كود شحن المحفظة.', type: 'error' });
-      return;
-    }
-    setIsRedeemingWallet(true);
-    setWalletFeedback(null);
-    try {
-      const res = await redeemStudentWalletCode(walletCodeInput, {
-        ...currentUser,
-        walletBalance: localWalletBalance,
-        walletTransactions: localWalletTxs,
-      });
-      if (res.success && res.updatedUser) {
-        setWalletCodeInput('');
-        setLocalWalletBalance(res.updatedUser.walletBalance || 0);
-        setLocalWalletTxs(res.updatedUser.walletTransactions || []);
-        setWalletFeedback({
-          text: res.message || `تم شحن محفظتك بمبلغ ${res.amount} ج.م بنجاح! 🎉`,
-          type: 'success',
-        });
-        if (onUpdateUser) onUpdateUser(res.updatedUser);
-      } else {
-        setWalletFeedback({ text: res.error || 'كود الشحن غير صحيح أو مستخدم مسبقاً.', type: 'error' });
-      }
-    } catch {
-      setWalletFeedback({ text: 'حدث خطأ أثناء شحن الكود.', type: 'error' });
-    } finally {
-      setIsRedeemingWallet(false);
-    }
-  };
 
   // Student Enrolled Courses
   const enrolledCourseIds = currentUser.enrolledCourseIds || [];
@@ -238,16 +127,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3.5 py-1 rounded-full text-xs font-black bg-emerald-400 text-slate-950 flex items-center gap-1.5 shadow-sm">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>حساب طالب معتمد ونشط</span>
-              </span>
-
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-white/10 text-indigo-200 border border-white/15 flex items-center gap-1">
-                <Tablet className="w-3.5 h-3.5 text-emerald-400" />
-                <span>متوافق تماماً مع تابلت المدرسة 📱</span>
-              </span>
-
               {currentUser.schoolYear && (
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">
                   {currentUser.schoolYear}
@@ -257,7 +136,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-white flex items-center gap-3">
               <span>أهلاً بك، {studentDisplayName}</span>
-              <Sparkles className="w-7 h-7 text-amber-400 animate-pulse shrink-0" />
             </h1>
 
             <p className="text-indigo-200 text-xs sm:text-sm leading-relaxed">
@@ -485,185 +363,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 ))}
               </div>
             </div>
-          </div>
-
-          {/* Student Electronic Wallet & Recharge Code Section */}
-          <div className="p-6 rounded-[28px] bg-gradient-to-l from-amber-50 via-yellow-50/70 to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border-2 border-amber-200 dark:border-amber-500/40 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-md">
-                  <Wallet className="w-6 h-6" />
-                </div>
-                <div>
-                  <h4 className="font-black text-base sm:text-lg text-slate-900 dark:text-white">
-                    محفظتك الإلكترونية بالمنصة 💰
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 font-bold">
-                    اشحن محفظتك باستخدام كود شحن من الإدارة، واستخدم رصيدك للاشتراك الفوري في أي كورس بضغطة زر
-                  </p>
-                </div>
-              </div>
-
-              <div className="px-5 py-2.5 rounded-2xl bg-white dark:bg-slate-950 border-2 border-amber-300 dark:border-amber-500/50 text-center shrink-0 shadow-xs">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-bold block">رصيد محفظتك الحالي</span>
-                <span className="text-xl sm:text-2xl font-black font-mono text-amber-600 dark:text-amber-400">
-                  {localWalletBalance} ج.م
-                </span>
-              </div>
-            </div>
-
-            <form onSubmit={handleRedeemWalletCode} className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                dir="ltr"
-                value={walletCodeInput}
-                onChange={(e) => setWalletCodeInput(e.target.value.toUpperCase())}
-                placeholder="أدخل كود شحن المحفظة هنا (مثال: WLT-100-...)"
-                className="flex-1 px-4 py-3 rounded-2xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs sm:text-sm font-black font-mono tracking-wider text-right focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-              />
-              <button
-                type="submit"
-                disabled={isRedeemingWallet}
-                className="px-6 py-3 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs sm:text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer shrink-0"
-              >
-                {isRedeemingWallet ? <Loader2 className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
-                <span>شحن المحفظة الآن ⚡</span>
-              </button>
-            </form>
-
-            {walletFeedback && (
-              <div
-                className={`p-3 rounded-2xl text-xs font-black border ${
-                  walletFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300'
-                    : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300'
-                }`}
-              >
-                {walletFeedback.text}
-              </div>
-            )}
-
-            {localWalletTxs.length > 0 && (
-              <div className="pt-2 border-t border-amber-200/60 dark:border-slate-800 space-y-1.5">
-                <span className="text-[11px] font-black text-slate-700 dark:text-slate-300 block">
-                  آخر حركات المحفظة:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {localWalletTxs.slice(0, 4).map((tx) => (
-                    <div
-                      key={tx.id}
-                      className="flex items-center justify-between text-xs bg-white/90 dark:bg-slate-950/70 px-3 py-2 rounded-xl border border-amber-100 dark:border-slate-800"
-                    >
-                      <span className="font-bold text-slate-700 dark:text-slate-200 truncate">{tx.description}</span>
-                      <span
-                        className={`font-mono font-black shrink-0 mr-2 ${
-                          tx.type === 'course_purchase' ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        {tx.type === 'course_purchase' ? `-${tx.amount}` : `+${tx.amount}`} ج.م
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Referral System Card (نظام ادعُ صديقك واشحن محفظتك) */}
-          <div className="p-6 rounded-[28px] bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 text-white border border-indigo-500/40 shadow-xl space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-black">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>نظام المكافآت والدعوات • شحن مجاني للمحفظة 🎁</span>
-                </div>
-                <h4 className="text-lg sm:text-xl font-black text-white">
-                  ادعُ صديقك واشحن محفظتك مجاناً!
-                </h4>
-                <p className="text-xs sm:text-sm text-indigo-200 font-bold leading-relaxed max-w-2xl">
-                  شارك كود الدعوة الخاص بك مع أصدقائك؛ عند تفعيل صديقك للكود يحصل هو على{' '}
-                  <span className="text-emerald-400 font-black">15 ج.م</span> هدية ترحيبية في محفظته، وتحصل أنت فوراً على{' '}
-                  <span className="text-amber-400 font-black">25 ج.م</span> رصيد في محفظتك!
-                </p>
-              </div>
-
-              {/* Student Personal Referral Code Box */}
-              <div className="bg-slate-950/90 border-2 border-amber-400/60 rounded-2xl p-4 flex flex-col items-center gap-2 shrink-0 min-w-[230px]">
-                <span className="text-[11px] font-black text-amber-300">كود الدعوة الخاص بك:</span>
-                <span className="text-xl font-black font-mono tracking-widest text-white select-all">
-                  {myReferralCode}
-                </span>
-                <div className="flex items-center gap-2 w-full">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(myReferralCode);
-                      setCopiedReferral(true);
-                      setTimeout(() => setCopiedReferral(false), 2000);
-                    }}
-                    className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer"
-                  >
-                    {copiedReferral ? 'تم النسخ ✓' : 'نسخ الكود'}
-                  </button>
-                  <a
-                    href={`https://wa.me/?text=${encodeURIComponent(
-                      `🎁 اشترك معي في منصة المتفلسفة  التعليمية واستخدم كود الدعوة الخاص بي (${myReferralCode}) لتحصل على 15 ج.م رصيد هدية فورية في محفظتك!`
-                    )}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition flex items-center gap-1"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>واتساب</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-
-            {/* Redeem a Friend's Referral Code */}
-            <div className="pt-4 border-t border-indigo-800/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="text-xs font-bold text-indigo-200">
-                {currentUser.redeemedReferralCode ? (
-                  <span className="text-emerald-400 font-black">
-                    ✅ لقد قمت بتفعيل كود دعوة صديق مسبقاً ({currentUser.redeemedReferralCode}) وحصلت على المكافأة!
-                  </span>
-                ) : (
-                  <span>هل لديك كود دعوة من صديقك؟ أدخله هنا لتحصل على 15 ج.م في محفظتك فوراً:</span>
-                )}
-              </div>
-
-              {!currentUser.redeemedReferralCode && (
-                <form onSubmit={handleRedeemFriendReferral} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={friendReferralInput}
-                    onChange={(e) => setFriendReferralInput(e.target.value.toUpperCase())}
-                    placeholder="MTAF-XXXX"
-                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-indigo-500/50 text-white text-xs font-black font-mono tracking-wider w-40 focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isRedeemingReferral || !friendReferralInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black transition cursor-pointer shrink-0"
-                  >
-                    {isRedeemingReferral ? 'جاري التفعيل...' : 'تفعيل واستلام 15 ج.م'}
-                  </button>
-                </form>
-              )}
-            </div>
-
-            {referralFeedback && (
-              <div
-                className={`p-3 rounded-xl text-xs font-black border ${
-                  referralFeedback.type === 'success'
-                    ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
-                    : 'bg-rose-950/70 border-rose-500/50 text-rose-300'
-                }`}
-              >
-                {referralFeedback.text}
-              </div>
-            )}
           </div>
 
           {/* Quick Action: Continue Studying */}

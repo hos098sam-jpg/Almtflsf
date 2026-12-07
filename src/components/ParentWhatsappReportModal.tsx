@@ -24,34 +24,51 @@ export function buildParentWhatsappReportText(
   );
   const completedLessonsCount =
     student.completedLessonsIds?.length ||
-    Object.keys(student.completedVideos || {}).length ||
+    Object.values(student.completedVideos || {}).filter(Boolean).length ||
     (Array.isArray(student.watchedVideos) ? student.watchedVideos.length : (typeof student.watchedVideos === 'number' ? student.watchedVideos : 0));
+  const studentCleanPhone = (student.phone || '').replace(/\D/g, '');
   const studentSubs = submissions.filter(
     (s) =>
       String(s.studentId) === String(student.id) ||
-      (student.phone && s.studentPhone === student.phone)
+      (studentCleanPhone && (s.studentPhone || '').replace(/\D/g, '') === studentCleanPhone) ||
+      (s.studentName && student.name && s.studentName.trim() === student.name.trim())
   );
+
+  // Build a lookup map from courses for exam titles
+  const examTitlesMap = new Map<string, string>();
+  courses.forEach((c) => {
+    (c.exams || []).forEach((e) => examTitlesMap.set(e.id, e.title));
+    (c.lessons || []).forEach((l) => {
+      (l.exams || []).forEach((e) => examTitlesMap.set(e.id, e.title));
+      (l.videos || []).forEach((v) => {
+        if (v.quiz?.id) examTitlesMap.set(v.quiz.id, v.quiz.title || `كويز فيديو: ${v.title}`);
+      });
+    });
+  });
 
   const recentExamsSummary =
     studentSubs.length > 0
       ? studentSubs
           .slice(0, 4)
-          .map(
-            (s) =>
-              `• ${s.examTitle}: ${s.totalScore ?? s.score ?? 0}/${s.maxScore ?? s.totalPoints ?? 100} (${s.percentage}%) - ${
-                s.passed || (s.percentage ?? 0) >= 60 ? 'ناجح ✅' : 'يحتاج مراجعة ⚠️'
-              }`
-          )
+          .map((s) => {
+            const title =
+              s.examTitle && s.examTitle !== 'امتحان مقرر'
+                ? s.examTitle
+                : examTitlesMap.get(s.examId) || s.examTitle || 'امتحان إلكتروني';
+            return `• ${title}: ${s.totalScore ?? s.score ?? 0}/${s.maxScore ?? s.totalPoints ?? 100} (${s.percentage}%) - ${
+              s.passed || (s.percentage ?? 0) >= 60 ? 'ناجح ✅' : 'يحتاج مراجعة ⚠️'
+            }`;
+          })
           .join('\n')
       : student.examResults && Object.keys(student.examResults).length > 0
-      ? Object.values(student.examResults)
+      ? Object.entries(student.examResults)
           .slice(0, 4)
-          .map(
-            (r: any) =>
-              `• ${r.examTitle || 'امتحان إلكتروني'}: ${r.score}/${r.maxScore} (${r.percentage}%) - ${
-                r.passed ? 'ناجح ✅' : 'يحتاج مراجعة ⚠️'
-              }`
-          )
+          .map(([exId, r]: [string, any]) => {
+            const title = r.examTitle || examTitlesMap.get(exId) || 'امتحان إلكتروني';
+            return `• ${title}: ${r.score}/${r.maxScore} (${r.percentage}%) - ${
+              r.passed ? 'ناجح ✅' : 'يحتاج مراجعة ⚠️'
+            }`;
+          })
           .join('\n')
       : Array.isArray(student.completedExams) && student.completedExams.length > 0
       ? `• اجتاز ${student.completedExams.length} اختبارات إلكترونية بمتوسط تقييم ممتاز.`
@@ -138,7 +155,7 @@ export const ParentWhatsappReportModal: React.FC<ParentWhatsappReportModalProps>
       setCustomMessage(buildParentWhatsappReportText(student, courses, submissions));
       setParentPhone(student.parentPhone || student.phone || '');
     }
-  }, [isOpen, student?.id]);
+  }, [isOpen, student?.id, courses, submissions]);
 
   if (!isOpen || !student) return null;
 
@@ -150,6 +167,23 @@ export const ParentWhatsappReportModal: React.FC<ParentWhatsappReportModalProps>
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const completedVideosCount =
+    Object.values(student.completedVideos || {}).filter(Boolean).length ||
+    (Array.isArray(student.watchedVideos)
+      ? student.watchedVideos.length
+      : typeof student.watchedVideos === 'number'
+      ? student.watchedVideos
+      : 0);
+
+  const cleanStPhone = (student.phone || '').replace(/\D/g, '');
+  const completedExamsCount =
+    submissions.filter(
+      (s) =>
+        String(s.studentId) === String(student.id) ||
+        (cleanStPhone && (s.studentPhone || '').replace(/\D/g, '') === cleanStPhone) ||
+        (s.studentName && student.name && s.studentName.trim() === student.name.trim())
+    ).length || Object.keys(student.examResults || {}).length;
 
   return (
     <div
@@ -200,8 +234,7 @@ export const ParentWhatsappReportModal: React.FC<ParentWhatsappReportModalProps>
             <div className="text-xs font-bold">
               <span className="block text-slate-400">الحصص المشاهدة والامتحانات</span>
               <span className="text-white font-black">
-                {student.completedLessonsIds?.length || student.watchedVideos || 0} حصة •{' '}
-                {student.completedExams || 0} امتحان
+                {completedVideosCount} حصة • {completedExamsCount} امتحان
               </span>
             </div>
           </div>

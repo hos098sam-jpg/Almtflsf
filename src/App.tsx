@@ -116,7 +116,13 @@ import {
   CourseMediaRouteParams,
 } from './utils/urlRouter';
 import { isSupabaseConfigured, initSupabaseConfigFromServer } from './lib/supabase';
-import { loadCoursesFromSupabase, supabaseSignOut, subscribeToSupabaseAuthChanges } from './lib/supabaseSync';
+import {
+  loadCoursesFromSupabase,
+  supabaseSignOut,
+  subscribeToSupabaseAuthChanges,
+  saveSingleUserToSupabase,
+  fetchOwnSupabaseProfile,
+} from './lib/supabaseSync';
 
 /**
  * Determine the user's primary/main control dashboard according to their role.
@@ -584,6 +590,16 @@ export default function App() {
       unsub = subscribeToSupabaseAuthChanges((sbUser) => {
         if (isLoggingOutRef.current) return;
         if (sbUser) {
+          const currentMe = currentUserRef.current;
+          if (currentMe && currentMe.role === 'student') {
+            const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
+            const incomingTok = sbUser.current_session_token || sbUser.activeSessionId || '';
+            const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+            if (Date.now() - loginTs > 3500 && localTok && incomingTok && incomingTok !== localTok) {
+              triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+              return;
+            }
+          }
           const previousStatus = currentUserRef.current?.status;
           const verified = ensureUserPrivileges(sbUser);
           setCurrentUser(verified);
@@ -653,11 +669,27 @@ export default function App() {
             if (currentMe) {
               const fresh = newUsers.find((u) => u.id === currentMe.id || (u.phone && u.phone === currentMe.phone));
               if (fresh) {
+                if (currentMe.role === 'student') {
+                  const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
+                  const incomingTok = fresh.current_session_token || fresh.activeSessionId || '';
+                  const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+                  if (Date.now() - loginTs > 3500) {
+                    if (localTok && !incomingTok) {
+                      triggerConcurrentLogoutRef.current('تم إنهاء جلستك من قِبل الإدارة.');
+                      return;
+                    }
+                    if (localTok && incomingTok && incomingTok !== localTok) {
+                      triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+                      return;
+                    }
+                  }
+                }
                 const previousStatus = currentMe.status;
                 const freshUser: User = ensureUserPrivileges({
                   ...currentMe,
                   ...fresh,
                   activeSessionId: currentMe.activeSessionId || fresh.activeSessionId,
+                  current_session_token: currentMe.current_session_token || fresh.current_session_token,
                 });
                 setCurrentUser(freshUser);
                 saveCurrentUser(freshUser);
@@ -1119,6 +1151,7 @@ export default function App() {
       }
     } catch {}
 
+    let tickCount = 0;
     const verifyActiveSession = async () => {
       if (isLoggingOutRef.current) return;
       const activeMe = currentUserRef.current;
@@ -1131,6 +1164,8 @@ export default function App() {
         '';
       const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
       if (Date.now() - loginTs <= 3000) return;
+
+      tickCount++;
 
       try {
         const authHeaders = await getClientAuthHeaders();
@@ -1146,7 +1181,24 @@ export default function App() {
           }
           return;
         }
-        if (!res.ok) return;
+        if (!res.ok) {
+          // If server restarted or proxy failed, check Supabase fallback profile every 3rd tick (12s)
+          if (tickCount % 3 === 0 && isSupabaseConfigured() && activeMe.role === 'student') {
+            const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
+            if (sbProfile) {
+              const sbToken = sbProfile.current_session_token || sbProfile.activeSessionId;
+              if (localSessionId && sbToken && sbToken !== localSessionId) {
+                triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
+                return;
+              }
+              if (localSessionId && !sbToken) {
+                triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
+                return;
+              }
+            }
+          }
+          return;
+        }
         const data = await res.json();
         if (data && data.success) {
           // Immediate security ejection if client role was tampered with in DevTools/storage
@@ -1180,35 +1232,88 @@ export default function App() {
       } catch {}
     };
 
+    // Online activity heartbeat sender (every 25s when tab is active)
+    const sendHeartbeat = async (isOnline = true) => {
+      if (isLoggingOutRef.current) return;
+      const activeMe = currentUserRef.current;
+      if (!activeMe?.id) return;
+      try {
+        const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        await fetch('/api/auth/heartbeat', {
+          method: 'POST',
+          headers: postHeaders,
+          body: JSON.stringify({
+            userId: activeMe.id,
+            phone: activeMe.phone || '',
+            isOnline,
+          }),
+        }).catch(() => {});
+      } catch {}
+    };
+
     const checkSessionInterval = setInterval(verifyActiveSession, 4000);
+    const heartbeatInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat(true);
+      }
+    }, 25000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         verifyActiveSession();
+        sendHeartbeat(true);
       }
     };
+
+    const handlePageHide = () => {
+      const activeMe = currentUserRef.current;
+      if (!activeMe?.id) return;
+      try {
+        const bodyStr = JSON.stringify({
+          userId: activeMe.id,
+          phone: activeMe.phone || '',
+          isOnline: false,
+        });
+        fetch('/api/auth/heartbeat', {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr,
+        }).catch(() => {});
+      } catch {}
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
 
     return () => {
       clearInterval(checkSessionInterval);
+      clearInterval(heartbeatInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
     };
   }, [currentUser?.id, currentUser?.role]);
 
   const handleAuthSuccess = async (user: User) => {
     isLoggingOutRef.current = false;
     const rawUser = (user as any)?.serverUser ? (user as any).serverUser : user;
+    const isFreshServer = Boolean((rawUser as any)?._freshServerSession);
 
-    // Use server-provided UUID current_session_token or generate a fresh UUID
+    // Use server-provided UUID current_session_token or generate a fresh UUID for single-device isolation
     let newSessionId =
-      rawUser.current_session_token ||
-      rawUser.activeSessionId ||
-      getSessionToken() ||
-      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      isFreshServer && (rawUser.current_session_token || rawUser.activeSessionId)
+        ? rawUser.current_session_token || rawUser.activeSessionId
+        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
-        : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
+        : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+
     const nowIso = new Date().toISOString();
     saveSessionToken(newSessionId);
+    try {
+      localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
+    } catch {}
 
     const deviceInfo = await getDeviceInfoPayload().catch(() => ({
       deviceId: '',
@@ -1223,14 +1328,19 @@ export default function App() {
       device_fingerprint: deviceInfo.fingerprintHash || rawUser.device_fingerprint,
       currentDeviceId: rawUser.currentDeviceId || deviceInfo.deviceId,
       currentDeviceName: rawUser.currentDeviceName || deviceInfo.deviceName,
+      isOnline: true,
       lastLoginAt: nowIso,
+      lastActiveAt: nowIso,
+      lastSeenAt: nowIso,
+      updatedAt: nowIso,
     });
+    delete (privileged as any)._freshServerSession;
 
     setCurrentUser(privileged);
     saveCurrentUser(privileged);
 
     // Sync the new current_session_token and device fingerprint binding to server, local cache, and Supabase
-    saveSingleUserToServer(privileged).catch(() => {});
+    await saveSingleUserToServer(privileged).catch(() => {});
     const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
     const regRes = await fetch('/api/auth/register-session', {
       method: 'POST',
@@ -1350,7 +1460,33 @@ export default function App() {
 
   const performLogout = async (redirectView: AppView = 'home') => {
     isLoggingOutRef.current = true;
+    const activeUser = currentUserRef.current || getCurrentUser();
     currentUserRef.current = null;
+
+    if (activeUser?.id) {
+      try {
+        const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ userId: activeUser.id, phone: activeUser.phone, email: activeUser.email }),
+        }).catch(() => {});
+
+        if (isSupabaseConfigured()) {
+          const nowIso = new Date().toISOString();
+          await saveSingleUserToSupabase({
+            ...activeUser,
+            isOnline: false,
+            activeSessionId: '',
+            current_session_token: '',
+            lastSeenAt: nowIso,
+            lastLogoutAt: nowIso,
+            updatedAt: nowIso,
+          }).catch(() => {});
+        }
+      } catch {}
+    }
+
     clearServerAuthToken();
     try {
       localStorage.removeItem('al_motafalsifa_current_session_token');
@@ -1555,7 +1691,7 @@ export default function App() {
         }}
         onOpenThemeCustomizer={isAdminUser ? () => setIsThemeCustomizerOpen(true) : undefined}
       />
-      <div className="flex-1 min-w-0 w-full md:w-auto flex flex-col transition-all duration-300">
+      <div className="flex-1 min-w-0 w-full flex flex-col transition-all duration-300">
         {/* Realtime Supabase Cloud Status Banner */}
         {cloudSyncNotice && (
           <div className="bg-emerald-600 text-white px-4 py-2 text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md">
@@ -1563,48 +1699,6 @@ export default function App() {
             <span>{cloudSyncNotice}</span>
           </div>
         )}
-        {isAdminUser && (!isSupabaseConfigured() || cloudStatus.status === 'error') ? (
-          <div className="bg-amber-600 text-white px-4 py-2.5 text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-3 shadow-md">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-5 h-5 shrink-0 text-amber-200" />
-              <span>
-                <strong>حالة سحابة Supabase:</strong>{' '}
-                {!isSupabaseConfigured()
-                  ? 'لم يتم ربط مشروع Supabase في هذا المتصفح بعد — أضف رابط المشروع والمفتاح العام من تبويب الإعدادات لتفعيل المزامنة الدائمة.'
-                  : cloudStatus.errorDetails || 'تعذر الاتصال بقاعدة بيانات Supabase، يرجى التحقق من الإعدادات أو تنفيذ supabase/schema.sql.'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminRequestedTab('settings');
-                  setAdminTabNonce((n) => n + 1);
-                  setCurrentView('admin');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="px-3 py-1 bg-slate-900 text-white rounded-lg text-xs font-black hover:bg-slate-800 transition-colors shadow-xs cursor-pointer"
-              >
-                إعدادات ربط Supabase ⚙️
-              </button>
-              {isSupabaseConfigured() && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await forcePushAllToCloud();
-                    if (ok) {
-                      setCloudSyncNotice('تمت المزامنة بنجاح مع سحابة Supabase!');
-                      setTimeout(() => setCloudSyncNotice(null), 3500);
-                    }
-                  }}
-                  className="px-3 py-1 bg-white text-amber-900 rounded-lg text-xs font-black hover:bg-amber-100 transition-colors shadow-xs cursor-pointer"
-                >
-                  إعادة محاولة المزامنة 🔄
-                </button>
-              )}
-            </div>
-          </div>
-        ) : null}
 
         <Navbar
           currentView={currentView}
@@ -2028,6 +2122,7 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 onOpenAuth={() => handleOpenAuth('login')}
                 onOpenThemeCustomizer={() => setIsThemeCustomizerOpen(true)}
+                onOpenHomeVisualEditor={() => setIsHomeVisualEditorOpen(true)}
                 onActiveTabChange={(tab) => setAdminRequestedTab(tab)}
               />
             )}
@@ -2180,7 +2275,7 @@ export default function App() {
         )}
       </main>
       <footer className="mt-auto border-t border-neutral-200 bg-[#F3F4F6] text-[#151515] transition-colors duration-200 dark:border-neutral-800 dark:bg-[#121216] dark:text-neutral-200 theme-surface">
-        <div className="w-full px-4 py-12 sm:px-6 lg:px-8">
+        <div style={{ backgroundColor: '#ffffff' }} className="w-full px-4 py-12 sm:px-6 lg:px-8 bg-white">
           <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
             <div className="space-y-4 md:col-span-8">
               <button
@@ -2197,29 +2292,28 @@ export default function App() {
                   className="h-14 sm:h-16 w-auto max-w-full select-none object-contain opacity-100 filter-none brightness-100 saturate-100"
                 />
               </button>
-              <p className="max-w-lg text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
-                منصة المتفلسفة التعليمية لتقديم مادة الفلسفة والمنطق للصف الأول الثانوي تحت إشراف أ/ سوزان كريم فهمي، بتنظيم واضح يجمع بين فيديوهات الشرح ومذكرات المراجعة والامتحانات التفاعلية ومتابعة ولي الأمر.
-              </p>
 
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                 <a
                   href="https://www.facebook.com/profile.php?id=61594492453139"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 font-bold text-[#151515] transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700 dark:bg-[#18181D] dark:text-neutral-200 dark:hover:border-[#1769D2]"
+                  style={{ backgroundColor: '#1b48d5' }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-[#1b48d5] px-3 py-1.5 font-bold text-white transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700"
                   title="صفحة فيسبوك المتفلسفة"
                 >
-                  <Globe className="h-3.5 w-3.5 text-[#1769D2]" />
+                  <Globe className="h-3.5 w-3.5 text-white" />
                   <span>فيسبوك: المتفلسفة</span>
                 </a>
                 <a
                   href="https://www.facebook.com/share/g/1KcP6KBSRC/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 font-bold text-[#151515] transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700 dark:bg-[#18181D] dark:text-neutral-200 dark:hover:border-[#1769D2]"
+                  style={{ backgroundColor: '#ff0000' }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-[#ff0000] px-3 py-1.5 font-bold text-white transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700"
                   title="جروب طلاب المتفلسفة"
                 >
-                  <Globe className="h-3.5 w-3.5 text-[#1769D2]" />
+                  <Globe className="h-3.5 w-3.5 text-white" />
                   <span>جروب الطلاب</span>
                 </a>
                 <a
@@ -2248,18 +2342,6 @@ export default function App() {
             <div className="space-y-3 text-sm md:col-span-4">
               <p className="font-display font-bold text-[#151515] dark:text-white">أقسام المنصة</p>
               <div className="flex flex-col items-start gap-2.5 text-neutral-600 dark:text-neutral-400">
-                {!isAdminUser && !isTeacherUser && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentView('home');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                  >
-                    الصفحة الرئيسية
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2289,8 +2371,6 @@ export default function App() {
           </div>
 
           <div className="mt-10 flex flex-col items-start justify-between gap-4 border-t border-neutral-200 pt-6 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400 sm:flex-row sm:items-center">
-            <p>© {new Date().getFullYear()} منصة المتفلسفة التعليمية. جميع الحقوق محفوظة.</p>
-
             <button
               type="button"
               onClick={() => setIsDeveloperFrameOpen(true)}

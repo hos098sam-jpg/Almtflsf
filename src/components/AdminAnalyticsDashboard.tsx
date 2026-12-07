@@ -14,9 +14,9 @@ import {
   Filter,
   GraduationCap,
   Calendar,
-  Zap,
   Activity,
-  FileText
+  FileText,
+  Award
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -32,6 +32,7 @@ import {
   Cell,
 } from 'recharts';
 import type { Course, Competition, User, StudentExamSubmission } from '../types';
+import { isStudentCurrentlyOnline } from '../utils/studentStats';
 
 interface AdminAnalyticsDashboardProps {
   students: User[];
@@ -80,6 +81,7 @@ const CustomAnalyticsTooltip: React.FC<any> = ({ active, payload, label }) => {
 export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = ({
   students,
   courses,
+  submissions = [],
   onNavigateTab,
 }) => {
   const [gradeFilter, setGradeFilter] = useState<string>('all');
@@ -100,6 +102,20 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
   const totalTeachers = useMemo(() => {
     return students.filter((s) => s.role === 'teacher').length;
   }, [students]);
+
+  const onlineStudentsCount = useMemo(() => {
+    return registeredStudents.filter((s) => isStudentCurrentlyOnline(s)).length;
+  }, [registeredStudents]);
+
+  const submissionsStats = useMemo(() => {
+    const list = Array.isArray(submissions) ? submissions : [];
+    const total = list.length;
+    const graded = list.filter((s) => s.status === 'graded').length;
+    const underReview = list.filter((s) => s.status === 'under_review').length;
+    const totalPct = list.reduce((sum, s) => sum + (Number(s.percentage) || 0), 0);
+    const avgScore = total > 0 ? Math.round(totalPct / total) : 0;
+    return { total, graded, underReview, avgScore };
+  }, [submissions]);
 
   // Students by Grade
   const gradeDistribution = useMemo(() => {
@@ -247,7 +263,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       {/* ========================================================================= */}
       {/* PRIMARY KPI CARDS */}
       {/* ========================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* KPI 1: عدد الطلاب المسجلين */}
         <div className="bg-white border-2 border-indigo-100 hover:border-indigo-300 rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
           <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-50 rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
@@ -279,10 +295,13 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   {activeStudents.length.toLocaleString('ar-EG')}
                 </div>
               </div>
-              <div className="bg-amber-50/80 p-2.5 rounded-xl border border-amber-100">
-                <div className="text-[10px] font-bold text-amber-800">قيد المراجعة</div>
-                <div className="text-base font-black text-amber-700 font-mono mt-0.5">
-                  {pendingStudents.length.toLocaleString('ar-EG')}
+              <div className="bg-sky-50/80 p-2.5 rounded-xl border border-sky-100">
+                <div className="text-[10px] font-bold text-sky-800 flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>متصل الآن أونلاين</span>
+                </div>
+                <div className="text-base font-black text-sky-700 font-mono mt-0.5">
+                  {onlineStudentsCount.toLocaleString('ar-EG')}
                 </div>
               </div>
             </div>
@@ -308,14 +327,14 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 {activeCourses.length.toLocaleString('ar-EG')}
               </div>
               <h3 className="text-sm font-black text-slate-700 mt-1">
-                إجمالي الكورسات المفعلة (المنشورة)
+                إجمالي الكورسات المفعلة
               </h3>
             </div>
 
             {/* Sub-breakdown */}
             <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
               <div className="bg-indigo-50/80 p-2.5 rounded-xl border border-indigo-100">
-                <div className="text-[10px] font-bold text-indigo-800">كورسات مجانية / اشتراك</div>
+                <div className="text-[10px] font-bold text-indigo-800">مجانية / باشتراك</div>
                 <div className="text-base font-black text-indigo-700 font-mono mt-0.5">
                   {freeCourses.length} / {paidCourses.length}
                 </div>
@@ -330,6 +349,46 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
           </div>
         </div>
 
+        {/* KPI 3: تسليمات وتقارير الامتحانات */}
+        <div className="bg-white border-2 border-purple-100 hover:border-purple-300 rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-purple-50 rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
+
+          <div className="relative z-10 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-600 flex items-center justify-center font-black">
+                <Award className="w-6 h-6" />
+              </div>
+              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                تقارير الامتحانات
+              </span>
+            </div>
+
+            <div>
+              <div className="text-3xl sm:text-4xl font-black text-slate-900 font-mono tracking-tight">
+                {submissionsStats.total.toLocaleString('ar-EG')}
+              </div>
+              <h3 className="text-sm font-black text-slate-700 mt-1">
+                إجمالي تسليمات الاختبارات
+              </h3>
+            </div>
+
+            {/* Sub-breakdown */}
+            <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+              <div className="bg-emerald-50/80 p-2.5 rounded-xl border border-emerald-100">
+                <div className="text-[10px] font-bold text-emerald-800">تم التصحيح والاعتماد</div>
+                <div className="text-base font-black text-emerald-700 font-mono mt-0.5">
+                  {submissionsStats.graded.toLocaleString('ar-EG')}
+                </div>
+              </div>
+              <div className="bg-amber-50/80 p-2.5 rounded-xl border border-amber-100">
+                <div className="text-[10px] font-bold text-amber-800">متوسط الدرجات</div>
+                <div className="text-base font-black text-amber-700 font-mono mt-0.5">
+                  {submissionsStats.avgScore}%
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ========================================================================= */}

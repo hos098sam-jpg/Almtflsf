@@ -3,40 +3,161 @@ import { createClient } from '@supabase/supabase-js';
 async function verifyAuthUser(request, supabase) {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { user: null, error: 'غير مصرح: رمز المصادقة مفقود. يرجى تسجيل الدخول أولاً.' };
+    return { user: null, token: '', error: 'غير مصرح: رمز المصادقة مفقود. يرجى تسجيل الدخول أولاً.' };
   }
   const token = authHeader.replace('Bearer ', '').trim();
   const { data: { user }, error } = await supabase.auth.getUser(token);
   if (error || !user) {
-    return { user: null, error: 'جلسة تسجيل الدخول منتهية أو غير صالحة.' };
+    return { user: null, token: '', error: 'جلسة تسجيل الدخول منتهية أو غير صالحة.' };
   }
-  return { user, error: null };
+  return { user, token, error: null };
+}
+
+function createUserScopedSupabase(sbUrl, sbAnonKey, token) {
+  if (!token) return null;
+  return createClient(sbUrl, sbAnonKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  });
+}
+
+function normalizePlatformUserRow(row) {
+  if (!row) return null;
+  const profile = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
+  const colEnrolled = Array.isArray(row.enrolled_course_ids) ? row.enrolled_course_ids.filter(Boolean) : null;
+  const profEnrolled = Array.isArray(profile.enrolledCourseIds) ? profile.enrolledCourseIds.filter(Boolean) : [];
+  let enrolledCourseIds = [];
+  if (colEnrolled && colEnrolled.length > 0) {
+    enrolledCourseIds = Array.from(new Set(colEnrolled));
+  } else if (!profile._enrolledSynced && profEnrolled.length > 0) {
+    enrolledCourseIds = Array.from(new Set(profEnrolled));
+  } else if (colEnrolled) {
+    enrolledCourseIds = colEnrolled;
+  } else {
+    enrolledCourseIds = profEnrolled;
+  }
+  const walletBalance =
+    typeof row.wallet_balance === 'number'
+      ? row.wallet_balance
+      : Number(row.wallet_balance ?? profile.walletBalance ?? 0) || 0;
+  const merged = {
+    ...profile,
+    id: row.id || profile.id,
+    uid: row.auth_uid || profile.uid || row.id,
+    email: row.email || profile.email || '',
+    phone: row.phone || profile.phone || '',
+    name: row.name || profile.name || 'مستخدم المنصة',
+    role: row.role || profile.role || 'student',
+    status: row.status || profile.status || 'active',
+    walletBalance,
+    enrolledCourseIds,
+    platform: 'al_motafalsifa',
+  };
+  delete merged.password;
+  return merged;
+}
+
+async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone }) {
+  const tryQueries = [];
+  if (id) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('id', String(id)).maybeSingle());
+  if (authUid) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('auth_uid', String(authUid)).maybeSingle());
+  if (id && id !== authUid) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('auth_uid', String(id)).maybeSingle());
+  if (email) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').ilike('email', String(email).trim()).maybeSingle());
+  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  if (cleanPhone.length >= 10) {
+    tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('phone', cleanPhone).maybeSingle());
+  }
+  for (const run of tryQueries) {
+    try {
+      const res = await run();
+      if (res && !res.error && res.data) return res.data;
+    } catch {}
+  }
+  return null;
+}
+
+function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
+  const cleanProfile = { ...(userObj || {}), _enrolledSynced: true };
+  delete cleanProfile.password;
+  const normalizedEnrolled = Array.from(
+    new Set(Array.isArray(userObj?.enrolledCourseIds) ? userObj.enrolledCourseIds.filter(Boolean) : [])
+  );
+  cleanProfile.enrolledCourseIds = normalizedEnrolled;
+  const rawRole = String(userObj?.role || existingRow?.role || 'student');
+  const dbRole = ['student', 'teacher', 'admin', 'assistant', 'parent'].includes(rawRole) ? rawRole : 'student';
+  const rawStatus = String(userObj?.status || existingRow?.status || 'active');
+  const dbStatus = rawStatus === 'pending' ? 'pending' : rawStatus === 'rejected' ? 'rejected' : 'active';
+  const cleanEmail = String(userObj?.email || existingRow?.email || '').trim().toLowerCase() || null;
+  const resolvedAuthUid = existingRow?.auth_uid || fallbackAuthUid || null;
+  return {
+    id: String(existingRow?.id || userObj?.id),
+    ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
+    email: cleanEmail,
+    phone: String(userObj?.phone || existingRow?.phone || '').trim() || null,
+    name: String(userObj?.name || existingRow?.name || ''),
+    role: dbRole,
+    status: dbStatus,
+    wallet_balance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
+    enrolled_course_ids: normalizedEnrolled,
+    profile_data: {
+      ...cleanProfile,
+      id: String(existingRow?.id || userObj?.id),
+      walletBalance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
+    },
+    updated_at: new Date().toISOString(),
+  };
 }
 
 async function isUserStaff(supabaseAdmin, authUid, email) {
   try {
-    const { data } = await supabaseAdmin
+    const byUid = await supabaseAdmin
       .from('platform_users')
       .select('role, status')
       .eq('auth_uid', authUid)
       .maybeSingle();
 
-    if (data && data.status === 'active' && ['admin', 'teacher', 'assistant'].includes(data.role)) {
-      return { isStaff: true, role: data.role };
+    if (byUid.data && byUid.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byUid.data.role)) {
+      return { isStaff: true, role: byUid.data.role };
+    }
+
+    const byId = await supabaseAdmin
+      .from('platform_users')
+      .select('role, status')
+      .eq('id', authUid)
+      .maybeSingle();
+
+    if (byId.data && byId.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byId.data.role)) {
+      return { isStaff: true, role: byId.data.role };
+    }
+
+    if (email) {
+      const byEmail = await supabaseAdmin
+        .from('platform_users')
+        .select('role, status')
+        .ilike('email', String(email).trim())
+        .maybeSingle();
+
+      if (byEmail.data && byEmail.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byEmail.data.role)) {
+        return { isStaff: true, role: byEmail.data.role };
+      }
     }
   } catch {}
 
-  // Staff access must come only from the active platform_users record.
-  // Email-based fallbacks are deliberately not accepted by privileged APIs.
   return { isStaff: false, role: 'student' };
 }
 
-async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId) {
+async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId, email) {
   const courseRes = await supabaseAdmin.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
   if (courseRes.error || !courseRes.data) return { ok: false, status: 404, error: 'الكورس غير موجود.' };
   if (role === 'admin') return { ok: true, courseData: courseRes.data.catalog_data || {} };
 
-  const staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').eq('auth_uid', authUid).maybeSingle();
+  let staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').eq('auth_uid', authUid).maybeSingle();
+  if (!staffRes.data && email) {
+    staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').ilike('email', String(email).trim()).maybeSingle();
+  }
   const courseData = courseRes.data.catalog_data || {};
   const ownerId = String(courseData.instructorId || courseData.teacherId || courseData.instructor_id || '');
   const allowedIds = [authUid, staffRes.data?.id].filter(Boolean).map(String);
@@ -64,7 +185,7 @@ export const onRequest = async (context) => {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-session-token, x-device-fingerprint',
   };
 
   if (request.method === 'OPTIONS') {
@@ -172,6 +293,95 @@ export const onRequest = async (context) => {
     if (error || !user) return { user: null, error };
     return { user, error: null };
   };
+  const extractMuxPlaybackIdFromString = (val) => {
+    const match = String(val || '').match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+    return match && match[1] ? match[1] : '';
+  };
+  const resolveAssetIdFromPlaybackId = async (playbackId) => {
+    const cleanId = String(playbackId || '').trim();
+    if (!cleanId) return null;
+    try {
+      const res = await fetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
+        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      });
+      if (!res.ok) return null;
+      const payload = await res.json().catch(() => ({}));
+      if (payload?.data?.object?.type === 'asset' && payload?.data?.object?.id) {
+        return String(payload.data.object.id);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+  const ensurePublicPlaybackForPlaybackId = async (playbackId) => {
+    const cleanId = String(playbackId || '').trim();
+    const fallback = {
+      playbackId: cleanId,
+      playbackUrl: cleanId ? `https://stream.mux.com/${cleanId}.m3u8` : '',
+      assetId: null,
+    };
+    if (!cleanId || !env.MUX_TOKEN_ID || !env.MUX_TOKEN_SECRET) return fallback;
+    try {
+      const pbRes = await fetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
+        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      });
+      if (!pbRes.ok) return fallback;
+      const pbData = await pbRes.json().catch(() => ({}));
+      const policy = pbData?.data?.policy;
+      const assetId = pbData?.data?.object?.type === 'asset' ? pbData?.data?.object?.id : null;
+      if (policy === 'public') {
+        return { playbackId: cleanId, playbackUrl: `https://stream.mux.com/${cleanId}.m3u8`, assetId };
+      }
+      if (!assetId) return fallback;
+      const assetRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId), {
+        headers: { Authorization: muxAuth(), Accept: 'application/json' },
+      });
+      const assetData = await assetRes.json().catch(() => ({}));
+      const existingPublic = assetData?.data?.playback_ids?.find((p) => p.policy === 'public')?.id;
+      if (existingPublic) {
+        return { playbackId: existingPublic, playbackUrl: `https://stream.mux.com/${existingPublic}.m3u8`, assetId };
+      }
+      const addRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
+        method: 'POST',
+        headers: { Authorization: muxAuth(), 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ policy: 'public' }),
+      });
+      const addData = await addRes.json().catch(() => ({}));
+      const createdId = addRes.ok ? addData?.data?.id : null;
+      if (createdId) {
+        return { playbackId: createdId, playbackUrl: `https://stream.mux.com/${createdId}.m3u8`, assetId };
+      }
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const deleteMuxAssetByTarget = async ({ assetId, playbackId }) => {
+    let targetAssetId = String(assetId || '').trim();
+    if (!targetAssetId && playbackId) {
+      targetAssetId = (await resolveAssetIdFromPlaybackId(playbackId)) || '';
+    }
+    if (!targetAssetId) {
+      return { success: false, status: 404, error: 'تعذر تحديد معرف الفيديو على Mux.' };
+    }
+    const delRes = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(targetAssetId), {
+      method: 'DELETE',
+      headers: { Authorization: muxAuth(), Accept: 'application/json' },
+    });
+    if (delRes.status === 404) {
+      return { success: true, assetId: targetAssetId, alreadyDeleted: true };
+    }
+    if (!delRes.ok) {
+      const errJson = await delRes.json().catch(() => ({}));
+      return {
+        success: false,
+        status: delRes.status >= 400 ? delRes.status : 502,
+        error: errJson?.error?.messages?.[0] || 'فشل حذف الفيديو من حساب Mux.',
+      };
+    }
+    return { success: true, assetId: targetAssetId, alreadyDeleted: false };
+  };
 
   // Admin-only one-click setup: create the Mux signing key and store it encrypted server-side.
   if (path === '/api/mux/signing-key/create' && request.method === 'POST') {
@@ -234,7 +444,7 @@ export const onRequest = async (context) => {
       const body = await request.json();
       const courseId = String(body.courseId || '').trim();
       if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
       const courseData = managedCourse.courseData;
       const videoCount = (courseData.lessons || []).reduce((n, lesson) => n + (lesson.videos || []).length, 0);
@@ -265,7 +475,7 @@ export const onRequest = async (context) => {
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
     if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
     if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
       const response = await fetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]), { headers: { Authorization: muxAuth() } });
@@ -304,7 +514,7 @@ export const onRequest = async (context) => {
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
     if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId);
+    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
     if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
       const response = await fetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(muxAssetMatch[1]), { headers: { Authorization: muxAuth() } });
@@ -312,10 +522,60 @@ export const onRequest = async (context) => {
       if (!response.ok || !payload?.data) return muxJson({ success: false, error: 'الفيديو غير موجود.' }, 404);
       const asset = payload.data;
       if (muxPassthroughCourseId(asset.passthrough) !== courseId) return muxJson({ success: false, error: 'الفيديو لا يخص هذا الكورس.' }, 403);
-      const playbackId = asset.playback_ids?.find(p => p.policy === 'signed')?.id;
+      const playbackId =
+        asset.playback_ids?.find(p => p.policy === 'public')?.id ||
+        asset.playback_ids?.find(p => p.policy === 'signed')?.id ||
+        asset.playback_ids?.[0]?.id ||
+        null;
       return muxJson({ success: true, id: asset.id, status: asset.status, playbackId, playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null, duration: asset.duration || null });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر جلب بيانات الفيديو.' }, 500);
+    }
+  }
+  if (muxAssetMatch && request.method === 'DELETE') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح بحذف فيديوهات Mux.' }, 403);
+    const courseId = url.searchParams.get('courseId') || '';
+    if (courseId) {
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+      if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
+    } else if (staff.role !== 'admin') {
+      return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+    }
+    try {
+      const result = await deleteMuxAssetByTarget({ assetId: muxAssetMatch[1] });
+      if (!result.success) return muxJson({ success: false, error: result.error }, result.status || 502);
+      return muxJson(result);
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حذف الفيديو من حساب Mux.' }, 500);
+    }
+  }
+  if (muxPath === '/api/mux/delete' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح بحذف فيديوهات Mux.' }, 403);
+    try {
+      const body = await request.json().catch(() => ({}));
+      const courseId = String(body.courseId || '').trim();
+      if (courseId) {
+        const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+        if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
+      } else if (staff.role !== 'admin') {
+        return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
+      }
+      const playbackId = String(body.playbackId || extractMuxPlaybackIdFromString(body.url) || '').trim();
+      const assetId = String(body.assetId || '').trim();
+      if (!assetId && !playbackId) {
+        return muxJson({ success: false, error: 'معرف الفيديو أو رابط Mux مطلوب.' }, 400);
+      }
+      const result = await deleteMuxAssetByTarget({ assetId, playbackId });
+      if (!result.success) return muxJson({ success: false, error: result.error }, result.status || 502);
+      return muxJson(result);
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حذف الفيديو من حساب Mux.' }, 500);
     }
   }
   if (muxPath === '/api/mux/playback-token' && request.method === 'GET') {
@@ -324,28 +584,52 @@ export const onRequest = async (context) => {
     const playbackId = url.searchParams.get('playbackId') || '';
     const courseId = url.searchParams.get('courseId') || '';
     if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
-    // Bind the requested playback ID to the requested course. Without this lookup,
-    // an enrolled student could pair their own courseId with another course's playbackId.
     const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
     if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
     const courseData = courseRes.data.catalog_data || {};
-    const playbackBelongsToCourse = (courseData.lessons || []).some((lesson) =>
-      (lesson.videos || []).some((video) =>
-        video.sourceType === 'mux' && video.muxPlaybackId === playbackId
-      )
-    );
+    const mediaRes = await serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle();
+    const mediaVideos = mediaRes.data?.media_payload?.videos || {};
+    const playbackBelongsToCourse =
+      (courseData.lessons || []).some((lesson) =>
+        (lesson.videos || []).some((video) => {
+          const mv = video?.id ? mediaVideos[video.id] : null;
+          return (
+            video.muxPlaybackId === playbackId ||
+            mv?.muxPlaybackId === playbackId ||
+            (typeof video.url === 'string' && video.url.includes(playbackId)) ||
+            (typeof mv?.url === 'string' && mv.url.includes(playbackId))
+          );
+        })
+      ) ||
+      Object.values(mediaVideos).some((mv) =>
+        mv?.muxPlaybackId === playbackId || (typeof mv?.url === 'string' && mv.url.includes(playbackId))
+      );
     if (!playbackBelongsToCourse) return muxJson({ success: false, error: 'الفيديو غير مرتبط بهذا الكورس.' }, 403);
     const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
-    if (!staff.isStaff) {
-      const profile = await serverSupabase.from('platform_users').select('profile_data').eq('auth_uid', auth.user.id).maybeSingle();
+    const isFreeCourse = Number(courseData.price || 0) === 0;
+    if (!staff.isStaff && !isFreeCourse) {
+      let profile = await serverSupabase.from('platform_users').select('profile_data').eq('auth_uid', auth.user.id).maybeSingle();
+      if (!profile.data) {
+        profile = await serverSupabase.from('platform_users').select('profile_data').eq('id', auth.user.id).maybeSingle();
+      }
+      if (!profile.data && auth.user.email) {
+        profile = await serverSupabase.from('platform_users').select('profile_data').ilike('email', String(auth.user.email).trim()).maybeSingle();
+      }
       const enrolled = profile.data?.profile_data?.enrolledCourseIds || [];
       if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
     }
     try {
       const signingKey = await loadMuxSigningKey();
-      // Public playback fallback: course membership is still checked above.
-      // The Mux URL itself is not private and can be shared outside the platform.
-      if (!signingKey) return muxJson({ success: true, publicPlayback: true, expiresIn: null });
+      if (!signingKey) {
+        const publicPlayback = await ensurePublicPlaybackForPlaybackId(playbackId);
+        return muxJson({
+          success: true,
+          publicPlayback: true,
+          playbackId: publicPlayback.playbackId || playbackId,
+          playbackUrl: publicPlayback.playbackUrl || `https://stream.mux.com/${playbackId}.m3u8`,
+          expiresIn: null,
+        });
+      }
       const keyId = signingKey.keyId;
       const pem = signingKey.privateKey;
       const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -354,7 +638,6 @@ export const onRequest = async (context) => {
       const now = Math.floor(Date.now() / 1000);
       const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 3600, iat: now })));
       const unsigned = header + '.' + payload;
-      // Mux returns private_key as base64-encoded PEM; also accept raw PEM.
       let pemText = String(pem).trim();
       if (!pemText.includes('-----BEGIN')) {
         try { pemText = atob(pemText); } catch {}
@@ -392,50 +675,111 @@ export const onRequest = async (context) => {
       const examsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
 
       let usersList = [];
+      let enrolledCourseIds = [];
       if (staffCheck.isStaff) {
         const usersRes = await serverSupabase.from('platform_users').select('*');
         if (!usersRes.error && usersRes.data) {
-          usersList = usersRes.data.map((r) => r.profile_data || r);
+          usersList = usersRes.data.map(normalizePlatformUserRow).filter(Boolean);
         }
       } else if (callerUser) {
-        const ownRes = await serverSupabase.from('platform_users').select('*').eq('auth_uid', callerUser.id).maybeSingle();
-        if (ownRes.data) {
-          usersList = [ownRes.data.profile_data || ownRes.data];
+        const ownRow = await findPlatformUserRow(serverSupabase, {
+          id: callerUser.id,
+          authUid: callerUser.id,
+          email: callerUser.email,
+        });
+        if (ownRow) {
+          const ownProfile = normalizePlatformUserRow(ownRow);
+          if (ownProfile) {
+            usersList = [ownProfile];
+            enrolledCourseIds = Array.isArray(ownProfile.enrolledCourseIds) ? ownProfile.enrolledCourseIds : [];
+          }
         }
       }
 
-      // Sanitize courses for catalog (strip exam answers and correct options if not staff)
+      const mediaMap = new Map();
+      if (staffCheck.isStaff || callerUser) {
+        const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+        if (!mediaRes.error && Array.isArray(mediaRes.data)) {
+          for (const row of mediaRes.data) {
+            if (row?.course_id && row?.media_payload) {
+              mediaMap.set(row.course_id, row.media_payload);
+            }
+          }
+        }
+      }
+
+      // Hydrate courses for staff or enrolled/free courses, and strip exam answers/urls for unauthorized students
       const rawCourses = coursesRes.data?.map((r) => r.catalog_data || r) || [];
-      const safeCourses = staffCheck.isStaff ? rawCourses : rawCourses.map((course) => ({
-        ...course,
-        lessons: (course.lessons || []).map((l) => ({
-          ...l,
-          videos: (l.videos || []).map((v) => ({
-            ...v,
-            url: '',
-            vcdnHlsUrl: '',
-            vcdnEmbedUrl: '',
-            quiz: v.quiz ? {
-              ...v.quiz,
-              questions: (v.quiz.questions || []).map((q) => ({
+      const hydratedCourses = rawCourses.map((course) => {
+        const media = mediaMap.get(course.id);
+        const canAccessCourseMedia =
+          staffCheck.isStaff ||
+          Number(course.price || 0) === 0 ||
+          enrolledCourseIds.includes(course.id);
+        if (!media || !canAccessCourseMedia) return course;
+        return {
+          ...course,
+          lessons: (course.lessons || []).map((l) => ({
+            ...l,
+            videos: (l.videos || []).map((v) => {
+              const mv = v?.id ? media.videos?.[v.id] : null;
+              const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId;
+              const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
+              return {
+                ...v,
+                ...(sourceType ? { sourceType } : {}),
+                ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
+                url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
+                ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
+                ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
+                ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+              };
+            }),
+            pdfs: (l.pdfs || []).map((p) => {
+              const mp = p?.id ? media.pdfs?.[p.id] : null;
+              return mp?.fileUrl ? { ...p, fileUrl: mp.fileUrl } : p;
+            }),
+          })),
+        };
+      });
+
+      const safeCourses = staffCheck.isStaff ? hydratedCourses : hydratedCourses.map((course) => {
+        const canAccessCourseMedia =
+          Number(course.price || 0) === 0 ||
+          enrolledCourseIds.includes(course.id);
+        return {
+          ...course,
+          lessons: (course.lessons || []).map((l) => ({
+            ...l,
+            videos: (l.videos || []).map((v) => ({
+              ...v,
+              url: canAccessCourseMedia ? (v.url || '') : '',
+              vcdnHlsUrl: canAccessCourseMedia ? (v.vcdnHlsUrl || '') : '',
+              vcdnEmbedUrl: canAccessCourseMedia ? (v.vcdnEmbedUrl || '') : '',
+              quiz: v.quiz ? {
+                ...v.quiz,
+                questions: (v.quiz.questions || []).map((q) => ({
+                  ...q,
+                  correctOptionIndex: undefined,
+                  modelAnswer: '',
+                  modelAnswerImage: '',
+                })),
+              } : undefined,
+            })),
+            exams: (l.exams || []).map((ex) => ({
+              ...ex,
+              questions: (ex.questions || []).map((q) => ({
                 ...q,
                 correctOptionIndex: undefined,
                 modelAnswer: '',
                 modelAnswerImage: '',
               })),
-            } : undefined,
-          })),
-          exams: (l.exams || []).map((ex) => ({
-            ...ex,
-            questions: (ex.questions || []).map((q) => ({
-              ...q,
-              correctOptionIndex: undefined,
-              modelAnswer: '',
-              modelAnswerImage: '',
             })),
           })),
-        })),
-      }));
+        };
+      });
 
       return new Response(JSON.stringify({
         success: true,
@@ -454,8 +798,8 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 4. Users Save Endpoint (Staff Only or Self Profile Update with strict role/balance isolation)
-  if (path.includes('/api/users/save') || path === '/api/users/save') {
+  // 4. Users Save Endpoint (Supports bulk array for staff + strict single-user self update)
+  if (path === '/api/users/save' || path === '/api/users/save-single') {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
     }
@@ -466,46 +810,90 @@ export const onRequest = async (context) => {
 
     try {
       const body = await request.json();
-      const targetUser = body.user || (Array.isArray(body.users) ? body.users[0] : null);
-      if (!targetUser) {
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const incomingList = Array.isArray(body.users)
+        ? body.users
+        : body.user
+        ? [body.user]
+        : [];
+
+      if (incomingList.length === 0) {
         return new Response(JSON.stringify({ error: 'بيانات المستخدم مطلوبة' }), { status: 400, headers: corsHeaders });
       }
 
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-      if (!staffCheck.isStaff && targetUser.id !== user.id) {
-        return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدم آخر.' }), { status: 403, headers: corsHeaders });
+      if (!staffCheck.isStaff) {
+        if (incomingList.length > 1) {
+          return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدمين آخرين.' }), { status: 403, headers: corsHeaders });
+        }
+        const targetUser = incomingList[0];
+        const existingRow = await findPlatformUserRow(serverSupabase, {
+          id: targetUser.id,
+          authUid: user.id,
+          email: user.email,
+        });
+        const ownsRecord =
+          targetUser.id === user.id ||
+          existingRow?.auth_uid === user.id ||
+          (existingRow?.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
+        if (!ownsRecord) {
+          return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدم آخر.' }), { status: 403, headers: corsHeaders });
+        }
+
+        const prevRecord = existingRow ? normalizePlatformUserRow(existingRow) : null;
+        const safeUserData = {
+          ...targetUser,
+          id: existingRow?.id || user.id,
+          role: prevRecord?.role || 'student',
+          isAssistant: prevRecord?.isAssistant,
+          assistantSpecialty: prevRecord?.assistantSpecialty,
+          walletBalance: prevRecord?.walletBalance ?? 0,
+          enrolledCourseIds: prevRecord?.enrolledCourseIds || [],
+        };
+        const dbRecord = buildPlatformUserDbRecord(safeUserData, existingRow, user.id);
+        const upsertRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+        if (upsertRes.error) {
+          return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
+        }
+        return new Response(JSON.stringify({ success: true, user: dbRecord.profile_data }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
       }
 
-      let finalUserData = { ...targetUser };
-      if (!staffCheck.isStaff) {
-        const existingRes = await serverSupabase.from('platform_users').select('*').eq('id', user.id).maybeSingle();
-        if (existingRes.data) {
-          const prevRecord = existingRes.data.profile_data || existingRes.data;
-          finalUserData.role = prevRecord.role || 'student';
-          finalUserData.walletBalance = prevRecord.walletBalance || 0;
-          finalUserData.enrolledCourseIds = prevRecord.enrolledCourseIds || [];
-        } else {
-          finalUserData.role = 'student';
-          finalUserData.walletBalance = 0;
-          finalUserData.enrolledCourseIds = [];
+      // Staff batch / single save: preserve existing auth_uid per row and sync both enrolled_course_ids and wallet_balance
+      const existingAllRes = await serverSupabase.from('platform_users').select('id, auth_uid, email, role, status, wallet_balance, enrolled_course_ids, profile_data');
+      const existingById = new Map();
+      const existingByEmail = new Map();
+      if (Array.isArray(existingAllRes.data)) {
+        for (const r of existingAllRes.data) {
+          if (r?.id) existingById.set(String(r.id), r);
+          if (r?.email) existingByEmail.set(String(r.email).trim().toLowerCase(), r);
         }
       }
 
-      const upsertRes = await serverSupabase.from('platform_users').upsert({
-        id: finalUserData.id,
-        auth_uid: user.id,
-        email: finalUserData.email || user.email,
-        phone: finalUserData.phone || '',
-        role: finalUserData.role,
-        profile_data: finalUserData,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
-
-      if (upsertRes.error) {
-        return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
+      const recordsToUpsert = [];
+      for (const u of incomingList) {
+        if (!u || !u.id) continue;
+        const cleanEmail = String(u.email || '').trim().toLowerCase();
+        const existingRow = existingById.get(String(u.id)) || (cleanEmail ? existingByEmail.get(cleanEmail) : null) || null;
+        const sanitizedUser = { ...u };
+        if (staffCheck.role !== 'admin' && sanitizedUser.role === 'admin') {
+          sanitizedUser.role = existingRow?.role || 'student';
+        }
+        recordsToUpsert.push(buildPlatformUserDbRecord(sanitizedUser, existingRow, null));
       }
 
-      return new Response(JSON.stringify({ success: true, user: finalUserData }), {
+      if (recordsToUpsert.length > 0) {
+        const upsertRes = await serverSupabase.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
+        if (upsertRes.error) {
+          return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
+        }
+      }
+
+      return new Response(JSON.stringify({
+        success: true,
+        count: recordsToUpsert.length,
+        user: recordsToUpsert[0]?.profile_data || null,
+      }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     } catch (err) {
@@ -516,51 +904,214 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 5. Secure Course Subscription / Enrollment Endpoint (Uses authoritative PostgreSQL atomic RPC enroll_with_wallet)
+  // 4b. Course Enrollment Status Endpoint
+  const enrollStatusMatch = path.match(/^\/api\/courses\/([^/]+)\/enrollment-status$/);
+  if (enrollStatusMatch && request.method === 'GET') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const courseId = decodeURIComponent(enrollStatusMatch[1]);
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const requestedStudentId = url.searchParams.get('studentId') || user.id;
+      const requestedPhone = url.searchParams.get('studentPhone') || '';
+      const effectiveId = staffCheck.isStaff ? requestedStudentId : user.id;
+
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      const catalog = courseRes.data?.catalog_data || {};
+      const authoritativePrice = Math.max(0, Number(catalog.price || 0));
+
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: effectiveId,
+        authUid: staffCheck.isStaff ? undefined : user.id,
+        email: staffCheck.isStaff ? undefined : user.email,
+        phone: requestedPhone,
+      });
+      const normUser = normalizePlatformUserRow(row);
+      const isEnrolledInDb = Boolean(normUser && Array.isArray(normUser.enrolledCourseIds) && normUser.enrolledCourseIds.includes(courseId));
+      const walletBalance = normUser ? Number(normUser.walletBalance || 0) : null;
+
+      return new Response(JSON.stringify({
+        success: true,
+        courseId,
+        authoritativePrice,
+        isCourseFree: authoritativePrice === 0,
+        isEnrolledInDb,
+        walletBalance,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'فشل التحقق من حالة الاشتراك.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  // 5. Secure Course Subscription / Enrollment Endpoint (Wallet, Purchase Card, Free/100% Coupon)
   if (path.includes('/api/courses/subscribe-db') || path === '/api/courses/subscribe-db') {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
     }
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح: يرجى تسجيل الدخول لتفعيل الاشتراك.' }), { status: 401, headers: corsHeaders });
     }
 
     try {
       const body = await request.json();
-      const { courseId, studentId, method } = body;
+      const { courseId, studentId, studentPhone, method, couponCode, purchaseCardCode } = body;
       if (!courseId) {
         return new Response(JSON.stringify({ error: 'معرف الكورس مطلوب.' }), { status: 400, headers: corsHeaders });
       }
 
       const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const effectiveStudentId = studentId || user.id;
+      const existingRow = await findPlatformUserRow(serverSupabase, {
+        id: effectiveStudentId,
+        authUid: staffCheck.isStaff ? undefined : user.id,
+        email: staffCheck.isStaff ? undefined : user.email,
+        phone: studentPhone,
+      });
 
-      if (!staffCheck.isStaff && user.id !== effectiveStudentId) {
+      const isSelf =
+        user.id === effectiveStudentId ||
+        existingRow?.auth_uid === user.id ||
+        (existingRow?.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
+
+      if (!staffCheck.isStaff && !isSelf) {
         return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تفعيل اشتراك لحساب طالب آخر.' }), { status: 403, headers: corsHeaders });
       }
 
-      // If paying with wallet balance, invoke authoritative PostgreSQL RPC (atomic transaction & price lookup)
+      const userSupabase = createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase;
+
+      // Method A: Wallet balance (uses user-scoped client so auth.uid() works inside SECURITY DEFINER RPC)
       if (method === 'wallet_balance') {
-        const rpcRes = await serverSupabase.rpc('enroll_with_wallet', { p_course_id: courseId });
+        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey) {
+          await serverSupabase.from('platform_users').update({ auth_uid: user.id }).eq('id', existingRow.id);
+        }
+        const rpcRes = await userSupabase.rpc('enroll_with_wallet', { p_course_id: courseId });
         if (rpcRes.error || !rpcRes.data || !rpcRes.data.success) {
           return new Response(JSON.stringify({ error: rpcRes.error?.message || rpcRes.data?.error || 'فشل الاشتراك من رصيد المحفظة.' }), { status: 400, headers: corsHeaders });
         }
+        const updatedRow = await findPlatformUserRow(serverSupabase, {
+          id: existingRow?.id || effectiveStudentId,
+          authUid: user.id,
+          email: user.email,
+        });
+        const updatedUser = normalizePlatformUserRow(updatedRow);
         return new Response(JSON.stringify({
           success: true,
+          method: 'wallet_balance',
           newBalance: rpcRes.data.newBalance,
           enrolledCourseIds: rpcRes.data.enrolledCourseIds,
+          updatedUser,
           message: '🎉 تم خصم قيمة الكورس من رصيد المحفظة وتفعيل الكورس ذرياً بنجاح!',
         }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
 
-      // Default fallback for free courses or verified codes
-      const studentRes = await serverSupabase.from('platform_users').select('*').eq('id', effectiveStudentId).maybeSingle();
-      if (!studentRes.data) {
+      // Method B: Course purchase card / activation code
+      if (method === 'purchase_card') {
+        const cleanCardCode = String(purchaseCardCode || '').trim().toUpperCase();
+        if (!cleanCardCode) {
+          return new Response(JSON.stringify({ error: 'الرجاء إدخال كود كارت شراء الكورس أولاً.' }), { status: 400, headers: corsHeaders });
+        }
+        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey) {
+          await serverSupabase.from('platform_users').update({ auth_uid: user.id }).eq('id', existingRow.id);
+        }
+        const rpcRes = await userSupabase.rpc('redeem_course_access_code', {
+          p_code: cleanCardCode,
+          p_course_id: courseId,
+        });
+        if (!rpcRes.error && rpcRes.data?.success) {
+          const updatedRow = await findPlatformUserRow(serverSupabase, {
+            id: existingRow?.id || effectiveStudentId,
+            authUid: user.id,
+            email: user.email,
+          });
+          const updatedUser = normalizePlatformUserRow(updatedRow);
+          return new Response(JSON.stringify({
+            success: true,
+            method: 'purchase_card',
+            enrolledCourseIds: rpcRes.data.enrolledCourseIds,
+            updatedUser,
+            message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس في حسابك بنجاح!`,
+          }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+        }
+
+        // Fallback if codes live in access_codes table or platform_store (requires service role key for student writes)
+        if (sbServiceKey) {
+          const codeRes = await serverSupabase.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
+          if (codeRes.data) {
+            if (codeRes.data.is_used) {
+              return new Response(JSON.stringify({ error: 'هذا الكارت تم استخدامه وتفعيله مسبقاً.' }), { status: 400, headers: corsHeaders });
+            }
+            if (codeRes.data.course_id && codeRes.data.course_id !== '*' && codeRes.data.course_id !== courseId) {
+              return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
+            }
+            if (!existingRow) {
+              return new Response(JSON.stringify({ error: 'حساب الطالب غير موجود في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
+            }
+            const normUser = normalizePlatformUserRow(existingRow);
+            const enrolled = Array.from(new Set([...(normUser.enrolledCourseIds || []), courseId]));
+            normUser.enrolledCourseIds = enrolled;
+            normUser.updatedAt = new Date().toISOString();
+
+            await serverSupabase.from('access_codes').update({
+              is_used: true,
+              used_by: normUser.id,
+              payload: { ...(codeRes.data.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedAt: new Date().toISOString() },
+              updated_at: new Date().toISOString(),
+            }).eq('code', codeRes.data.code);
+
+            const dbRecord = buildPlatformUserDbRecord(normUser, existingRow, isSelf ? user.id : null);
+            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+
+            return new Response(JSON.stringify({
+              success: true,
+              method: 'purchase_card',
+              enrolledCourseIds: enrolled,
+              updatedUser: dbRecord.profile_data,
+              message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس فوراً!`,
+            }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+          }
+        }
+
+        return new Response(JSON.stringify({
+          error: rpcRes.data?.error || rpcRes.error?.message || 'كود كارت شراء الكورس غير صحيح أو تم استخدامه مسبقاً.',
+        }), { status: 400, headers: corsHeaders });
+      }
+
+      // Method C: Free course or validated 100% coupon
+      if (!existingRow) {
         return new Response(JSON.stringify({ error: 'حساب الطالب غير موجود في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
       }
 
-      const studentRecord = studentRes.data.profile_data || studentRes.data;
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      const courseCatalog = courseRes.data?.catalog_data || {};
+      let serverFinalAmount = Math.max(0, Number(courseCatalog.price || 0));
+
+      if (couponCode && String(couponCode).trim()) {
+        const cleanCoupon = String(couponCode).trim().toUpperCase();
+        const couponsStoreRes = await serverSupabase.from('platform_store').select('data').eq('key', 'coupons').maybeSingle();
+        const couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
+        const matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
+        if (matchedCoupon) {
+          if (matchedCoupon.discountType === 'percentage') {
+            serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
+          } else {
+            serverFinalAmount = Math.max(0, serverFinalAmount - Number(matchedCoupon.discountValue || 0));
+          }
+        }
+      }
+
+      if (serverFinalAmount > 0 && !staffCheck.isStaff) {
+        return new Response(JSON.stringify({
+          error: `لا يمكن فتح الكورس مجاناً لأن المبلغ المطلوب هو ${serverFinalAmount} ج.م.`,
+        }), { status: 403, headers: corsHeaders });
+      }
+
+      const studentRecord = normalizePlatformUserRow(existingRow);
       const currentEnrolled = studentRecord.enrolledCourseIds || [];
 
       if (currentEnrolled.includes(courseId)) {
@@ -574,18 +1125,18 @@ export const onRequest = async (context) => {
 
       const enrolled = Array.from(new Set([...currentEnrolled, courseId]));
       studentRecord.enrolledCourseIds = enrolled;
+      studentRecord.updatedAt = new Date().toISOString();
 
-      await serverSupabase.from('platform_users').upsert({
-        id: effectiveStudentId,
-        auth_uid: user.id,
-        profile_data: studentRecord,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
+      const dbRecord = buildPlatformUserDbRecord(studentRecord, existingRow, isSelf ? user.id : null);
+      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      if (saveRes.error) {
+        return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
+      }
 
       return new Response(JSON.stringify({
         success: true,
         enrolledCourseIds: enrolled,
-        updatedUser: studentRecord,
+        updatedUser: dbRecord.profile_data,
         message: '🎉 تم تفعيل الاشتراك في الكورس بنجاح عبر سحابة Supabase وفتح المحتوى!',
       }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -595,6 +1146,299 @@ export const onRequest = async (context) => {
         status: 500,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
+    }
+  }
+
+  // 6. Single-Device Session & Live Online Status Endpoints
+  if (path === '/api/auth/register-session' && request.method === 'POST') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const body = await request.json();
+      const { userId, phone, activeSessionId, current_session_token, deviceFingerprint } = body || {};
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const existingRow = await findPlatformUserRow(serverSupabase, {
+        id: userId || user.id,
+        authUid: user.id,
+        email: user.email,
+        phone,
+      });
+      const ownsRow = !existingRow || existingRow.id === user.id || existingRow.auth_uid === user.id ||
+        (existingRow.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
+      if (!staffCheck.isStaff && !ownsRow) {
+        return new Response(JSON.stringify({ error: 'غير مصرح بتعديل جلسة مستخدم آخر.' }), { status: 403, headers: corsHeaders });
+      }
+      const nextToken = String(current_session_token || activeSessionId || '').trim() || crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      if (existingRow) {
+        const norm = normalizePlatformUserRow(existingRow);
+        const updatedProfile = {
+          ...norm,
+          current_session_token: nextToken,
+          activeSessionId: nextToken,
+          ...(deviceFingerprint ? { device_fingerprint: String(deviceFingerprint).trim() } : {}),
+          isOnline: true,
+          lastLoginAt: nowIso,
+          lastActiveAt: nowIso,
+          lastSeenAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const dbRecord = buildPlatformUserDbRecord(updatedProfile, existingRow, user.id);
+        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        activeSessionId: nextToken,
+        current_session_token: nextToken,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'Failed to register session' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  const checkSessionMatch = path.match(/^\/api\/auth\/check-session\/([^/]+)$/);
+  if (checkSessionMatch && request.method === 'GET') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const paramUserId = decodeURIComponent(checkSessionMatch[1]);
+      const clientSessionId = String(request.headers.get('x-session-token') || url.searchParams.get('sessionId') || '').trim();
+      const claimedRole = String(url.searchParams.get('role') || '').trim().toLowerCase();
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: paramUserId,
+        authUid: staffCheck.isStaff ? undefined : user.id,
+        email: staffCheck.isStaff ? url.searchParams.get('email') || undefined : user.email,
+        phone: url.searchParams.get('phone') || undefined,
+      });
+      if (!staffCheck.isStaff && row && row.id !== user.id && row.auth_uid !== user.id &&
+          !(row.email && user.email && row.email.toLowerCase() === user.email.toLowerCase())) {
+        return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+      }
+      const norm = normalizePlatformUserRow(row);
+      const actualRole = staffCheck.isStaff ? staffCheck.role : (norm?.role || 'student');
+      const activeSessionId = String(norm?.current_session_token || norm?.activeSessionId || '').trim() || null;
+      const isStudent = actualRole === 'student' && !staffCheck.isStaff;
+      const isStaffClaim = claimedRole === 'admin' || claimedRole === 'teacher' || claimedRole === 'assistant';
+      const roleTampered = isStaffClaim && !staffCheck.isStaff;
+      const tokenMismatch = isStudent && Boolean(activeSessionId && clientSessionId && activeSessionId !== clientSessionId);
+
+      if (tokenMismatch && !roleTampered) {
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'FORCE_LOGOUT',
+          forceLogout: true,
+          sessionKilled: true,
+          activeSessionId,
+          current_session_token: activeSessionId,
+          actualRole,
+          roleTampered: false,
+          error: 'تم تسجيل الدخول من جهاز آخر',
+          message: 'تم تسجيل الدخول من جهاز آخر',
+        }), { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+
+      return new Response(JSON.stringify({
+        success: true,
+        activeSessionId,
+        current_session_token: activeSessionId,
+        actualRole,
+        roleTampered,
+        sessionKilled: roleTampered,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'Failed to check session' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  if (path === '/api/auth/validate-session' && request.method === 'POST') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ valid: false, error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const clientToken = String(body.current_session_token || body.sessionId || request.headers.get('x-session-token') || '').trim();
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: body.userId || user.id,
+        authUid: staffCheck.isStaff ? undefined : user.id,
+        email: user.email,
+        phone: body.phone,
+      });
+      const norm = normalizePlatformUserRow(row);
+      const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
+      if (!staffCheck.isStaff && serverSession && clientToken && serverSession !== clientToken) {
+        return new Response(JSON.stringify({
+          valid: false,
+          sessionKilled: true,
+          forceLogout: true,
+          code: 'FORCE_LOGOUT',
+          error: 'تم تسجيل الدخول من جهاز آخر',
+          activeSessionId: serverSession,
+        }), { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      return new Response(JSON.stringify({
+        valid: true,
+        activeSessionId: serverSession || clientToken,
+        current_session_token: serverSession || clientToken,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ valid: false, error: err?.message }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  if (path === '/api/auth/heartbeat' && request.method === 'POST') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const clientToken = String(body.sessionToken || request.headers.get('x-session-token') || '').trim();
+      const nextOnline = body.isOnline !== false;
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: body.userId || user.id,
+        authUid: user.id,
+        email: user.email,
+      });
+      if (row) {
+        const norm = normalizePlatformUserRow(row);
+        const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
+        if (!staffCheck.isStaff && serverSession && clientToken && serverSession !== clientToken) {
+          return new Response(JSON.stringify({
+            success: false,
+            code: 'FORCE_LOGOUT',
+            forceLogout: true,
+            error: 'تم تسجيل الدخول من جهاز آخر',
+          }), { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+        }
+        const nowIso = new Date().toISOString();
+        const updatedProfile = {
+          ...norm,
+          isOnline: nextOnline,
+          lastSeenAt: nowIso,
+          ...(nextOnline ? { lastActiveAt: nowIso } : {}),
+        };
+        const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
+        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      }
+      return new Response(JSON.stringify({ success: true, isOnline: nextOnline }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'Heartbeat failed' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  if (path === '/api/auth/logout' && request.method === 'POST') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: body.userId || user.id,
+        authUid: user.id,
+        email: user.email,
+      });
+      if (row) {
+        const norm = normalizePlatformUserRow(row);
+        const nowIso = new Date().toISOString();
+        const updatedProfile = {
+          ...norm,
+          isOnline: false,
+          activeSessionId: '',
+          current_session_token: '',
+          lastSeenAt: nowIso,
+          lastLogoutAt: nowIso,
+        };
+        const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
+        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      }
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch {
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  // 7. Submissions Endpoints (Cloudflare Pages parity for Admin & Teacher reports)
+  if (path === '/api/submissions' && request.method === 'GET') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const map = new Map();
+      const subRowsRes = staffCheck.isStaff
+        ? await serverSupabase.from('exam_submissions').select('*').order('created_at', { ascending: false }).limit(1000)
+        : await serverSupabase.from('exam_submissions').select('*').eq('student_id', user.id).order('created_at', { ascending: false });
+      if (Array.isArray(subRowsRes.data)) {
+        for (const r of subRowsRes.data) {
+          const item = { ...(r.payload || {}), id: r.id, submissionId: r.payload?.submissionId || r.id };
+          map.set(String(item.submissionId || item.id), item);
+        }
+      }
+      const storeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'submissions').maybeSingle();
+      const storeList = Array.isArray(storeRes.data?.data) ? storeRes.data.data : [];
+      for (const s of storeList) {
+        if (!s) continue;
+        if (!staffCheck.isStaff && s.studentId !== user.id) continue;
+        const sid = String(s.submissionId || s.id || '');
+        if (sid && !map.has(sid)) map.set(sid, s);
+      }
+      return new Response(JSON.stringify({ success: true, submissions: Array.from(map.values()) }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch {
+      return new Response(JSON.stringify({ success: true, submissions: [] }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  if (path === '/api/submissions/save' && request.method === 'POST') {
+    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      const body = await request.json().catch(() => ({}));
+      const incoming = Array.isArray(body.submissions) ? body.submissions : [];
+      const allowed = staffCheck.isStaff
+        ? incoming
+        : incoming.filter((s) => s && (s.studentId === user.id || !s.studentId));
+      if (allowed.length > 0) {
+        const rows = allowed
+          .filter((s) => s && (s.submissionId || s.id))
+          .map((s) => ({
+            id: String(s.submissionId || s.id),
+            student_id: String(s.studentId || user.id),
+            course_id: s.courseId || null,
+            exam_id: s.examId || null,
+            payload: s,
+          }));
+        if (rows.length > 0) {
+          await serverSupabase.from('exam_submissions').upsert(rows, { onConflict: 'id' });
+        }
+      }
+      return new Response(JSON.stringify({ success: true, count: allowed.length }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch {
+      return new Response(JSON.stringify({ error: 'فشل حفظ التسليمات.' }), { status: 500, headers: corsHeaders });
     }
   }
 

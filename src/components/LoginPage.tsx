@@ -220,7 +220,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   }
                 : {}),
               ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-            };
+              _freshServerSession: true,
+            } as any;
             // Also sign in Supabase Auth quietly when configured so cloud RLS & listeners stay active
             const sbSyncEmail = isSupervisor
               ? (sData.user.email || (isEmail ? cleanIdentifier.toLowerCase() : 'ho1029ssam@gmail.com'))
@@ -267,7 +268,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               current_session_token: newSessionId,
               activeSessionId: newSessionId,
               ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-            };
+              _freshServerSession: true,
+            } as any;
             saveCurrentUser(authedUser);
             onAuthSuccess(authedUser);
             return;
@@ -634,20 +636,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       <MessageCircle className="w-3 h-3" />
                       <span>نسيت كلمة المرور؟</span>
                     </button>
-                    {needsAdminBootstrap && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsBootstrapMode(true);
-                          setError(null);
-                          setSuccessMsg(null);
-                        }}
-                        className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1 font-extrabold cursor-pointer"
-                      >
-                        <KeyRound className="w-3 h-3" />
-                        <span>إعداد كلمة مرور المشرف العام لأول مرة</span>
-                      </button>
-                    )}
                   </div>
                 </form>
                 )

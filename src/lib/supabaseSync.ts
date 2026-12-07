@@ -138,6 +138,9 @@ interface ProtectedVideoMedia {
   vcdnHlsUrl?: string;
   vcdnEmbedUrl?: string;
   vcdnVideoId?: string;
+  sourceType?: string;
+  muxPlaybackId?: string;
+  muxAssetId?: string;
 }
 
 interface ProtectedPdfMedia {
@@ -196,6 +199,10 @@ export function splitCourseForSupabase(course: Course): {
 
   const catalogLessons: CourseLesson[] = (course.lessons || []).map((lesson) => {
     const cleanVideos: LessonVideo[] = (lesson.videos || []).map((v: any) => {
+      const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
+      const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+      const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || undefined;
+      const effectiveSourceType = muxPlaybackId ? 'mux' : v?.sourceType;
       if (v?.id) {
         mediaPayload.videos[v.id] = {
           ...(v.url ? { url: v.url } : {}),
@@ -203,11 +210,16 @@ export function splitCourseForSupabase(course: Course): {
           ...(v.vcdnHlsUrl ? { vcdnHlsUrl: v.vcdnHlsUrl } : {}),
           ...(v.vcdnEmbedUrl ? { vcdnEmbedUrl: v.vcdnEmbedUrl } : {}),
           ...(v.vcdnVideoId ? { vcdnVideoId: v.vcdnVideoId } : {}),
+          ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+          ...(muxPlaybackId ? { muxPlaybackId } : {}),
+          ...(v.muxAssetId ? { muxAssetId: v.muxAssetId } : {}),
         };
       }
       if (v?.quiz) collectExamKeys(v.quiz);
       return {
         ...v,
+        ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+        ...(muxPlaybackId ? { muxPlaybackId } : {}),
         url: '',
         originalUrl: undefined,
         vcdnHlsUrl: undefined,
@@ -261,7 +273,6 @@ export function hydrateCourseWithProtectedMedia(
   catalog: Course,
   media?: ProtectedCourseMediaPayload | null
 ): Course {
-  if (!media) return catalog;
 
   const hydrateExam = (exam: CourseExam): CourseExam => ({
     ...exam,
@@ -280,18 +291,21 @@ export function hydrateCourseWithProtectedMedia(
   const hydratedLessons: CourseLesson[] = (catalog.lessons || []).map((lesson) => ({
     ...lesson,
     videos: (lesson.videos || []).map((v: any) => {
-      const mv = media.videos?.[v.id];
+      const mv = media?.videos?.[v.id];
       const hydratedQuiz = v.quiz ? hydrateExam(v.quiz) : undefined;
-      if (!mv) {
-        return hydratedQuiz ? { ...v, quiz: hydratedQuiz } : v;
-      }
+      const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId;
+      const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
+      const fallbackMuxUrl = muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : '';
       return {
         ...v,
-        url: mv.url || v.url || '',
-        ...(mv.originalUrl ? { originalUrl: mv.originalUrl } : {}),
-        ...(mv.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
-        ...(mv.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
-        ...(mv.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+        ...(sourceType ? { sourceType } : {}),
+        ...(muxPlaybackId ? { muxPlaybackId } : {}),
+        ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
+        url: mv?.url || v.url || fallbackMuxUrl || '',
+        ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
+        ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
+        ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
+        ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
         ...(hydratedQuiz ? { quiz: hydratedQuiz } : {}),
       };
     }),
@@ -320,6 +334,17 @@ export function hydrateCourseWithProtectedMedia(
 function mapRowToUser(row: any): User | null {
   if (!row || !row.id) return null;
   const profile = (row.profile_data && typeof row.profile_data === 'object') ? row.profile_data : {};
+  const rowEnrolled = Array.isArray(row.enrolled_course_ids) ? row.enrolled_course_ids.filter(Boolean) : [];
+  const profileEnrolled = Array.isArray(profile.enrolledCourseIds) ? profile.enrolledCourseIds.filter(Boolean) : [];
+  const resolvedEnrolled =
+    rowEnrolled.length > 0
+      ? rowEnrolled
+      : !profile._enrolledSynced && profileEnrolled.length > 0
+      ? profileEnrolled
+      : rowEnrolled;
+  const rawStatus = row.status || profile.status || 'active';
+  const normalizedStatus = rawStatus === 'approved' ? 'active' : rawStatus;
+
   const merged: User = {
     ...profile,
     id: row.id,
@@ -328,16 +353,14 @@ function mapRowToUser(row: any): User | null {
     phone: row.phone || profile.phone || '',
     name: row.name || profile.name || 'مستخدم المنصة',
     role: row.role || profile.role || 'student',
-    status: row.status || profile.status || 'active',
+    status: normalizedStatus,
     walletBalance:
       typeof row.wallet_balance === 'number'
         ? row.wallet_balance
         : Number(row.wallet_balance ?? profile.walletBalance ?? 0) || 0,
-    enrolledCourseIds: Array.isArray(row.enrolled_course_ids)
-      ? row.enrolled_course_ids
-      : Array.isArray(profile.enrolledCourseIds)
-      ? profile.enrolledCourseIds
-      : [],
+    enrolledCourseIds: Array.from(new Set(resolvedEnrolled)),
+    updatedAt: profile.updatedAt || row.updated_at || undefined,
+    _enrolledSynced: true,
     registeredAt: profile.registeredAt || new Date().toISOString().split('T')[0],
     schoolYear: profile.schoolYear || 'الصف الأول الثانوي',
     parentPhone: profile.parentPhone || '',
@@ -348,8 +371,18 @@ function mapRowToUser(row: any): User | null {
 }
 
 function mapUserToRow(user: User, authUid?: string | null) {
-  const cleanProfile = { ...user };
+  const enrolled = Array.from(new Set((Array.isArray(user.enrolledCourseIds) ? user.enrolledCourseIds : []).filter(Boolean)));
+  const updatedAt = user.updatedAt || new Date().toISOString();
+  const cleanProfile = {
+    ...user,
+    enrolledCourseIds: enrolled,
+    updatedAt,
+    _enrolledSynced: true,
+  };
   delete (cleanProfile as any).password;
+  delete (cleanProfile as any)._freshServerSession;
+  const rawStatus = user.status || 'active';
+  const dbStatus = rawStatus === 'pending' ? 'pending' : rawStatus === 'rejected' ? 'rejected' : 'active';
   return {
     id: user.id,
     ...(authUid ? { auth_uid: authUid } : {}),
@@ -357,11 +390,11 @@ function mapUserToRow(user: User, authUid?: string | null) {
     phone: (user.phone || '').trim() || null,
     name: user.name || '',
     role: user.role || 'student',
-    status: user.status || 'active',
+    status: dbStatus,
     wallet_balance: Number(user.walletBalance || 0),
-    enrolled_course_ids: Array.isArray(user.enrolledCourseIds) ? user.enrolledCourseIds : [],
+    enrolled_course_ids: enrolled,
     profile_data: cleanProfile,
-    updated_at: new Date().toISOString(),
+    updated_at: updatedAt,
   };
 }
 
@@ -482,7 +515,14 @@ export async function supabaseLoginWithIdentifier(
         profile = synthesized;
       }
 
-      return { user: profile };
+      // Strip any previous device's session tokens so new login mints a fresh single-device token
+      const freshLoginProfile: User = {
+        ...profile,
+        current_session_token: '',
+        activeSessionId: '',
+      };
+
+      return { user: freshLoginProfile };
     } catch {}
   }
 
@@ -757,6 +797,57 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
     }
 
     if (catalogRows.length > 0) {
+      // Preserve existing non-empty protected media if a stripped course object is re-saved
+      const existingMediaMap = new Map<string, ProtectedCourseMediaPayload>();
+      try {
+        const { data: existingMediaRows } = await client
+          .from('protected_course_media')
+          .select('course_id, media_payload')
+          .in('course_id', Array.from(activeIds));
+        if (Array.isArray(existingMediaRows)) {
+          existingMediaRows.forEach((row: any) => {
+            if (row?.course_id && row?.media_payload) {
+              existingMediaMap.set(row.course_id, row.media_payload as ProtectedCourseMediaPayload);
+            }
+          });
+        }
+      } catch {}
+
+      const mergedMediaRows = mediaRows.map((row) => {
+        const prevPayload = existingMediaMap.get(row.course_id);
+        if (!prevPayload) return row;
+        const nextVideos: Record<string, ProtectedVideoMedia> = { ...(row.media_payload.videos || {}) };
+        for (const [vidId, vidMedia] of Object.entries(nextVideos)) {
+          const prevVid = prevPayload.videos?.[vidId];
+          if (prevVid) {
+            nextVideos[vidId] = {
+              ...prevVid,
+              ...vidMedia,
+              url: vidMedia.url || prevVid.url || '',
+              originalUrl: vidMedia.originalUrl || prevVid.originalUrl,
+              muxPlaybackId: vidMedia.muxPlaybackId || prevVid.muxPlaybackId,
+              muxAssetId: vidMedia.muxAssetId || prevVid.muxAssetId,
+              sourceType: vidMedia.muxPlaybackId || vidMedia.url ? vidMedia.sourceType : prevVid.sourceType,
+            };
+          }
+        }
+        const nextPdfs: Record<string, ProtectedPdfMedia> = { ...(row.media_payload.pdfs || {}) };
+        for (const [pdfId, pdfMedia] of Object.entries(nextPdfs)) {
+          const prevPdf = prevPayload.pdfs?.[pdfId];
+          if (prevPdf && !pdfMedia.fileUrl && prevPdf.fileUrl) {
+            nextPdfs[pdfId] = prevPdf;
+          }
+        }
+        return {
+          ...row,
+          media_payload: {
+            ...row.media_payload,
+            videos: nextVideos,
+            pdfs: nextPdfs,
+          },
+        };
+      });
+
       const { error: catErr } = await client.from('courses').upsert(catalogRows, { onConflict: 'id' });
       if (catErr) {
         setLastSupabaseError(
@@ -766,7 +857,7 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
         );
         return false;
       }
-      const { error: mediaErr } = await client.from('protected_course_media').upsert(mediaRows, { onConflict: 'course_id' });
+      const { error: mediaErr } = await client.from('protected_course_media').upsert(mergedMediaRows, { onConflict: 'course_id' });
       if (mediaErr) {
         setLastSupabaseError(mediaErr.message);
       }

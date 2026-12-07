@@ -193,7 +193,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
 
   return (
     <>
-      <aside className={`hidden h-screen flex-col overflow-hidden border-l border-neutral-800 bg-[#151515] text-white shadow-2xl transition-[width] duration-300 dark:border-neutral-200 dark:bg-[#FFFFFF] dark:text-[#151515] md:sticky md:top-0 md:z-30 md:flex md:shrink-0 ${collapsed ? 'w-[76px]' : 'w-[268px]'}`} dir="rtl">
+      <aside className={`hidden md:flex h-screen flex-col overflow-hidden border-l border-neutral-800 bg-[#151515] text-white shadow-2xl transition-[width] duration-300 dark:border-neutral-200 dark:bg-[#FFFFFF] dark:text-[#151515] md:sticky md:top-0 md:z-30 md:shrink-0 ${collapsed ? 'w-[76px]' : 'w-[268px]'}`} dir="rtl">
         {sidebarContent(false)}
       </aside>
 

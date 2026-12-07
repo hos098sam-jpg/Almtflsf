@@ -48,7 +48,7 @@ import {
   type OneDriveAccountInfo,
 } from '../utils/oneDriveUploadClient';
 import { isOneDriveUrl, normalizeOneDriveUrl } from '../utils/mediaUtils';
-import { uploadVideoDirectlyToMux } from '../utils/muxUploadClient';
+import { uploadVideoDirectlyToMux, deleteMuxVideoFromServer } from '../utils/muxUploadClient';
 import { getClientAuthHeaders } from '../utils/authToken';
 
 interface CourseLessonManagerModalProps {
@@ -99,6 +99,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [vcdnUploadError, setVcdnUploadError] = useState<string | null>(null);
   const [vcdnUploadSuccess, setVcdnUploadSuccess] = useState<VcdnUploadResult | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const pendingMuxUploadRef = useRef<{ assetId: string; playbackId: string; playbackUrl: string } | null>(null);
 
   // DoodStream Direct Upload State
   const doodFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -654,6 +655,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         }
       );
       const playlistUrl = muxResult.videoUrl;
+      pendingMuxUploadRef.current = {
+        assetId: muxResult.assetId,
+        playbackId: muxResult.playbackId,
+        playbackUrl: playlistUrl,
+      };
 
       setIsUploadingGhHls(false);
       setGhHlsProgress(null);
@@ -1010,6 +1016,19 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     if (!window.confirm(`هل أنت متأكد من حذف الدرس (${title}) وكل ما يحتويه من فيديوهات ومذكرات وامتحانات؟`)) {
       return;
     }
+    const targetLesson = lessons.find((l) => l.id === lessonId);
+    for (const vid of targetLesson?.videos || []) {
+      const isMux = vid.sourceType === 'mux' || Boolean(vid.muxAssetId) || Boolean(vid.muxPlaybackId) || (vid.url || '').includes('stream.mux.com');
+      if (isMux) {
+        deleteMuxVideoFromServer({
+          assetId: vid.muxAssetId,
+          playbackId: vid.muxPlaybackId,
+          url: vid.url,
+          courseId: course.id,
+        }).catch(() => {});
+      }
+      addDeletedVideoId(vid.id);
+    }
     const updated = lessons.filter((l) => l.id !== lessonId);
     commitLessons(updated);
     if (expandedLessonId === lessonId) {
@@ -1175,12 +1194,23 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     const vcdnMatch = videoUrl.match(/(?:\/api\/vcdn\/stream\/|vcdn:|embed\.vcdn\.me\/embed\/)([a-zA-Z0-9_-]{8,})/i);
     const extractedVcdnId = vcdnMatch && vcdnMatch[1] ? decodeURIComponent(vcdnMatch[1]) : undefined;
     const isVcdnVideo = Boolean(extractedVcdnId);
+    const muxMatch = videoUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+    const extractedMuxPlaybackId = muxMatch && muxMatch[1] ? muxMatch[1] : undefined;
+    const matchedPendingMux =
+      pendingMuxUploadRef.current &&
+      (pendingMuxUploadRef.current.playbackUrl === videoUrl.trim() ||
+        (extractedMuxPlaybackId && pendingMuxUploadRef.current.playbackId === extractedMuxPlaybackId))
+        ? pendingMuxUploadRef.current
+        : null;
+    const isMuxUrl = Boolean(extractedMuxPlaybackId || matchedPendingMux);
     const finalVideoUrl = isOneDrive ? normalizeOneDriveUrl(videoUrl.trim()).url : videoUrl.trim();
     const newVideo: LessonVideo = {
       id: 'vid_' + Date.now(),
       title: effectiveVideoTitle,
       url: finalVideoUrl,
-      sourceType: isVcdnVideo
+      sourceType: isMuxUrl
+        ? 'mux'
+        : isVcdnVideo
         ? 'vcdn'
         : isOneDrive
         ? 'onedrive'
@@ -1191,6 +1221,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         : isAvcap
         ? 'avcaption'
         : 'url',
+      ...(isMuxUrl
+        ? {
+            muxPlaybackId: matchedPendingMux?.playbackId || extractedMuxPlaybackId,
+            ...(matchedPendingMux?.assetId ? { muxAssetId: matchedPendingMux.assetId } : {}),
+          }
+        : {}),
       ...(extractedVcdnId
         ? {
             vcdnVideoId: extractedVcdnId,
@@ -1211,13 +1247,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         const existingIdx = currentVideos.findIndex(
           (v) =>
             v.url === finalVideoUrl ||
-            (extractedVcdnId && v.vcdnVideoId === extractedVcdnId)
+            (extractedVcdnId && v.vcdnVideoId === extractedVcdnId) ||
+            (extractedMuxPlaybackId && v.muxPlaybackId === extractedMuxPlaybackId)
         );
         if (existingIdx !== -1) {
           const nextList = [...currentVideos];
           nextList[existingIdx] = {
             ...nextList[existingIdx],
             ...newVideo,
+            muxAssetId: newVideo.muxAssetId || nextList[existingIdx].muxAssetId,
+            muxPlaybackId: newVideo.muxPlaybackId || nextList[existingIdx].muxPlaybackId,
             id: nextList[existingIdx].id,
             order: nextList[existingIdx].order || nextOrder,
           };
@@ -1232,6 +1271,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     });
 
     commitLessons(updated);
+    pendingMuxUploadRef.current = null;
     setPreviewingVideo(newVideo);
     setAddingVideoLessonId(null);
     setVideoTitle('');
@@ -1303,6 +1343,26 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   // Delete Video
   const handleDeleteVideo = (lessonId: string, videoId: string) => {
+    const targetLesson = lessons.find((l) => l.id === lessonId);
+    const targetVideo = (targetLesson?.videos || []).find((v) => v.id === videoId);
+    if (targetVideo) {
+      const isMux =
+        targetVideo.sourceType === 'mux' ||
+        Boolean(targetVideo.muxAssetId) ||
+        Boolean(targetVideo.muxPlaybackId) ||
+        (targetVideo.url || '').includes('stream.mux.com');
+      if (isMux) {
+        deleteMuxVideoFromServer({
+          assetId: targetVideo.muxAssetId,
+          playbackId: targetVideo.muxPlaybackId,
+          url: targetVideo.url,
+          courseId: course.id,
+        }).catch(() => {});
+      }
+    }
+    if (previewingVideo?.id === videoId) {
+      setPreviewingVideo(null);
+    }
     addDeletedVideoId(videoId);
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
@@ -2284,7 +2344,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         <div className="rounded-xl overflow-hidden border-2 border-indigo-600 bg-black shadow-lg">
                                           <SecureVideoPlayer
                                             key={vid.id}
-                                            video={vid}
+                                            video={{ ...vid, courseId: course.id }}
                                           />
                                         </div>
                                       </div>

@@ -26,7 +26,7 @@ import {
   GraduationCap
 } from 'lucide-react';
 import { User, Course, StudentExamSubmission, PlatformSettings } from '../types';
-import { getSavedSubmissions, deduplicateSubmissions } from '../data/initialData';
+import { getSavedSubmissions, deduplicateSubmissions, fetchAndMergeSubmissions } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 
 interface ParentPortalViewProps {
@@ -59,6 +59,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
   React.useEffect(() => {
     let isCurrent = true;
     const loadStudentDetails = async () => {
+      fetchAndMergeSubmissions().catch(() => {});
       if (!selectedStudent?.id) return;
       try {
         const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
@@ -80,6 +81,14 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
     loadStudentDetails();
     return () => { isCurrent = false; };
   }, [selectedStudent?.id]);
+
+  React.useEffect(() => {
+    const handleSubUpdate = (e: any) => {
+      if (Array.isArray(e.detail)) setServerSubmissions(e.detail);
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
+  }, []);
 
   // Get all submissions for this student from central storage or verified server
   const allSubmissions = serverSubmissions || getSavedSubmissions();

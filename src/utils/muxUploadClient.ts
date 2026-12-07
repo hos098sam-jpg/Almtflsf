@@ -200,3 +200,42 @@ export async function uploadVideoDirectlyToMux(
     playbackId,
   };
 }
+
+/**
+ * Deletes a video asset from dashboard.mux.com via the backend API
+ */
+export async function deleteMuxVideoFromServer(params: {
+  assetId?: string;
+  playbackId?: string;
+  url?: string;
+  courseId?: string;
+}): Promise<{ success: boolean; alreadyDeleted?: boolean; error?: string }> {
+  const urlMatch = String(params.url || '').match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+  const playbackId = String(params.playbackId || urlMatch?.[1] || '').trim();
+  const assetId = String(params.assetId || '').trim();
+
+  if (!assetId && !playbackId) {
+    return { success: true, alreadyDeleted: true };
+  }
+
+  try {
+    const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch('/api/mux/delete', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        assetId: assetId || undefined,
+        playbackId: playbackId || undefined,
+        courseId: params.courseId || undefined,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.success === false) {
+      return { success: false, error: data?.error || 'تعذر حذف الفيديو من Mux.' };
+    }
+    return { success: true, alreadyDeleted: Boolean(data?.alreadyDeleted) };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'تعذر الاتصال بالخادم لحذف الفيديو من Mux.' };
+  }
+}
+
