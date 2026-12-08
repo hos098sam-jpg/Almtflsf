@@ -34,7 +34,6 @@ import {
   MonitorUp,
   PhoneOff,
   Radio,
-  Users,
 } from 'lucide-react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
 import type { User } from '../types';
@@ -3704,30 +3703,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
           {/* Top Bar */}
           <div className="relative z-20 flex items-center justify-between gap-2 p-3 sm:p-4 bg-gradient-to-b from-black/80 to-transparent">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={`px-2.5 py-1 rounded-full text-[11px] font-black flex items-center gap-1.5 ${
-                  agoraStatus === 'live'
-                    ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/30'
-                    : 'bg-slate-800/90 text-slate-200 border border-white/10'
-                }`}
-              >
-                <Radio className={`w-3.5 h-3.5 ${agoraStatus === 'live' ? 'animate-pulse' : ''}`} />
-                <span>
-                  {agoraStatus === 'live'
-                    ? 'مباشر الآن (Agora Live)'
-                    : agoraStatus === 'connecting'
-                    ? 'جاري الاتصال بغرفة البث...'
-                    : agoraStatus === 'waiting'
-                    ? 'في انتظار بدء المعلمة للبث'
-                    : 'غرفة البث المباشر'}
-                </span>
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-black/60 border border-white/10 text-[11px] font-bold text-slate-200 flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-indigo-400" />
-                <span>{isStaffViewer ? 'بث المعلمة (المضيف)' : 'مشاهدة الطالب'}</span>
-              </span>
-            </div>
+            <div className="flex items-center gap-2 flex-wrap" />
 
             <button
               type="button"
@@ -3835,7 +3811,6 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     <div className="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
                       <Radio className="w-8 h-8" />
                     </div>
-                    <h4 className="text-base sm:text-lg font-black text-white">استوديو البث المباشر للمعلمة (Agora)</h4>
                     <p className="text-xs text-slate-300 max-w-md">
                       اضغط لبدء البث بالكاميرا والميكروفون أو مشاركة شاشة الشرح مباشرة لجميع الطلاب المشتركين.
                     </p>
@@ -3850,31 +3825,12 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => joinAgoraChannel({ asHost: true, audioOnly: true })}
-                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black flex items-center gap-2 cursor-pointer border border-white/15"
-                      >
-                        <Mic className="w-4 h-4" />
-                        <span>بث صوتي فقط</span>
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
                         className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer"
                       >
                         <MonitorUp className="w-4 h-4" />
                         <span>بث بمشاركة الشاشة</span>
                       </button>
-                      {isEmbeddedFrame && typeof window !== 'undefined' && (
-                        <a
-                          href={window.location.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-4 py-2.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-black flex items-center gap-1.5 border border-amber-400/40"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          <span>فتح في نافذة مستقلة</span>
-                        </a>
-                      )}
                     </div>
                   </>
                 )

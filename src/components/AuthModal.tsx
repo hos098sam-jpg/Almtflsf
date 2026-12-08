@@ -36,7 +36,7 @@ import {
 } from '../auth';
 import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseLoginWithIdentifier, supabaseSignupStudent } from '../lib/supabaseSync';
 
 interface AuthModalProps {
@@ -240,7 +240,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               saveSessionToken(sid);
               const sbCandidateEmail = sData.user.email || targetEmail;
               if (isSupabaseConfigured()) {
-                supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass).catch(() => {});
+                try {
+                  const sbSync = await supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass);
+                  if (sbSync?.error || !sbSync?.user) {
+                    await getSupabaseClient()?.auth.signOut().catch(() => {});
+                  }
+                } catch {
+                  await getSupabaseClient()?.auth.signOut().catch(() => {});
+                }
               }
               const authedUser: User = {
                 ...sData.user,

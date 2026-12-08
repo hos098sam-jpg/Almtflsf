@@ -23,7 +23,7 @@ import { User, AppView } from '../types';
 import { getSavedUsers, saveCurrentUser } from '../data/initialData';
 import { saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
-import { initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseLoginWithIdentifier } from '../lib/supabaseSync';
 import loginIllustration from '../assets/images/login_page_illustration_1790724497630.jpg';
 const motafalsifaLogo = '/logo.png';
@@ -227,7 +227,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               ? (sData.user.email || (isEmail ? cleanIdentifier.toLowerCase() : 'ho1029ssam@gmail.com'))
               : (sData.user.email || '');
             if (isSupabaseConfigured()) {
-              supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass).catch(() => {});
+              try {
+                const sbSync = await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass);
+                if (sbSync?.error || !sbSync?.user) {
+                  await getSupabaseClient()?.auth.signOut().catch(() => {});
+                }
+              } catch {
+                await getSupabaseClient()?.auth.signOut().catch(() => {});
+              }
             }
             saveCurrentUser(authedUser);
             onAuthSuccess(authedUser);

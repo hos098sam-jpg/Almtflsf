@@ -88,22 +88,100 @@ export function clearServerAuthToken(): void {
   }
 }
 
+function decodeTokenPayload(token: string | null | undefined): Record<string, any> | null {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const parts = token.trim().split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (base64.length % 4)) % 4;
+    const padded = base64 + '='.repeat(padLen);
+    const json =
+      typeof atob === 'function'
+        ? decodeURIComponent(
+            Array.from(atob(padded))
+              .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+              .join('')
+          )
+        : '';
+    return json ? JSON.parse(json) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAuthTokenExpired(token: string | null | undefined, bufferSeconds = 45): boolean {
+  if (!token || !token.trim()) return true;
+  const payload = decodeTokenPayload(token);
+  if (!payload) return false;
+  if (typeof payload.exp === 'number') {
+    return payload.exp <= Math.floor(Date.now() / 1000) + bufferSeconds;
+  }
+  return false;
+}
+
+function getSavedActiveUserIdentity(): { id: string; email: string } {
+  try {
+    if (typeof window === 'undefined') return { id: '', email: '' };
+    const raw = localStorage.getItem('al_motafalsifa_current_user');
+    if (!raw) return { id: '', email: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      id: String(parsed?.id || '').trim(),
+      email: String(parsed?.email || '').trim().toLowerCase(),
+    };
+  } catch {
+    return { id: '', email: '' };
+  }
+}
+
 export async function getClientAuthToken(): Promise<string | null> {
+  const savedServerToken = getSavedServerAuthToken();
+  const hasValidServerToken = Boolean(savedServerToken && !isAuthTokenExpired(savedServerToken, 15));
+  const activeIdentity = getSavedActiveUserIdentity();
+
   if (isSupabaseConfigured()) {
     try {
       const sb = getSupabaseClient();
       if (sb) {
         const { data } = await sb.auth.getSession();
-        const sbToken = data?.session?.access_token;
-        if (sbToken && sbToken.trim()) {
-          return sbToken.trim();
+        let session = data?.session || null;
+
+        if (session?.access_token) {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const expiringSoon =
+            (typeof session.expires_at === 'number' && session.expires_at <= nowSec + 60) ||
+            isAuthTokenExpired(session.access_token, 60);
+
+          if (expiringSoon) {
+            try {
+              const { data: refreshed } = await sb.auth.refreshSession();
+              if (refreshed?.session?.access_token) {
+                session = refreshed.session;
+              }
+            } catch {
+              // ignore refresh errors and check fallback below
+            }
+          }
+
+          const sbToken = session?.access_token?.trim() || '';
+          const sbEmail = String(session?.user?.email || '').trim().toLowerCase();
+          const emailMismatched =
+            Boolean(activeIdentity.email) &&
+            Boolean(sbEmail) &&
+            activeIdentity.email !== sbEmail;
+
+          if (sbToken && !isAuthTokenExpired(sbToken, 10) && !emailMismatched) {
+            return sbToken;
+          }
         }
       }
     } catch {
       // ignore Supabase token lookup errors
     }
   }
-  return getSavedServerAuthToken();
+
+  return hasValidServerToken ? savedServerToken : null;
 }
 
 export async function getClientAuthHeaders(

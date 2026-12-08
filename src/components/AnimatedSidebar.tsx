@@ -19,6 +19,7 @@ import {
   Users,
   X,
   MessageSquare,
+  Radio,
 } from 'lucide-react';
 import type { AppView, User as PlatformUser } from '../types';
 
@@ -90,6 +91,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
       { id: 'admin', label: 'لوحة الكنترول الرئيسية', icon: <ShieldCheck className="h-5 w-5 shrink-0 text-amber-400" /> },
       { id: 'admin_students', label: 'إدارة الطلاب', icon: <Users className="h-4 w-4 shrink-0 text-indigo-400" />, isSubAdmin: true, adminTab: 'students' },
       { id: 'admin_courses', label: 'إدارة الكورسات', icon: <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />, isSubAdmin: true, adminTab: 'courses' },
+      { id: 'admin_live_studio', label: 'الحصص المباشرة (Live) 🔴', icon: <Radio className="h-4 w-4 shrink-0 text-rose-500" />, isSubAdmin: true, adminTab: 'live_studio' },
       { id: 'admin_sales', label: 'مبيعات الكورسات 💰', icon: <BarChart3 className="h-4 w-4 shrink-0 text-emerald-300" />, isSubAdmin: true, adminTab: 'weekly_sales' },
       { id: 'admin_analytics', label: 'الإحصائيات والتحليلات', icon: <BarChart3 className="h-4 w-4 shrink-0 text-amber-400" />, isSubAdmin: true, adminTab: 'analytics' },
       { id: 'admin_exams', label: 'منشئ الامتحانات اليدوي', icon: <FileEdit className="h-4 w-4 shrink-0 text-amber-400" />, isSubAdmin: true, adminTab: 'manual_exam' },

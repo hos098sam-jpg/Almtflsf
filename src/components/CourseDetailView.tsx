@@ -51,6 +51,7 @@ import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, 
 import { ExamTakeView } from './ExamTakeView';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import { CertificateModal } from './CertificateModal';
+import { LiveSessionsHub } from './LiveSessionsHub';
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { matchesUrlId } from '../utils/urlRouter';
@@ -2393,6 +2394,16 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             ) : null}
           </div>
 
+          {/* LIVE SESSIONS FOR THIS COURSE */}
+          <LiveSessionsHub
+            mode={isAdminOrTeacher ? 'teacher' : 'student'}
+            currentUser={currentUser}
+            courses={[course]}
+            filterCourseId={course.id}
+            onRequireAuth={onOpenAuth}
+            compact
+          />
+
           {/* VIEW 1: INTEGRATED LESSONS VIEW */}
           {hasLessons && (
             <div className="space-y-8">
@@ -2663,11 +2674,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                                               <h5 className="font-black text-slate-900 text-xs sm:text-sm leading-tight truncate flex items-center gap-1.5 flex-wrap">
                                                 <span>{vid.title}</span>
-                                                {(vid.sourceType === 'agora' || vid.url?.startsWith('agora://')) && (
-                                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
-                                                    🔴 بث مباشر (Agora)
-                                                  </span>
-                                                )}
                                               </h5>
 
                                               <div className="flex items-center gap-2 text-[10px] text-slate-500">

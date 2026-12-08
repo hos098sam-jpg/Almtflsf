@@ -25,6 +25,7 @@ import {
   Key,
   Percent,
   Smartphone,
+  Radio,
 } from 'lucide-react';
 import type {
   AppView,
@@ -55,6 +56,7 @@ import { TeacherAssistantsModal, getAssistantSpecialtyMeta } from './TeacherAssi
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
 import { TeacherAccessCodesTab } from './TeacherAccessCodesTab';
 import { WalletGatewayAdminTab } from './WalletGatewayAdminTab';
+import { LiveSessionsHub } from './LiveSessionsHub';
 
 interface Props {
   currentTeacher: User;
@@ -64,6 +66,7 @@ interface Props {
   onUpdateStudents?: (students: User[]) => void;
   onNavigate: (view: AppView) => void;
   onLogout: () => void;
+  onRequireAuth?: () => void;
   lockedAssistantMode?: AssistantSpecialty;
 }
 
@@ -95,6 +98,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   onUpdateStudents,
   onNavigate,
   onLogout,
+  onRequireAuth,
   lockedAssistantMode,
 }) => {
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
@@ -118,6 +122,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     | 'access_codes'
     | 'coupons'
     | 'vodafone_cash'
+    | 'live_studio'
   >(() => {
     if (lockedAssistantMode === 'essay_grading') return 'grading';
     if (lockedAssistantMode === 'content_management') return 'courses';
@@ -796,6 +801,19 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             >
               <Smartphone className="w-4 h-4 shrink-0" />
               <span>بوابة فودافون كاش (SMS) 📱</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('live_studio')}
+              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                activeTab === 'live_studio'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
+              }`}
+            >
+              <Radio className={`w-4 h-4 shrink-0 ${activeTab === 'live_studio' ? 'animate-pulse' : ''}`} />
+              <span>الحصص المباشرة (Live) 🔴</span>
             </button>
           </div>
         </>
@@ -1569,6 +1587,15 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       {/* Section 9: بوابة فودافون كاش (SMS) */}
       {activeTab === 'vodafone_cash' && !lockedAssistantMode && (
         <WalletGatewayAdminTab courses={allCourses} students={allStudents} initialSubTab="orders" />
+      )}
+
+      {activeTab === 'live_studio' && !lockedAssistantMode && (
+        <LiveSessionsHub
+          mode="teacher"
+          currentUser={currentTeacher}
+          courses={courses}
+          onRequireAuth={onRequireAuth || (() => onNavigate('login'))}
+        />
       )}
 
       {/* Quick Coupons Modal */}

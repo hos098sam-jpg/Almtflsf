@@ -555,6 +555,7 @@ export type AppView =
   | 'teacher_profile'
   | 'assistant_workspace'
   | 'notifications'
+  | 'live_studio'
   | 'privacy'
   | 'terms';
 
@@ -739,6 +740,83 @@ export interface SupportChatTicket {
   messages: SupportChatMessage[];
 }
 
+export interface LiveSessionMaterial {
+  id: string;
+  type: 'pdf' | 'image' | 'video';
+  title: string;
+  url: string;
+  fileSize?: string;
+  mimeType?: string;
+  uploadedAt: string;
+}
 
+export interface LiveSessionBooking {
+  studentId: string;
+  studentName: string;
+  studentPhone?: string;
+  bookedAt: string;
+}
 
+export interface LiveRaiseHandRequest {
+  studentId: string;
+  studentName: string;
+  studentPhone?: string;
+  agoraUid?: number;
+  requestType: 'audio' | 'av';
+  requestedAt: string;
+  status: 'pending' | 'approved' | 'rejected' | 'revoked';
+}
 
+export interface LivePrivateQuestion {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentPhone?: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface WhiteboardElement {
+  id: string;
+  pageKey: string;
+  kind: 'stroke' | 'highlighter' | 'eraser' | 'line' | 'rect' | 'circle' | 'arrow';
+  color: string;
+  strokeWidth: number;
+  points: number[]; // normalized [0..1]
+}
+
+export interface LiveRoomSyncState {
+  activeMode: 'whiteboard' | 'pdf' | 'image' | 'video';
+  activeMaterialId: string | null;
+  pdfPage: number;
+  pdfTotalPages: number;
+  zoom: number;
+  scrollX: number;
+  scrollY: number;
+  videoPlaying: boolean;
+  videoCurrentTime: number;
+  videoUpdatedAt: number;
+  teacherCamSize: 'corner' | 'fullscreen' | 'hidden';
+}
+
+export interface LiveClassSession {
+  id: string;
+  courseId: string;
+  courseTitle?: string;
+  title: string;
+  description?: string;
+  teacherId: string;
+  teacherName: string;
+  scheduledAt: string;
+  durationMinutes: number;
+  agoraChannel: string;
+  status: 'scheduled' | 'live' | 'ended';
+  materials: LiveSessionMaterial[];
+  bookings: LiveSessionBooking[];
+  approvedSpeakerIds: string[];
+  raiseHandRequests: LiveRaiseHandRequest[];
+  privateQuestions: LivePrivateQuestion[];
+  syncState?: LiveRoomSyncState;
+  createdAt: string;
+  updatedAt: string;
+}

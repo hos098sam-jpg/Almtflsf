@@ -84,6 +84,11 @@ import {
   updateAgoraCredentials,
   generateAgoraRtcToken,
 } from "./agoraService";
+import {
+  registerLiveStudioRoutes,
+  handleLiveRoomWsUpgrade,
+  loadAllLiveSessions,
+} from "./liveStudioRoutes";
 
 // ============================================================================
 // 0. SERVER-SIDE PERSISTENCE FILE PATHS & CACHES (Declared at top level)
@@ -1320,6 +1325,21 @@ export function attachSessionWebSocketServer(httpServer: any) {
       httpServer.on("upgrade", async (req: any, socket: any, head: any) => {
         try {
           const reqUrl = String(req.url || "");
+          if (reqUrl.startsWith("/ws/live")) {
+            await handleLiveRoomWsUpgrade(wss, req, socket, head, {
+              verifyCloudAuthToken,
+              requireRestrictedTeacher,
+              verifyBearerTokenStrict,
+              fetchCloudDocData,
+              syncToCloudRest,
+              getSupabaseServerConfig,
+              readDiskCourses,
+              readDiskUsers,
+              findUserByPhoneOrEmail,
+              matchesPhone,
+            });
+            return;
+          }
           if (!reqUrl.startsWith("/ws/session")) return;
 
           const parsed = new URL(reqUrl, "http://localhost");
@@ -12835,17 +12855,22 @@ app.get("/api/live/agora/config", (_req, res) => {
   return res.json({ success: true, ...getSafeAgoraClientConfig() });
 });
 
-// 2. Generate Agora RTC Token for Teacher (Host) or Student (Audience)
+// 2. Generate Agora RTC Token for Teacher (Host) or Student (Audience / Approved Speaker)
 app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
   try {
     const channel = String(req.query.channel || "main_lecture").trim();
     const courseId = String(req.query.courseId || "").trim();
+    const sessionId = String(req.query.sessionId || "").trim();
+    const requestedAccountRaw = Number(req.query.account);
+    const forceAccount: 1 | 2 | undefined =
+      requestedAccountRaw === 1 ? 1 : requestedAccountRaw === 2 ? 2 : undefined;
+
     const u = req.user as any;
     if (!u) {
       return res.status(401).json({ success: false, error: "يرجى تسجيل الدخول للانضمام إلى البث المباشر" });
     }
 
-    const uid = u?.uid || u?.id || `guest_${Date.now()}`;
+    const uid = String(u?.uid || u?.id || `guest_${Date.now()}`);
     const isTeacher = u?.role === "teacher" || u?.role === "admin" || u?.role === "assistant" || u?.admin === true;
 
     if (!isTeacher && courseId) {
@@ -12879,8 +12904,21 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
       }
     }
 
-    const role = isTeacher ? "publisher" : "subscriber";
-    const result = generateAgoraRtcToken(channel, uid, role);
+    let isApprovedSpeaker = false;
+    if (!isTeacher && sessionId) {
+      try {
+        const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
+        const matchedSession = allSessions.find((s: any) => s.id === sessionId);
+        if (matchedSession && Array.isArray(matchedSession.approvedSpeakerIds)) {
+          isApprovedSpeaker = matchedSession.approvedSpeakerIds.some(
+            (spId: any) => String(spId) === uid || (u?.id && String(spId) === String(u.id))
+          );
+        }
+      } catch {}
+    }
+
+    const role = isTeacher || isApprovedSpeaker ? "publisher" : "subscriber";
+    const result = generateAgoraRtcToken(channel, uid, role, 3600 * 4, forceAccount);
     if (!result.appId) {
       return res.status(400).json({
         success: false,
@@ -12891,7 +12929,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
     return res.json({
       success: true,
       ...result,
-      isHost: isTeacher,
+      isHost: isTeacher || isApprovedSpeaker,
       userName: u?.name || "طالب",
     });
   } catch (err: any) {
@@ -13598,4 +13636,21 @@ app.get("/api/admin/database-backup", verifyCloudAuthToken, requireAdmin, (_req,
     return res.status(500).json({ error: err.message || "فشل تصدير النسخة الاحتياطية." });
   }
 });
+
+// ============================================================================
+// 11. LIVE STUDIO SESSIONS, MATERIAL KIT & REALTIME SYNC ROUTES
+// ============================================================================
+registerLiveStudioRoutes(app, {
+  verifyCloudAuthToken,
+  requireRestrictedTeacher,
+  verifyBearerTokenStrict,
+  fetchCloudDocData,
+  syncToCloudRest,
+  getSupabaseServerConfig,
+  readDiskCourses,
+  readDiskUsers,
+  findUserByPhoneOrEmail,
+  matchesPhone,
+});
+
 

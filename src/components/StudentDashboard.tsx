@@ -17,9 +17,11 @@ import {
   Target,
   Percent,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  Radio,
 } from 'lucide-react';
 import { Course, User, CourseExam, AppView } from '../types';
+import { LiveSessionsHub } from './LiveSessionsHub';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -28,6 +30,7 @@ interface StudentDashboardProps {
   onNavigate: (view: AppView) => void;
   onTakeExam?: (exam: CourseExam, course: Course) => void;
   onUpdateUser?: (user: User) => void;
+  onRequireAuth?: () => void;
 }
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
@@ -35,8 +38,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   courses,
   onSelectCourse,
   onNavigate,
+  onRequireAuth,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams' | 'certificates'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'live' | 'exams' | 'certificates'>('overview');
   const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<Course | null>(null);
 
   // Student Enrolled Courses
@@ -224,6 +228,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {[
           { id: 'overview', label: '📊 ملخص الأداء والرسوم البيانية' },
           { id: 'courses', label: `📚 كورساتي (${courses.length})` },
+          { id: 'live', label: '🔴 الحصص المباشرة' },
           { id: 'exams', label: `📝 نتائج الامتحانات (${examResultsList.length})` },
           { id: 'certificates', label: `🏆 الشهادات والتكريم (${certifiedCourses.length})` },
         ].map((tab) => (
@@ -240,6 +245,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </button>
         ))}
       </div>
+
+      {/* TAB: LIVE SESSIONS */}
+      {activeTab === 'live' && (
+        <div className="animate-fadeIn">
+          <LiveSessionsHub
+            mode="student"
+            currentUser={currentUser}
+            courses={courses}
+            onRequireAuth={onRequireAuth || (() => onNavigate('login'))}
+          />
+        </div>
+      )}
 
       {/* TAB 1: OVERVIEW & CHARTS */}
       {activeTab === 'overview' && (

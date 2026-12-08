@@ -1,0 +1,874 @@
+import type express from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+
+export interface LiveRoomDeps {
+  verifyCloudAuthToken: express.RequestHandler;
+  requireRestrictedTeacher: express.RequestHandler;
+  verifyBearerTokenStrict: (token: string) => Promise<any>;
+  fetchCloudDocData: (docName: string) => Promise<any | null>;
+  syncToCloudRest: (docName: string, data: any) => Promise<boolean>;
+  getSupabaseServerConfig: () => { url: string; anonKey: string; serviceRoleKey: string; key: string };
+  readDiskCourses: () => any[];
+  readDiskUsers: () => any[];
+  findUserByPhoneOrEmail: (identifier: string) => Promise<any>;
+  matchesPhone: (a: string, b: string) => boolean;
+}
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const LIVE_SESSIONS_FILE = path.join(DATA_DIR, 'live_sessions.json');
+const LIVE_MATERIALS_DIR = path.join(DATA_DIR, 'live_materials');
+
+const ALLOWED_MATERIAL_EXTENSIONS: Record<string, { type: 'pdf' | 'image' | 'video'; mime: string }> = {
+  '.pdf': { type: 'pdf', mime: 'application/pdf' },
+  '.png': { type: 'image', mime: 'image/png' },
+  '.jpg': { type: 'image', mime: 'image/jpeg' },
+  '.jpeg': { type: 'image', mime: 'image/jpeg' },
+  '.webp': { type: 'image', mime: 'image/webp' },
+  '.mp4': { type: 'video', mime: 'video/mp4' },
+  '.webm': { type: 'video', mime: 'video/webm' },
+};
+
+function ensureDirs() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(LIVE_MATERIALS_DIR)) fs.mkdirSync(LIVE_MATERIALS_DIR, { recursive: true });
+}
+
+let inMemorySessionsCache: any[] | null = null;
+
+function readDiskLiveSessions(): any[] {
+  try {
+    ensureDirs();
+    if (fs.existsSync(LIVE_SESSIONS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LIVE_SESSIONS_FILE, 'utf8'));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return inMemorySessionsCache || [];
+}
+
+function writeDiskLiveSessions(list: any[]) {
+  inMemorySessionsCache = list;
+  try {
+    ensureDirs();
+    fs.writeFileSync(LIVE_SESSIONS_FILE, JSON.stringify(list, null, 2), 'utf8');
+  } catch {}
+}
+
+export async function loadAllLiveSessions(deps: Pick<LiveRoomDeps, 'fetchCloudDocData'>): Promise<any[]> {
+  const disk = readDiskLiveSessions();
+  try {
+    const cloud = await deps.fetchCloudDocData('live_sessions');
+    if (Array.isArray(cloud)) {
+      const mergedMap = new Map<string, any>();
+      for (const s of disk) {
+        if (s?.id) mergedMap.set(String(s.id), s);
+      }
+      for (const s of cloud) {
+        if (s?.id) {
+          const prev = mergedMap.get(String(s.id));
+          const prevTime = prev?.updatedAt ? Date.parse(prev.updatedAt) : 0;
+          const nextTime = s?.updatedAt ? Date.parse(s.updatedAt) : 0;
+          if (!prev || nextTime >= prevTime) mergedMap.set(String(s.id), s);
+        }
+      }
+      const merged = Array.from(mergedMap.values()).sort(
+        (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+      );
+      inMemorySessionsCache = merged;
+      return merged;
+    }
+  } catch {}
+  return disk;
+}
+
+async function saveAllLiveSessions(
+  deps: Pick<LiveRoomDeps, 'syncToCloudRest'>,
+  list: any[]
+): Promise<void> {
+  writeDiskLiveSessions(list);
+  await deps.syncToCloudRest('live_sessions', list).catch(() => {});
+}
+
+export function sanitizeSessionForCaller(session: any, userId: string, isStaff: boolean) {
+  if (!session) return session;
+  if (isStaff) return session;
+  const uid = String(userId || '').trim();
+  const bookings = Array.isArray(session.bookings) ? session.bookings : [];
+  const myBooking = bookings.find((b: any) => String(b.studentId || '') === uid);
+  const requests = Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : [];
+  const myRequests = requests.filter((r: any) => String(r.studentId || '') === uid);
+  const questions = Array.isArray(session.privateQuestions) ? session.privateQuestions : [];
+  const myQuestions = questions.filter((q: any) => String(q.studentId || '') === uid);
+  const approvedIds = Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds : [];
+
+  return {
+    id: session.id,
+    courseId: session.courseId,
+    courseTitle: session.courseTitle,
+    title: session.title,
+    description: session.description,
+    teacherId: session.teacherId,
+    teacherName: session.teacherName,
+    scheduledAt: session.scheduledAt,
+    durationMinutes: session.durationMinutes,
+    agoraChannel: session.agoraChannel,
+    status: session.status,
+    materials: Array.isArray(session.materials) ? session.materials : [],
+    bookings: myBooking ? [myBooking] : [],
+    isBookedByMe: Boolean(myBooking),
+    approvedSpeakerIds: approvedIds,
+    raiseHandRequests: myRequests,
+    privateQuestions: myQuestions,
+    syncState: session.syncState || null,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+  };
+}
+
+// Authoritative server-side WebSocket Room Hub (Node/Express mode)
+interface RoomSocketClient {
+  ws: any;
+  userId: string;
+  userName: string;
+  userPhone?: string;
+  isStaff: boolean;
+}
+
+const roomClients = new Map<string, Set<RoomSocketClient>>();
+const roomStrokes = new Map<string, any[]>();
+const roomSyncState = new Map<string, any>();
+
+function broadcastRoomEvent(
+  sessionId: string,
+  payload: any,
+  opts?: { teacherOnly?: boolean; excludeWs?: any }
+) {
+  const set = roomClients.get(sessionId);
+  if (!set || set.size === 0) return;
+  const serialized = JSON.stringify(payload);
+  for (const client of set) {
+    if (opts?.excludeWs && client.ws === opts.excludeWs) continue;
+    if (opts?.teacherOnly && !client.isStaff) continue;
+    if (client.ws.readyState === 1) {
+      try {
+        client.ws.send(serialized);
+      } catch {}
+    }
+  }
+}
+
+function broadcastTeacherPresence(sessionId: string) {
+  const set = roomClients.get(sessionId);
+  if (!set) return;
+  const rosterMap = new Map<string, { userId: string; userName: string; userPhone?: string; isStaff: boolean }>();
+  for (const c of set) {
+    rosterMap.set(c.userId, {
+      userId: c.userId,
+      userName: c.userName,
+      userPhone: c.userPhone,
+      isStaff: c.isStaff,
+    });
+  }
+  const participants = Array.from(rosterMap.values()).filter((p) => !p.isStaff);
+  broadcastRoomEvent(
+    sessionId,
+    { type: 'presence:sync', participants },
+    { teacherOnly: true }
+  );
+}
+
+export async function handleLiveRoomWsUpgrade(
+  wss: any,
+  req: any,
+  socket: any,
+  head: any,
+  deps: LiveRoomDeps
+) {
+  try {
+    const parsed = new URL(String(req.url || ''), 'http://localhost');
+    const sessionId = String(parsed.searchParams.get('sessionId') || '').trim();
+    const authToken = String(parsed.searchParams.get('authToken') || '').trim();
+    const fallbackUid = String(parsed.searchParams.get('userId') || '').trim();
+    const userName = String(parsed.searchParams.get('userName') || 'مشارك').trim().slice(0, 80);
+    const userPhone = String(parsed.searchParams.get('userPhone') || '').trim().slice(0, 30);
+
+    if (!sessionId) {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    let verifiedUser: any = null;
+    if (authToken) {
+      verifiedUser = await deps.verifyBearerTokenStrict(authToken);
+    }
+    const userId = String(verifiedUser?.uid || verifiedUser?.id || fallbackUid || '').trim();
+    if (!userId) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const isStaff = Boolean(
+      verifiedUser &&
+        (verifiedUser.role === 'teacher' ||
+          verifiedUser.role === 'admin' ||
+          verifiedUser.role === 'assistant' ||
+          verifiedUser.admin === true)
+    );
+
+    const sessions = await loadAllLiveSessions(deps);
+    const session = sessions.find((s) => s.id === sessionId);
+
+    wss.handleUpgrade(req, socket, head, (ws: any) => {
+      if (!roomClients.has(sessionId)) roomClients.set(sessionId, new Set());
+      const client: RoomSocketClient = {
+        ws,
+        userId,
+        userName: verifiedUser?.name || userName,
+        userPhone: verifiedUser?.phone_number || userPhone,
+        isStaff,
+      };
+      roomClients.get(sessionId)!.add(client);
+
+      const initialSync = roomSyncState.get(sessionId) || session?.syncState || null;
+      const initialStrokes = roomStrokes.get(sessionId) || [];
+
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'room:init',
+            sessionId,
+            syncState: initialSync,
+            strokes: initialStrokes,
+            approvedSpeakerIds: Array.isArray(session?.approvedSpeakerIds) ? session.approvedSpeakerIds : [],
+            ...(isStaff
+              ? {
+                  raiseHandRequests: Array.isArray(session?.raiseHandRequests) ? session.raiseHandRequests : [],
+                  privateQuestions: Array.isArray(session?.privateQuestions) ? session.privateQuestions : [],
+                }
+              : {}),
+          })
+        );
+      } catch {}
+
+      broadcastTeacherPresence(sessionId);
+
+      const pingTimer = setInterval(() => {
+        if (ws.readyState === 1) {
+          try { ws.ping(); } catch {}
+        }
+      }, 25000);
+
+      ws.on('message', async (raw: any) => {
+        try {
+          const msg = JSON.parse(String(raw || '{}'));
+          if (!msg || typeof msg.type !== 'string') return;
+
+          // Teacher-only state synchronization commands
+          if (
+            [
+              'stage:material',
+              'pdf:view',
+              'video:sync',
+              'teacher:cam',
+              'whiteboard:stroke',
+              'whiteboard:erase',
+              'whiteboard:clear',
+              'whiteboard:undo',
+              'laser:move',
+              'hand:decision',
+            ].includes(msg.type)
+          ) {
+            if (!client.isStaff) return; // Enforce server role authorization
+
+            if (msg.type === 'whiteboard:stroke' && msg.element?.id) {
+              const arr = roomStrokes.get(sessionId) || [];
+              if (!arr.some((item) => item.id === msg.element.id)) {
+                arr.push(msg.element);
+                if (arr.length > 2500) arr.shift();
+                roomStrokes.set(sessionId, arr);
+              }
+            } else if (msg.type === 'whiteboard:erase' && msg.elementId) {
+              const arr = roomStrokes.get(sessionId) || [];
+              roomStrokes.set(
+                sessionId,
+                arr.filter((item) => item.id !== msg.elementId)
+              );
+            } else if (msg.type === 'whiteboard:undo' && msg.elementId) {
+              const arr = roomStrokes.get(sessionId) || [];
+              roomStrokes.set(
+                sessionId,
+                arr.filter((item) => item.id !== msg.elementId)
+              );
+            } else if (msg.type === 'whiteboard:clear') {
+              const arr = roomStrokes.get(sessionId) || [];
+              const pageKey = msg.pageKey ? String(msg.pageKey) : '';
+              roomStrokes.set(
+                sessionId,
+                pageKey ? arr.filter((item) => item.pageKey !== pageKey) : []
+              );
+            } else if (
+              ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam'].includes(msg.type) &&
+              msg.syncState
+            ) {
+              const prevState = roomSyncState.get(sessionId) || {};
+              roomSyncState.set(sessionId, { ...prevState, ...msg.syncState });
+            }
+
+            broadcastRoomEvent(sessionId, msg, { excludeWs: ws });
+            return;
+          }
+
+          // Student -> Teacher private events
+          if (msg.type === 'hand:raise' || msg.type === 'hand:cancel') {
+            broadcastRoomEvent(
+              sessionId,
+              {
+                ...msg,
+                studentId: client.userId,
+                studentName: client.userName,
+                studentPhone: client.userPhone,
+              },
+              { teacherOnly: true }
+            );
+            return;
+          }
+
+          if (msg.type === 'qa:ask' && typeof msg.text === 'string' && msg.text.trim()) {
+            broadcastRoomEvent(
+              sessionId,
+              {
+                type: 'qa:ask',
+                question: {
+                  id: String(msg.id || `qa_${Date.now()}`),
+                  studentId: client.userId,
+                  studentName: client.userName,
+                  studentPhone: client.userPhone,
+                  text: msg.text.trim().slice(0, 600),
+                  createdAt: new Date().toISOString(),
+                },
+              },
+              { teacherOnly: true }
+            );
+          }
+        } catch {}
+      });
+
+      ws.on('close', () => {
+        clearInterval(pingTimer);
+        roomClients.get(sessionId)?.delete(client);
+        broadcastTeacherPresence(sessionId);
+      });
+    });
+  } catch {
+    try {
+      socket.destroy();
+    } catch {}
+  }
+}
+
+export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoomDeps) {
+  const isUserStaff = (u: any) =>
+    Boolean(u && (u.role === 'teacher' || u.role === 'admin' || u.role === 'assistant' || u.admin === true));
+
+  // 1. List live sessions (students receive isolated view without attendee rosters or others' Q&As)
+  app.get('/api/live/sessions', deps.verifyCloudAuthToken, async (req: any, res) => {
+    try {
+      const courseId = String(req.query.courseId || '').trim();
+      const u = req.user;
+      const uid = String(u?.uid || u?.id || '').trim();
+      const staff = isUserStaff(u);
+
+      const all = await loadAllLiveSessions(deps);
+      const filtered = courseId ? all.filter((s) => s.courseId === courseId) : all;
+      const output = filtered.map((s) => sanitizeSessionForCaller(s, uid, staff));
+
+      return res.json({ success: true, sessions: output });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر تحميل الحصص المباشرة.' });
+    }
+  });
+
+  // 2. Create or update scheduled live session + materials (Teacher / Admin)
+  app.post('/api/live/sessions', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
+    try {
+      const u = req.user;
+      const body = req.body || {};
+      const title = String(body.title || '').trim();
+      const courseId = String(body.courseId || '').trim();
+      if (!title || !courseId) {
+        return res.status(400).json({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' });
+      }
+
+      const sessions = await loadAllLiveSessions(deps);
+      const existingIdx = body.id ? sessions.findIndex((s) => s.id === String(body.id)) : -1;
+      const nowIso = new Date().toISOString();
+
+      if (existingIdx >= 0) {
+        const prev = sessions[existingIdx];
+        const updated = {
+          ...prev,
+          title,
+          courseId,
+          courseTitle: String(body.courseTitle || prev.courseTitle || '').trim(),
+          description: String(body.description || prev.description || '').trim(),
+          scheduledAt: String(body.scheduledAt || prev.scheduledAt || nowIso),
+          durationMinutes: Math.max(15, Number(body.durationMinutes) || prev.durationMinutes || 60),
+          materials: Array.isArray(body.materials) ? body.materials : prev.materials || [],
+          updatedAt: nowIso,
+        };
+        sessions[existingIdx] = updated;
+        await saveAllLiveSessions(deps, sessions);
+        return res.json({ success: true, session: updated });
+      }
+
+      const id = `live_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+      const safeChannel = `room_${courseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}_${Date.now().toString(36)}`;
+      const created = {
+        id,
+        courseId,
+        courseTitle: String(body.courseTitle || '').trim(),
+        title,
+        description: String(body.description || '').trim(),
+        teacherId: String(u?.uid || u?.id || 'teacher'),
+        teacherName: String(u?.name || 'المعلمة'),
+        scheduledAt: String(body.scheduledAt || nowIso),
+        durationMinutes: Math.max(15, Number(body.durationMinutes) || 60),
+        agoraChannel: safeChannel,
+        status: 'scheduled',
+        materials: Array.isArray(body.materials) ? body.materials : [],
+        bookings: [],
+        approvedSpeakerIds: [],
+        raiseHandRequests: [],
+        privateQuestions: [],
+        syncState: {
+          activeMode: 'whiteboard',
+          activeMaterialId: null,
+          pdfPage: 1,
+          pdfTotalPages: 1,
+          zoom: 1,
+          scrollX: 0,
+          scrollY: 0,
+          videoPlaying: false,
+          videoCurrentTime: 0,
+          videoUpdatedAt: Date.now(),
+          teacherCamSize: 'corner',
+        },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const next = [created, ...sessions];
+      await saveAllLiveSessions(deps, next);
+      return res.json({ success: true, session: created });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' });
+    }
+  });
+
+  // 3. Delete scheduled live session (Teacher / Admin)
+  app.delete('/api/live/sessions/:id', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const sessions = await loadAllLiveSessions(deps);
+      const next = sessions.filter((s) => s.id !== id);
+      await saveAllLiveSessions(deps, next);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر حذف الحصة.' });
+    }
+  });
+
+  // 4. Update session live status ('scheduled' | 'live' | 'ended') & syncState
+  app.post('/api/live/sessions/:id/status', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const status = req.body?.status;
+      if (!['scheduled', 'live', 'ended'].includes(status)) {
+        return res.status(400).json({ success: false, error: 'حالة غير صالحة.' });
+      }
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+      sessions[idx] = {
+        ...sessions[idx],
+        status,
+        ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveAllLiveSessions(deps, sessions);
+      broadcastRoomEvent(id, { type: 'session:status', status });
+      return res.json({ success: true, session: sessions[idx] });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'فشل تحديث حالة البث.' });
+    }
+  });
+
+  // 4b. Persist latest stage syncState for late joiners
+  app.post('/api/live/sessions/:id/sync', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const syncState = req.body?.syncState;
+      if (!syncState || typeof syncState !== 'object') {
+        return res.status(400).json({ success: false, error: 'بيانات المزامنة مطلوبة.' });
+      }
+      const prevState = roomSyncState.get(id) || {};
+      const merged = { ...prevState, ...syncState };
+      roomSyncState.set(id, merged);
+
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        sessions[idx] = {
+          ...sessions[idx],
+          syncState: { ...(sessions[idx].syncState || {}), ...merged },
+          updatedAt: new Date().toISOString(),
+        };
+        await saveAllLiveSessions(deps, sessions);
+      }
+      return res.json({ success: true, syncState: merged });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر حفظ حالة المزامنة.' });
+    }
+  });
+
+  // 5. Book seat in upcoming session (Enrolled or free course student)
+  app.post('/api/live/sessions/:id/book', deps.verifyCloudAuthToken, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const u = req.user;
+      const uid = String(u?.uid || u?.id || '').trim();
+      if (!uid) return res.status(401).json({ success: false, error: 'يرجى تسجيل الدخول أولاً.' });
+
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+      const session = sessions[idx];
+      const staff = isUserStaff(u);
+
+      if (!staff && session.courseId) {
+        const diskCourses = deps.readDiskCourses();
+        const targetCourse = diskCourses.find((c: any) => c.id === session.courseId);
+        const isFreeCourse = targetCourse && Number(targetCourse.price || 0) === 0;
+        let enrolled = Array.isArray(u.enrolledCourseIds) && u.enrolledCourseIds.includes(session.courseId);
+        if (!enrolled && !isFreeCourse) {
+          const lookupKey = String(u.email || u.phone_number || uid).trim();
+          const fullUser = lookupKey ? await deps.findUserByPhoneOrEmail(lookupKey) : null;
+          if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(session.courseId)) {
+            enrolled = true;
+          }
+        }
+        if (!enrolled && !isFreeCourse) {
+          return res.status(403).json({ success: false, error: 'الحجز متاح للمشتركين في هذا الكورس فقط.' });
+        }
+      }
+
+      const bookings = Array.isArray(session.bookings) ? [...session.bookings] : [];
+      if (!bookings.some((b: any) => String(b.studentId) === uid)) {
+        bookings.push({
+          studentId: uid,
+          studentName: String(u.name || 'طالب'),
+          studentPhone: String(u.phone_number || ''),
+          bookedAt: new Date().toISOString(),
+        });
+      }
+
+      sessions[idx] = { ...session, bookings, updatedAt: new Date().toISOString() };
+      await saveAllLiveSessions(deps, sessions);
+      return res.json({
+        success: true,
+        session: sanitizeSessionForCaller(sessions[idx], uid, staff),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر تأكيد الحجز.' });
+    }
+  });
+
+  // 6. Upload Session Kit Material (PDF, PNG/JPG/WEBP, MP4/WEBM) securely
+  app.post(
+    '/api/live/sessions/:id/upload-material',
+    deps.verifyCloudAuthToken,
+    deps.requireRestrictedTeacher,
+    async (req: any, res) => {
+      try {
+        ensureDirs();
+        const id = String(req.params.id || '').trim();
+        const { fileName, mimeType, base64Data, title } = req.body || {};
+        if (!fileName || !base64Data || typeof base64Data !== 'string') {
+          return res.status(400).json({ success: false, error: 'بيانات الملف مطلوبة.' });
+        }
+
+        const safeBaseName = path.basename(String(fileName));
+        const ext = path.extname(safeBaseName).toLowerCase();
+        const allowed = ALLOWED_MATERIAL_EXTENSIONS[ext];
+        if (!allowed) {
+          return res.status(400).json({
+            success: false,
+            error: 'صيغة الملف غير مدعومة. الصيغ المتاحة: PDF, PNG, JPG, WEBP, MP4, WEBM.',
+          });
+        }
+
+        const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+        const buffer = Buffer.from(cleanBase64, 'base64');
+        if (buffer.length === 0 || buffer.length > 35 * 1024 * 1024) {
+          return res.status(400).json({
+            success: false,
+            error: 'حجم الملف يتجاوز الحد المسموح (35 ميجابايت للرفع المباشر). للفيديوهات الكبيرة يمكنك وضع رابط MP4 مباشر.',
+          });
+        }
+
+        const storedFileName = `mat_${Date.now()}_${crypto.randomUUID().slice(0, 8)}${ext}`;
+        const destPath = path.resolve(LIVE_MATERIALS_DIR, storedFileName);
+        if (!destPath.startsWith(LIVE_MATERIALS_DIR + path.sep)) {
+          return res.status(400).json({ success: false, error: 'مسار غير صالح.' });
+        }
+
+        fs.writeFileSync(destPath, buffer);
+        const publicUrl = `/api/live/media/${encodeURIComponent(storedFileName)}`;
+        const sizeMb = (buffer.length / (1024 * 1024)).toFixed(2);
+        const material = {
+          id: `m_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
+          type: allowed.type,
+          title: String(title || safeBaseName).trim(),
+          url: publicUrl,
+          fileSize: `${sizeMb} MB`,
+          mimeType: String(mimeType || allowed.mime),
+          uploadedAt: new Date().toISOString(),
+        };
+
+        if (id && id !== 'draft') {
+          const sessions = await loadAllLiveSessions(deps);
+          const idx = sessions.findIndex((s) => s.id === id);
+          if (idx >= 0) {
+            const mats = Array.isArray(sessions[idx].materials) ? [...sessions[idx].materials] : [];
+            mats.push(material);
+            sessions[idx] = { ...sessions[idx], materials: mats, updatedAt: new Date().toISOString() };
+            await saveAllLiveSessions(deps, sessions);
+          }
+        }
+
+        return res.json({ success: true, material });
+      } catch (err: any) {
+        return res.status(500).json({ success: false, error: err?.message || 'فشل رفع الملف للحصة.' });
+      }
+    }
+  );
+
+  // 6b. Remove a material from a live session
+  app.delete(
+    '/api/live/sessions/:id/materials/:materialId',
+    deps.verifyCloudAuthToken,
+    deps.requireRestrictedTeacher,
+    async (req: any, res) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        const materialId = String(req.params.materialId || '').trim();
+        const sessions = await loadAllLiveSessions(deps);
+        const idx = sessions.findIndex((s) => s.id === id);
+        if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+        const mats = Array.isArray(sessions[idx].materials) ? sessions[idx].materials : [];
+        const nextMats = mats.filter((m: any) => m.id !== materialId);
+        sessions[idx] = { ...sessions[idx], materials: nextMats, updatedAt: new Date().toISOString() };
+        await saveAllLiveSessions(deps, sessions);
+        return res.json({ success: true, materials: nextMats });
+      } catch (err: any) {
+        return res.status(500).json({ success: false, error: err?.message || 'تعذر حذف الملف.' });
+      }
+    }
+  );
+
+  // 7. Serve uploaded material safely with HTTP Range support for MP4 seeking
+  app.get('/api/live/media/:fileName', (req, res) => {
+    try {
+      ensureDirs();
+      const safeName = path.basename(String(req.params.fileName || ''));
+      const ext = path.extname(safeName).toLowerCase();
+      const allowed = ALLOWED_MATERIAL_EXTENSIONS[ext];
+      if (!allowed) {
+        return res.status(404).send('Not found');
+      }
+      const filePath = path.resolve(LIVE_MATERIALS_DIR, safeName);
+      if (!filePath.startsWith(LIVE_MATERIALS_DIR + path.sep) || !fs.existsSync(filePath)) {
+        return res.status(404).send('Not found');
+      }
+
+      const stat = fs.statSync(filePath);
+      const total = stat.size;
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+
+      const range = req.headers.range;
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : total - 1;
+        if (Number.isNaN(start) || start >= total || end >= total || start > end) {
+          return res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        res.setHeader('Content-Type', allowed.mime);
+        return fs.createReadStream(filePath, { start, end }).pipe(res);
+      }
+
+      res.setHeader('Content-Length', String(total));
+      res.setHeader('Content-Type', allowed.mime);
+      return fs.createReadStream(filePath).pipe(res);
+    } catch {
+      return res.status(500).send('Error');
+    }
+  });
+
+  // 8. Student raises or cancels hand
+  app.post('/api/live/sessions/:id/hand', deps.verifyCloudAuthToken, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const u = req.user;
+      const uid = String(u?.uid || u?.id || '').trim();
+      if (!uid) return res.status(401).json({ success: false, error: 'مطلوب تسجيل الدخول.' });
+
+      const action = req.body?.action === 'cancel' ? 'cancel' : 'raise';
+      const requestType = req.body?.requestType === 'av' ? 'av' : 'audio';
+
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+      const prevReqs = Array.isArray(sessions[idx].raiseHandRequests) ? [...sessions[idx].raiseHandRequests] : [];
+      const filtered = prevReqs.filter((r: any) => String(r.studentId) !== uid);
+
+      if (action === 'raise') {
+        filtered.unshift({
+          studentId: uid,
+          studentName: String(u.name || 'طالب'),
+          studentPhone: String(u.phone_number || ''),
+          requestType,
+          requestedAt: new Date().toISOString(),
+          status: 'pending',
+        });
+      }
+
+      sessions[idx] = { ...sessions[idx], raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
+      await saveAllLiveSessions(deps, sessions);
+
+      broadcastRoomEvent(
+        id,
+        {
+          type: action === 'raise' ? 'hand:raise' : 'hand:cancel',
+          studentId: uid,
+          studentName: String(u.name || 'طالب'),
+          studentPhone: String(u.phone_number || ''),
+          requestType,
+        },
+        { teacherOnly: true }
+      );
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر إرسال الطلب.' });
+    }
+  });
+
+  // 9. Teacher approves, rejects, or revokes a student's Host/Speaker permission
+  app.post('/api/live/sessions/:id/speaker', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const studentId = String(req.body?.studentId || '').trim();
+      const action = req.body?.action; // 'approve' | 'reject' | 'revoke'
+      if (!studentId || !['approve', 'reject', 'revoke'].includes(action)) {
+        return res.status(400).json({ success: false, error: 'بيانات غير مكتملة.' });
+      }
+
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+      const approvedSet = new Set<string>(
+        Array.isArray(sessions[idx].approvedSpeakerIds) ? sessions[idx].approvedSpeakerIds.map(String) : []
+      );
+      if (action === 'approve') approvedSet.add(studentId);
+      else approvedSet.delete(studentId);
+
+      const reqs = Array.isArray(sessions[idx].raiseHandRequests) ? sessions[idx].raiseHandRequests : [];
+      const matchedReq = reqs.find((r: any) => String(r.studentId) === studentId);
+      const resolvedRequestType =
+        req.body?.requestType === 'av' || matchedReq?.requestType === 'av' ? 'av' : 'audio';
+
+      const nextReqs = reqs.map((r: any) =>
+        String(r.studentId) === studentId
+          ? { ...r, status: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked' }
+          : r
+      );
+
+      sessions[idx] = {
+        ...sessions[idx],
+        approvedSpeakerIds: Array.from(approvedSet),
+        raiseHandRequests: nextReqs,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveAllLiveSessions(deps, sessions);
+
+      broadcastRoomEvent(id, {
+        type: 'hand:decision',
+        studentId,
+        decision: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked',
+        requestType: resolvedRequestType,
+        approvedSpeakerIds: Array.from(approvedSet),
+      });
+
+      return res.json({
+        success: true,
+        approvedSpeakerIds: Array.from(approvedSet),
+        raiseHandRequests: nextReqs,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'فشل تحديث صلاحية الطالب.' });
+    }
+  });
+
+  // 10. Student sends a private Q&A question directly to the Teacher only
+  app.post('/api/live/sessions/:id/qa', deps.verifyCloudAuthToken, async (req: any, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const text = String(req.body?.text || '').trim();
+      const u = req.user;
+      const uid = String(u?.uid || u?.id || '').trim();
+      if (!uid) return res.status(401).json({ success: false, error: 'مطلوب تسجيل الدخول.' });
+      if (!text) return res.status(400).json({ success: false, error: 'يرجى كتابة السؤال أولاً.' });
+
+      const sessions = await loadAllLiveSessions(deps);
+      const idx = sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
+
+      const question = {
+        id: `qa_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
+        studentId: uid,
+        studentName: String(u.name || 'طالب'),
+        studentPhone: String(u.phone_number || ''),
+        text: text.slice(0, 600),
+        createdAt: new Date().toISOString(),
+      };
+
+      const prevQ = Array.isArray(sessions[idx].privateQuestions) ? sessions[idx].privateQuestions : [];
+      sessions[idx] = {
+        ...sessions[idx],
+        privateQuestions: [question, ...prevQ].slice(0, 200),
+        updatedAt: new Date().toISOString(),
+      };
+      await saveAllLiveSessions(deps, sessions);
+
+      broadcastRoomEvent(id, { type: 'qa:ask', question }, { teacherOnly: true });
+      return res.json({ success: true, question });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'تعذر إرسال السؤال.' });
+    }
+  });
+}

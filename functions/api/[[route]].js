@@ -1049,6 +1049,8 @@ export const onRequest = async (context) => {
     try {
       const channel = String(url.searchParams.get('channel') || 'main_lecture').trim();
       const courseId = String(url.searchParams.get('courseId') || '').trim();
+      const sessionId = String(url.searchParams.get('sessionId') || '').trim();
+      const requestedAccountRaw = Number(url.searchParams.get('account') || 0);
       const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
       const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
       if (!sessionCheck.valid) {
@@ -1065,12 +1067,27 @@ export const onRequest = async (context) => {
         }
       }
 
+      let isApprovedStudentSpeaker = false;
+      if (!staff.isStaff && sessionId) {
+        const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+        const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
+        const liveSession = liveList.find((s) => s && s.id === sessionId);
+        if (liveSession && Array.isArray(liveSession.approvedSpeakerIds)) {
+          const callerNormId = String(sessionCheck.normUser?.id || auth.user.id);
+          isApprovedStudentSpeaker = liveSession.approvedSpeakerIds.some(
+            (sid) => String(sid) === String(auth.user.id) || String(sid) === callerNormId
+          );
+        }
+      }
+
       const acc1 = resolveAgoraAccount(1);
       const acc2 = resolveAgoraAccount(2);
       const { agoraActiveAccount } = await loadMediaActiveAccounts();
-      const active = agoraActiveAccount === 2 ? acc2 : acc1;
-      const fallback = agoraActiveAccount === 2 ? acc1 : acc2;
+      const chosenIdx = requestedAccountRaw === 1 || requestedAccountRaw === 2 ? requestedAccountRaw : agoraActiveAccount;
+      const active = chosenIdx === 2 ? acc2 : acc1;
+      const fallback = chosenIdx === 2 ? acc1 : acc2;
       const effective = active.appId ? active : fallback;
+      const resolvedAccount = active.appId ? chosenIdx : (fallback.appId ? (chosenIdx === 1 ? 2 : 1) : 1);
 
       if (!effective.appId) {
         return muxJson({
@@ -1083,7 +1100,8 @@ export const onRequest = async (context) => {
       const uid = toNumericAgoraUid(auth.user.id);
       const expireSeconds = 14400;
       const expiresAt = Math.floor(Date.now() / 1000) + expireSeconds;
-      const role = staff.isStaff ? 'publisher' : 'subscriber';
+      const isHost = Boolean(staff.isStaff || isApprovedStudentSpeaker);
+      const role = isHost ? 'publisher' : 'subscriber';
       const token = effective.appCertificate
         ? await buildAgoraRtcToken2(effective.appId, effective.appCertificate, safeChannel, uid, role, expireSeconds)
         : null;
@@ -1092,16 +1110,408 @@ export const onRequest = async (context) => {
         success: true,
         token,
         appId: effective.appId,
+        activeAccount: resolvedAccount,
         channel: safeChannel,
         uid,
         role,
         expiresAt,
         testingMode: !effective.appCertificate,
-        isHost: staff.isStaff,
+        isHost,
         userName: sessionCheck.normUser?.name || auth.user.user_metadata?.name || 'طالب',
       });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'فشل توليد رمز البث المباشر.' }, 500);
+    }
+  }
+
+  // 2c. Live Classroom Sessions & Studio API (Cloudflare Pages parity via Supabase platform_store)
+  const loadLiveSessionsStore = async () => {
+    const res = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+    return Array.isArray(res.data?.data) ? res.data.data : [];
+  };
+  const saveLiveSessionsStore = async (list) => {
+    const { error } = await serverSupabase.from('platform_store').upsert({
+      key: 'live_sessions',
+      data: list,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' });
+    if (error) throw new Error(error.message);
+  };
+  const sanitizeLiveSessionForCaller = (session, callerUid, normId, isStaff) => {
+    if (!session || isStaff) return session;
+    const matchId = (val) => {
+      const s = String(val || '');
+      return Boolean(s && (s === String(callerUid) || (normId && s === String(normId))));
+    };
+    const bookings = Array.isArray(session.bookings) ? session.bookings : [];
+    const myBooking = bookings.find((b) => matchId(b?.studentId));
+    const requests = Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : [];
+    const myRequests = requests.filter((r) => matchId(r?.studentId));
+    const questions = Array.isArray(session.privateQuestions) ? session.privateQuestions : [];
+    const myQuestions = questions.filter((q) => matchId(q?.studentId));
+    return {
+      id: session.id,
+      courseId: session.courseId,
+      courseTitle: session.courseTitle,
+      title: session.title,
+      description: session.description,
+      teacherId: session.teacherId,
+      teacherName: session.teacherName,
+      scheduledAt: session.scheduledAt,
+      durationMinutes: session.durationMinutes,
+      agoraChannel: session.agoraChannel,
+      status: session.status,
+      materials: Array.isArray(session.materials) ? session.materials : [],
+      bookings: myBooking ? [myBooking] : [],
+      isBookedByMe: Boolean(myBooking),
+      approvedSpeakerIds: Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds : [],
+      raiseHandRequests: myRequests,
+      privateQuestions: myQuestions,
+      syncState: session.syncState || null,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    };
+  };
+
+  if (path === '/api/live/sessions' && request.method === 'GET') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    try {
+      const courseId = String(url.searchParams.get('courseId') || '').trim();
+      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+      const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
+      const normCaller = normalizePlatformUserRow(callerRow);
+      const all = await loadLiveSessionsStore();
+      const filtered = courseId ? all.filter((s) => s && s.courseId === courseId) : all;
+      const sessions = filtered.map((s) => sanitizeLiveSessionForCaller(s, auth.user.id, normCaller?.id, staff.isStaff));
+      return muxJson({ success: true, sessions });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر تحميل الحصص المباشرة.' }, 500);
+    }
+  }
+
+  if (path === '/api/live/sessions' && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff || !['admin', 'teacher', 'assistant'].includes(staff.role)) {
+      return muxJson({ success: false, error: 'غير مصرح بإنشاء أو تعديل الحصص المباشرة.' }, 403);
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const title = String(body.title || '').trim();
+      const courseId = String(body.courseId || '').trim();
+      if (!title || !courseId) {
+        return muxJson({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' }, 400);
+      }
+      const sessions = await loadLiveSessionsStore();
+      const existingIdx = body.id ? sessions.findIndex((s) => s && s.id === String(body.id)) : -1;
+      const nowIso = new Date().toISOString();
+
+      if (existingIdx >= 0) {
+        const prev = sessions[existingIdx];
+        const updated = {
+          ...prev,
+          title,
+          courseId,
+          courseTitle: String(body.courseTitle || prev.courseTitle || '').trim(),
+          description: String(body.description || prev.description || '').trim(),
+          scheduledAt: String(body.scheduledAt || prev.scheduledAt || nowIso),
+          durationMinutes: Math.max(15, Number(body.durationMinutes) || prev.durationMinutes || 60),
+          materials: Array.isArray(body.materials) ? body.materials : (prev.materials || []),
+          updatedAt: nowIso,
+        };
+        sessions[existingIdx] = updated;
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, session: updated });
+      }
+
+      const id = `live_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+      const safeChannel = `room_${courseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}_${Date.now().toString(36)}`;
+      const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
+      const normCaller = normalizePlatformUserRow(callerRow);
+      const created = {
+        id,
+        courseId,
+        courseTitle: String(body.courseTitle || '').trim(),
+        title,
+        description: String(body.description || '').trim(),
+        teacherId: String(normCaller?.id || auth.user.id || 'teacher'),
+        teacherName: String(normCaller?.name || auth.user.user_metadata?.name || 'المعلمة'),
+        scheduledAt: String(body.scheduledAt || nowIso),
+        durationMinutes: Math.max(15, Number(body.durationMinutes) || 60),
+        agoraChannel: safeChannel,
+        status: 'scheduled',
+        materials: Array.isArray(body.materials) ? body.materials : [],
+        bookings: [],
+        approvedSpeakerIds: [],
+        raiseHandRequests: [],
+        privateQuestions: [],
+        syncState: {
+          activeMode: 'whiteboard',
+          activeMaterialId: null,
+          pdfPage: 1,
+          pdfTotalPages: 1,
+          zoom: 1,
+          scrollX: 0,
+          scrollY: 0,
+          videoPlaying: false,
+          videoCurrentTime: 0,
+          videoUpdatedAt: Date.now(),
+          teacherCamSize: 'corner',
+        },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await saveLiveSessionsStore([created, ...sessions]);
+      return muxJson({ success: true, session: created });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' }, 500);
+    }
+  }
+
+  const liveSessionDeleteMatch = path.match(/^\/api\/live\/sessions\/([^/]+)$/);
+  if (liveSessionDeleteMatch && request.method === 'DELETE') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    try {
+      const id = decodeURIComponent(liveSessionDeleteMatch[1]);
+      const sessions = await loadLiveSessionsStore();
+      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id));
+      return muxJson({ success: true });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حذف الحصة.' }, 500);
+    }
+  }
+
+  const liveSessionActionMatch = path.match(/^\/api\/live\/sessions\/([^/]+)\/(status|sync|book|upload-material|hand|speaker|qa)$/);
+  if (liveSessionActionMatch && request.method === 'POST') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const id = decodeURIComponent(liveSessionActionMatch[1]);
+    const actionName = liveSessionActionMatch[2];
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
+    const normCaller = normalizePlatformUserRow(callerRow);
+    const callerId = String(normCaller?.id || auth.user.id);
+
+    try {
+      const body = await request.json().catch(() => ({}));
+      if (actionName === 'upload-material') {
+        if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح برفع الملفات.' }, 403);
+        const { fileName, mimeType, base64Data, title } = body;
+        if (!fileName || !base64Data || typeof base64Data !== 'string') {
+          return muxJson({ success: false, error: 'بيانات الملف مطلوبة.' }, 400);
+        }
+        const lower = String(fileName).toLowerCase();
+        const ext = lower.slice(lower.lastIndexOf('.'));
+        const typeMap = {
+          '.pdf': { type: 'pdf', mime: 'application/pdf' },
+          '.png': { type: 'image', mime: 'image/png' },
+          '.jpg': { type: 'image', mime: 'image/jpeg' },
+          '.jpeg': { type: 'image', mime: 'image/jpeg' },
+          '.webp': { type: 'image', mime: 'image/webp' },
+          '.mp4': { type: 'video', mime: 'video/mp4' },
+          '.webm': { type: 'video', mime: 'video/webm' },
+        };
+        const allowed = typeMap[ext];
+        if (!allowed) {
+          return muxJson({ success: false, error: 'صيغة الملف غير مدعومة.' }, 400);
+        }
+        const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+        const binStr = atob(cleanBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        if (bytes.length === 0 || bytes.length > 25 * 1024 * 1024) {
+          return muxJson({ success: false, error: 'حجم الملف كبير جداً. للفيديوهات الكبيرة يمكنك وضع رابط MP4 مباشر.' }, 400);
+        }
+        const storagePath = `live_materials/${Date.now()}_${crypto.randomUUID().slice(0, 8)}${ext}`;
+        let publicUrl = '';
+        for (const bucket of ['course-materials', 'live-materials', 'public', 'uploads']) {
+          try {
+            const up = await serverSupabase.storage.from(bucket).upload(storagePath, bytes, {
+              contentType: String(mimeType || allowed.mime),
+              upsert: true,
+            });
+            if (!up.error) {
+              const pub = serverSupabase.storage.from(bucket).getPublicUrl(storagePath);
+              if (pub?.data?.publicUrl) {
+                publicUrl = pub.data.publicUrl;
+                break;
+              }
+            }
+          } catch {}
+        }
+        if (!publicUrl) {
+          if (bytes.length > 2.5 * 1024 * 1024) {
+            return muxJson({
+              success: false,
+              error: 'حجم الملف يتجاوز حد التخزين السريع (2.5 ميجابايت). أضف رابط مباشر للملف/الفيديو أو أنشئ bucket باسم live-materials في Supabase Storage.',
+            }, 400);
+          }
+          publicUrl = `data:${String(mimeType || allowed.mime)};base64,${cleanBase64}`;
+        }
+        const material = {
+          id: `m_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
+          type: allowed.type,
+          title: String(title || fileName).trim(),
+          url: publicUrl,
+          fileSize: `${(bytes.length / (1024 * 1024)).toFixed(2)} MB`,
+          mimeType: String(mimeType || allowed.mime),
+          uploadedAt: new Date().toISOString(),
+        };
+        if (id && id !== 'draft') {
+          const sessions = await loadLiveSessionsStore();
+          const idx = sessions.findIndex((s) => s && s.id === id);
+          if (idx >= 0) {
+            const mats = Array.isArray(sessions[idx].materials) ? [...sessions[idx].materials] : [];
+            mats.push(material);
+            sessions[idx] = { ...sessions[idx], materials: mats, updatedAt: new Date().toISOString() };
+            await saveLiveSessionsStore(sessions);
+          }
+        }
+        return muxJson({ success: true, material });
+      }
+
+      const sessions = await loadLiveSessionsStore();
+      const idx = sessions.findIndex((s) => s && s.id === id);
+      if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
+      const session = sessions[idx];
+
+      if (actionName === 'status') {
+        if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+        const status = body?.status;
+        if (!['scheduled', 'live', 'ended'].includes(status)) return muxJson({ success: false, error: 'حالة غير صالحة.' }, 400);
+        sessions[idx] = {
+          ...session,
+          status,
+          ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, session: sessions[idx] });
+      }
+
+      if (actionName === 'sync') {
+        if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+        if (!body?.syncState || typeof body.syncState !== 'object') return muxJson({ success: false, error: 'بيانات المزامنة مطلوبة.' }, 400);
+        const merged = { ...(session.syncState || {}), ...body.syncState };
+        sessions[idx] = { ...session, syncState: merged, updatedAt: new Date().toISOString() };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, syncState: merged });
+      }
+
+      if (actionName === 'book') {
+        if (!staff.isStaff && session.courseId) {
+          const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
+          const isFreeCourse = courseRes.data && Number(courseRes.data.catalog_data?.price || 0) === 0;
+          const enrolled = normCaller?.enrolledCourseIds || [];
+          if (!isFreeCourse && (!Array.isArray(enrolled) || !enrolled.includes(session.courseId))) {
+            return muxJson({ success: false, error: 'الحجز متاح للمشتركين في هذا الكورس فقط.' }, 403);
+          }
+        }
+        const bookings = Array.isArray(session.bookings) ? [...session.bookings] : [];
+        if (!bookings.some((b) => String(b?.studentId) === callerId || String(b?.studentId) === String(auth.user.id))) {
+          bookings.push({
+            studentId: callerId,
+            studentName: String(normCaller?.name || auth.user.user_metadata?.name || 'طالب'),
+            studentPhone: String(normCaller?.phone || ''),
+            bookedAt: new Date().toISOString(),
+          });
+        }
+        sessions[idx] = { ...session, bookings, updatedAt: new Date().toISOString() };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, session: sanitizeLiveSessionForCaller(sessions[idx], auth.user.id, normCaller?.id, staff.isStaff) });
+      }
+
+      if (actionName === 'hand') {
+        const action = body?.action === 'cancel' ? 'cancel' : 'raise';
+        const requestType = body?.requestType === 'av' ? 'av' : 'audio';
+        const prevReqs = Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : [];
+        const filtered = prevReqs.filter((r) => String(r?.studentId) !== callerId && String(r?.studentId) !== String(auth.user.id));
+        if (action === 'raise') {
+          filtered.unshift({
+            studentId: callerId,
+            studentName: String(normCaller?.name || auth.user.user_metadata?.name || 'طالب'),
+            studentPhone: String(normCaller?.phone || ''),
+            requestType,
+            requestedAt: new Date().toISOString(),
+            status: 'pending',
+          });
+        }
+        sessions[idx] = { ...session, raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true });
+      }
+
+      if (actionName === 'speaker') {
+        if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+        const studentId = String(body?.studentId || '').trim();
+        const action = body?.action;
+        if (!studentId || !['approve', 'reject', 'revoke'].includes(action)) {
+          return muxJson({ success: false, error: 'بيانات غير مكتملة.' }, 400);
+        }
+        const approvedSet = new Set(Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds.map(String) : []);
+        if (action === 'approve') approvedSet.add(studentId);
+        else approvedSet.delete(studentId);
+        const reqs = Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : [];
+        const nextReqs = reqs.map((r) =>
+          String(r?.studentId) === studentId
+            ? { ...r, status: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked' }
+            : r
+        );
+        sessions[idx] = {
+          ...session,
+          approvedSpeakerIds: Array.from(approvedSet),
+          raiseHandRequests: nextReqs,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, approvedSpeakerIds: Array.from(approvedSet), raiseHandRequests: nextReqs });
+      }
+
+      if (actionName === 'qa') {
+        const text = String(body?.text || '').trim();
+        if (!text) return muxJson({ success: false, error: 'يرجى كتابة السؤال أولاً.' }, 400);
+        const question = {
+          id: `qa_${Date.now()}_${crypto.randomUUID().slice(0, 5)}`,
+          studentId: callerId,
+          studentName: String(normCaller?.name || auth.user.user_metadata?.name || 'طالب'),
+          studentPhone: String(normCaller?.phone || ''),
+          text: text.slice(0, 600),
+          createdAt: new Date().toISOString(),
+        };
+        const prevQ = Array.isArray(session.privateQuestions) ? session.privateQuestions : [];
+        sessions[idx] = { ...session, privateQuestions: [question, ...prevQ].slice(0, 200), updatedAt: new Date().toISOString() };
+        await saveLiveSessionsStore(sessions);
+        return muxJson({ success: true, question });
+      }
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر تنفيذ الطلب.' }, 500);
+    }
+  }
+
+  const liveMaterialDeleteMatch = path.match(/^\/api\/live\/sessions\/([^/]+)\/materials\/([^/]+)$/);
+  if (liveMaterialDeleteMatch && request.method === 'DELETE') {
+    const auth = await getMuxUser();
+    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
+    try {
+      const id = decodeURIComponent(liveMaterialDeleteMatch[1]);
+      const materialId = decodeURIComponent(liveMaterialDeleteMatch[2]);
+      const sessions = await loadLiveSessionsStore();
+      const idx = sessions.findIndex((s) => s && s.id === id);
+      if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
+      const mats = Array.isArray(sessions[idx].materials) ? sessions[idx].materials : [];
+      const nextMats = mats.filter((m) => m && m.id !== materialId);
+      sessions[idx] = { ...sessions[idx], materials: nextMats, updatedAt: new Date().toISOString() };
+      await saveLiveSessionsStore(sessions);
+      return muxJson({ success: true, materials: nextMats });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حذف الملف.' }, 500);
     }
   }
 

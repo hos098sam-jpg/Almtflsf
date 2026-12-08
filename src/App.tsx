@@ -283,6 +283,7 @@ export default function App() {
 
   // Single-device session conflict notification
   const [sessionConflictNotice, setSessionConflictNotice] = useState<string | null>(null);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
 
   const [pendingCourseId, setPendingCourseId] = useState<string | null>(() => initialParsedRoute.courseId || null);
   const [pendingTeacherId, setPendingTeacherId] = useState<string | null>(() => initialParsedRoute.teacherId || null);
@@ -557,6 +558,16 @@ export default function App() {
     installSessionFetchInterceptor((msg) => {
       triggerConcurrentLogoutRef.current(msg || 'تم تسجيل الدخول من جهاز آخر');
     });
+
+    const handleSessionExpired = (e: any) => {
+      if (isLoggingOutRef.current || !currentUserRef.current) return;
+      const msg = String(e?.detail?.message || 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً لتجديد الصلاحيات.');
+      setSessionExpiredNotice(msg);
+    };
+    window.addEventListener('al_motafalsifa_session_expired', handleSessionExpired);
+    return () => {
+      window.removeEventListener('al_motafalsifa_session_expired', handleSessionExpired);
+    };
   }, []);
 
   useEffect(() => {
@@ -1298,6 +1309,8 @@ export default function App() {
 
   const handleAuthSuccess = async (user: User) => {
     isLoggingOutRef.current = false;
+    setSessionExpiredNotice(null);
+    setSessionConflictNotice(null);
     const rawUser = (user as any)?.serverUser ? (user as any).serverUser : user;
     const isFreshServer = Boolean((rawUser as any)?._freshServerSession);
 
@@ -1722,6 +1735,35 @@ export default function App() {
           onOpenThemeCustomizer={isAdminUser ? () => setIsThemeCustomizerOpen(true) : undefined}
         />
         <main className="flex-1 min-w-0 w-full overflow-x-clip px-3 sm:px-6 lg:px-8 py-6 transition-all duration-300">
+        {/* Session Expired / Renewal Prompt Banner */}
+        {sessionExpiredNotice && currentUser && (
+          <div className="mb-6 p-4 rounded-3xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn">
+            <div className="flex items-center gap-3">
+              <AlertCircle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="text-xs sm:text-sm font-black">{sessionExpiredNotice}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionExpiredNotice(null);
+                  handleOpenAuth('login');
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer transition-colors"
+              >
+                إعادة تسجيل الدخول لتجديد الجلسة
+              </button>
+              <button
+                type="button"
+                onClick={() => setSessionExpiredNotice(null)}
+                className="px-3 py-2 rounded-xl bg-amber-200/70 dark:bg-amber-900/50 hover:bg-amber-200 text-amber-900 dark:text-amber-200 text-xs font-bold cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Payment Result Toast Banner */}
         {paymentToast && (
           <div className={`mb-6 p-4 sm:p-5 rounded-3xl text-white shadow-xl flex items-center justify-between gap-4 border animate-fadeIn ${
@@ -2081,6 +2123,7 @@ export default function App() {
                     setCurrentUser(updated);
                     saveCurrentUser(updated);
                   }}
+                  onRequireAuth={() => handleOpenAuth('login')}
                 />
               ) : (
                 <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">
@@ -2158,6 +2201,7 @@ export default function App() {
                   onUpdateStudents={handleUpdateStudents}
                   onNavigate={setCurrentView}
                   onLogout={handleLogout}
+                  onRequireAuth={() => handleOpenAuth('login')}
                 />
               ) : (
                 <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">
@@ -2390,19 +2434,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </div>
-
-          <div className="mt-10 flex flex-col items-start justify-between gap-4 border-t border-neutral-200 pt-6 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400 sm:flex-row sm:items-center">
-            <button
-              type="button"
-              onClick={() => setIsDeveloperFrameOpen(true)}
-              className="group inline-flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-xs font-bold text-[#151515] transition-colors hover:border-[#E31B23] hover:text-[#E31B23] dark:border-neutral-700 dark:bg-[#18181D] dark:text-neutral-200 dark:hover:border-[#E31B23]"
-            >
-              <span>تطوير حسام احمد</span>
-              <span dir="ltr" className="font-mono text-[11px] text-neutral-500 transition-colors group-hover:text-[#E31B23] dark:text-neutral-400">
-                &lt;Developed by=&quot;HOSSAM_AHMED&quot; /&gt;
-              </span>
-            </button>
           </div>
         </div>
       </footer>

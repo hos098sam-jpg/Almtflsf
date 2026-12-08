@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 import { LuckyWheelModal } from './LuckyWheelModal';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
+import { LiveSessionsHub } from './LiveSessionsHub';
 const motafalsifaLogo = '/logo.png';
 import { getClientAuthHeaders } from '../utils/authToken';
 import {
@@ -158,6 +159,7 @@ type AdminTabType =
   | 'weekly_sales'
   | 'students'
   | 'courses'
+  | 'live_studio'
   | 'manual_exam'
   | 'settings'
   | 'notifications'
@@ -1383,6 +1385,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <span className="font-black text-[#E31B23]">
               {activeTab === 'students' && '👥 إدارة الطلاب'}
               {activeTab === 'courses' && '📚 إدارة الكورسات'}
+              {activeTab === 'live_studio' && '🔴 الحصص المباشرة (Live Studio)'}
               {activeTab === 'weekly_sales' && '💰 مبيعات واشتراكات الكورسات'}
               {activeTab === 'analytics' && '📊 الإحصائيات والتحليلات'}
               {activeTab === 'manual_exam' && '📝 منشئ الامتحانات اليدوي'}
@@ -1428,6 +1431,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}>
               {courses.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('live_studio')}
+            className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+              activeTab === 'live_studio'
+                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/25'
+                : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
+            }`}
+          >
+            <Radio className={`w-4 h-4 shrink-0 ${activeTab === 'live_studio' ? 'text-white animate-pulse' : 'text-rose-600'}`} />
+            <span>الحصص المباشرة (Live) 🔴</span>
           </button>
 
           <button
@@ -1559,6 +1575,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* ========================================================================= */}
       {/* TAB 0: ANALYTICS & RECHARTS STATISTICAL DASHBOARD */}
       {/* ========================================================================= */}
+      {activeTab === 'live_studio' && (
+        <div className="space-y-6 animate-fadeIn">
+          <LiveSessionsHub
+            mode="teacher"
+            currentUser={currentUser}
+            courses={courses}
+            onRequireAuth={onOpenAuth}
+          />
+        </div>
+      )}
+
       {activeTab === 'analytics' && (
         <AdminAnalyticsDashboard
           students={students}
@@ -4475,6 +4502,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Dashboard → Workers &amp; Pages → مشروعك → Settings → Variables and Secrets → Production → Add variable/secret ثم أعد النشر (Retry deployment).
                   </div>
                 </div>
+              </div>
+
+              <div className="pt-4">
+                <LiveSessionsHub mode="teacher" currentUser={currentUser} courses={courses} onRequireAuth={onOpenAuth} />
               </div>
             </div>
           </div>

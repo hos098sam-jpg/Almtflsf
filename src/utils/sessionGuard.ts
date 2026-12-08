@@ -88,6 +88,12 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
               body.code === 'SESSION_KILLED_BY_CONCURRENT_DEVICE')
           ) {
             activeForceLogoutCallback?.(body.error || 'تم تسجيل الدخول من جهاز آخر');
+          } else if (body && typeof body.error === 'string' && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('al_motafalsifa_session_expired', {
+                detail: { message: body.error, url: urlStr },
+              })
+            );
           }
         }
       } catch {

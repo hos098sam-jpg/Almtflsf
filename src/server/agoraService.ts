@@ -85,12 +85,15 @@ export function generateAgoraRtcToken(
   channelName: string,
   uid: string | number,
   role: 'publisher' | 'subscriber' = 'subscriber',
-  expireSeconds: number = 3600 * 4
-): { token: string | null; appId: string; channel: string; uid: number; role: string; expiresAt: number; testingMode: boolean } {
+  expireSeconds: number = 3600 * 4,
+  forceAccount?: 1 | 2
+): { token: string | null; appId: string; channel: string; uid: number; role: string; expiresAt: number; testingMode: boolean; activeAccount: 1 | 2 } {
   const acc1 = getResolvedAccount(1);
   const acc2 = getResolvedAccount(2);
-  const active = activeAgoraAccountIndex === 1 ? acc1 : acc2;
-  const fallback = activeAgoraAccountIndex === 1 ? acc2 : acc1;
+  const preferredIdx: 1 | 2 = forceAccount || activeAgoraAccountIndex;
+  const active = preferredIdx === 1 ? acc1 : acc2;
+  const fallback = preferredIdx === 1 ? acc2 : acc1;
+  const resolvedIdx: 1 | 2 = active.appId ? preferredIdx : (fallback.appId ? (preferredIdx === 1 ? 2 : 1) : 1);
   const effective = active.appId ? active : fallback;
 
   const appId = effective.appId;
@@ -113,6 +116,7 @@ export function generateAgoraRtcToken(
       role,
       expiresAt,
       testingMode: false,
+      activeAccount: resolvedIdx,
     };
   }
 
@@ -126,6 +130,7 @@ export function generateAgoraRtcToken(
       role,
       expiresAt,
       testingMode: true,
+      activeAccount: resolvedIdx,
     };
   }
 
@@ -148,5 +153,6 @@ export function generateAgoraRtcToken(
     role,
     expiresAt,
     testingMode: false,
+    activeAccount: resolvedIdx,
   };
 }
