@@ -79,7 +79,6 @@ import {
   Course,
   CourseType,
   CourseExam,
-  Competition,
   PlatformSettings,
   ExamQuestion,
   SchoolYearGrade,
@@ -100,7 +99,6 @@ import {
   deleteUserFromServer,
   addDeletedUserId,
   saveExamToStore,
-  saveCompetitions,
   getSavedSubmissions,
   saveSubmissions,
   fetchAndMergeSubmissions,
@@ -138,13 +136,11 @@ import {
 interface AdminDashboardProps {
   currentUser: User | null;
   courses: Course[];
-  competitions: Competition[];
   students: User[];
   platformSettings: PlatformSettings;
   requestedTab?: string | null;
   requestedTabNonce?: number;
   onUpdateCourses: (courses: Course[], skipPersist?: boolean) => void;
-  onUpdateCompetitions: (competitions: Competition[], skipPersist?: boolean) => void;
   onUpdateStudents: (students: User[], skipPersist?: boolean) => void;
   onUpdateSettings: (settings: PlatformSettings, skipPersist?: boolean) => void;
   onOpenAuth: () => void;
@@ -168,13 +164,11 @@ type AdminTabType =
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUser,
   courses,
-  competitions,
   students,
   platformSettings,
   requestedTab,
   requestedTabNonce,
   onUpdateCourses,
-  onUpdateCompetitions,
   onUpdateStudents,
   onUpdateSettings,
   onOpenAuth,
@@ -552,14 +546,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // --- Submissions (used for student analytics & parent reports) ---
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>([]);
 
-  // --- Competition Creation State ---
-  const [isAddCompModalOpen, setIsAddCompModalOpen] = useState(false);
-  const [compTitle, setCompTitle] = useState('');
-  const [compYear, setCompYear] = useState<string>('الصف الأول الثانوي');
-  const [compDuration, setCompDuration] = useState<number>(15);
-  const [compDesc, setCompDesc] = useState('');
-  const [compPrize, setCompPrize] = useState('');
-
   // --- Settings State ---
   const [settingsForm, setSettingsForm] = useState<PlatformSettings>(platformSettings);
 
@@ -610,21 +596,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loggedInStudentsCount = registeredStudents.filter(isStudentLoggedIn).length;
 
   const activePublishedCoursesCount = useMemo(() => courses.filter((c) => c.isPublished).length, [courses]);
-  const competitionEngagementRate = useMemo(() => {
-    const studentIds = new Set<string>();
-    competitions.forEach((c) => {
-      (c.leaderboard || []).forEach((p) => {
-        if (p.studentId || p.studentPhone) studentIds.add(p.studentId || p.studentPhone);
-      });
-    });
-    submissions.forEach((s) => {
-      if (s.isCompetition || s.competitionId) {
-        if (s.studentId || s.studentPhone) studentIds.add(s.studentId || s.studentPhone);
-      }
-    });
-    if (registeredStudents.length === 0) return 0;
-    return Math.min(100, Math.round((studentIds.size / registeredStudents.length) * 100));
-  }, [competitions, submissions, registeredStudents]);
 
   const filteredStudents = registeredStudents.filter((s) => {
     const searchLower = (studentSearch || '').toLowerCase();
@@ -1285,45 +1256,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     ]);
   };
 
-  // --- Competition Actions ---
-  const handleCreateCompetition = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!compTitle.trim()) return;
-
-    const newComp: Competition = {
-      id: `comp-${Date.now()}`,
-      title: compTitle.trim(),
-      schoolYear: compYear,
-      durationMinutes: Number(compDuration) || 15,
-      isFree: true,
-      description: compDesc || 'مسابقة تنافسية كبرى لجميع طلاب الجمهورية مع تصحيح فوري ولوحة شرف مباشرة.',
-      prizeInfo: compPrize || 'وسام التفوق + كورس مجاني مهدى من الإدارة',
-      isPublished: true,
-      createdAt: new Date().toISOString().split('T')[0],
-      participantsCount: 0,
-      leaderboard: [],
-      questions: [],
-    };
-
-    const updated = [newComp, ...competitions];
-    onUpdateCompetitions(updated);
-    saveCompetitions(updated);
-    setIsAddCompModalOpen(false);
-    setCompTitle('');
-    setCompDesc('');
-    setCompPrize('');
-    showFeedback(`تم إنشاء مسابقة (${newComp.title}) بنجاح!`);
-  };
-
-  const handleDeleteCompetition = (compId: string, compTitle: string) => {
-    if (window.confirm(`هل أنت متأكد من حذف مسابقة (${compTitle})؟`)) {
-      const updated = competitions.filter((c) => c.id !== compId);
-      onUpdateCompetitions(updated);
-      saveCompetitions(updated);
-      showFeedback(`تم حذف مسابقة (${compTitle}) بنجاح!`, 'error');
-    }
-  };
-
   // --- Settings Actions ---
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1590,7 +1522,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <AdminAnalyticsDashboard
           students={students}
           courses={courses}
-          competitions={competitions}
           submissions={submissions}
           onNavigateTab={(tab) => setActiveTab(tab)}
         />
@@ -3950,8 +3881,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPendingDangerConfirm(null);
                     onUpdateCourses([]);
                     saveCourses([]);
-                    onUpdateCompetitions([]);
-                    saveCompetitions([]);
                     onUpdateStudents([]);
                     saveUsers([]);
                     saveSubmissions([]);
@@ -4239,7 +4168,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       const data = await loadAllFromCloud();
                       if (data.courses) onUpdateCourses(data.courses, true);
                       if (data.users) onUpdateStudents(data.users, true);
-                      if (data.competitions) onUpdateCompetitions(data.competitions, true);
                       if (data.settings) onUpdateSettings(data.settings, true);
                       showFeedback('تم استيراد وتحديث البيانات من سحابة Supabase بنجاح! 🔄', 'success');
                     } catch (e: any) {

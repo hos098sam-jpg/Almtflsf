@@ -32,7 +32,6 @@ import {
   AppView,
   User,
   Course,
-  Competition,
   PlatformSettings
 } from './types';
 import { Navbar } from './components/Navbar';
@@ -49,7 +48,6 @@ import { NotificationsView } from './components/NotificationsView';
 import { MyCoursesView } from './components/MyCoursesView';
 import { MyAccountView } from './components/MyAccountView';
 import { StudentDashboard } from './components/StudentDashboard';
-import { TeacherDashboard } from './components/TeacherDashboard';
 import { TeacherPermissionsDashboard } from './components/TeacherPermissionsDashboard';
 import { TeacherShowcaseView } from './components/TeacherShowcaseView';
 import { LoginPage } from './components/LoginPage';
@@ -58,14 +56,11 @@ import { TeacherAddCoursePage } from './components/TeacherAddCoursePage';
 import { TeacherStudentsPage } from './components/TeacherStudentsPage';
 import { TeacherStudentProgressPage } from './components/TeacherStudentProgressPage';
 import { TeacherEssayGradingPage } from './components/TeacherEssayGradingPage';
-import { AndroidInstallModal } from './components/AndroidInstallModal';
-import { FlutterMobileAppPreviewModal } from './components/FlutterMobileAppPreviewModal';
 import { StudentReviewStatus } from './components/StudentReviewStatus';
 import { PrivacyTermsModal } from './components/PrivacyTermsModal';
 import { FloatingSupportChat } from './components/FloatingSupportChat';
 import { AssistantWorkspaceView } from './components/AssistantWorkspaceView';
 import { ThemeCustomizerModal } from './components/ThemeCustomizerModal';
-import { DeveloperFrameModal } from './components/DeveloperFrameModal';
 import {
   applyPlatformThemeColors,
   resetPlatformThemeColors,
@@ -82,8 +77,6 @@ import {
   getSavedCourses,
   saveCourses,
   mergeCourses,
-  getSavedCompetitions,
-  saveCompetitions,
   getSavedUsers,
   saveUsers,
   mergeUsers,
@@ -243,7 +236,6 @@ const defaultSafePlatformSettings: PlatformSettings = {
 export default function App() {
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(getSavedPlatformSettings());
   const [courses, setCourses] = useState<Course[]>(getSavedCourses());
-  const [competitions, setCompetitions] = useState<Competition[]>(getSavedCompetitions());
   const [students, setStudents] = useState<User[]>(getSavedUsers());
   const initialParsedRoute =
     typeof window !== 'undefined' ? parsePathnameToRoute(window.location.pathname) : { view: 'home' as AppView };
@@ -304,7 +296,6 @@ export default function App() {
     const saved = getSavedCourses();
     return saved.find((c) => matchesUrlId(c.id, initialParsedRoute.courseId)) || null;
   });
-  const [selectedCompetition, setSelectedCompetition] = useState<Competition | null>(null);
   const [selectedTeacherForView, setSelectedTeacherForView] = useState<User | null>(() => {
     if (!initialParsedRoute.teacherId) return null;
     const saved = getSavedUsers();
@@ -313,15 +304,12 @@ export default function App() {
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup' | 'parent'>('login');
-  const [isAndroidModalOpen, setIsAndroidModalOpen] = useState(false);
-  const [isFlutterAppModalOpen, setIsFlutterAppModalOpen] = useState(false);
   const [isPrivacyTermsModalOpen, setIsPrivacyTermsModalOpen] = useState(
     initialParsedRoute.view === 'privacy' || initialParsedRoute.view === 'terms'
   );
   const [privacyTermsInitialTab, setPrivacyTermsInitialTab] = useState<'privacy' | 'terms'>(
     initialParsedRoute.view === 'terms' ? 'terms' : 'privacy'
   );
-  const [isDeveloperFrameOpen, setIsDeveloperFrameOpen] = useState(false);
   const [isHomeVisualEditorOpen, setIsHomeVisualEditorOpen] = useState(false);
   const [isThemeCustomizerOpen, setIsThemeCustomizerOpen] = useState(false);
   const [customThemeConfig, setCustomThemeConfig] = useState<PlatformThemeConfig | null>(() => loadSavedThemeColors());
@@ -725,9 +713,6 @@ export default function App() {
         onSettings: (newSettings) => {
           if (isMounted) setPlatformSettings(newSettings);
         },
-        onCompetitions: (newComps) => {
-          if (isMounted) setCompetitions(newComps);
-        },
         onNotifications: (newNotifs) => {
           if (!isMounted) return;
           const brandNew = newNotifs.find((n) => !knownNotifIds.has(n.id));
@@ -802,9 +787,6 @@ export default function App() {
               setStudents((prev) => mergeUsers(prev, data.users));
             }
             console.log("✅ تم اعتماد المستخدمين من السحابة:", data.users.length);
-          }
-          if (Array.isArray(data.competitions)) {
-            setCompetitions(data.competitions);
           }
           if (data.settings) {
             setPlatformSettings(data.settings);
@@ -1040,11 +1022,6 @@ export default function App() {
       const updated = newCourses.find((c) => c.id === selectedCourse.id);
       if (updated) setSelectedCourse(updated);
     }
-  };
-
-  const handleUpdateCompetitions = (newCompetitions: Competition[], skipPersist = false) => {
-    setCompetitions(newCompetitions);
-    if (!skipPersist) saveCompetitions(newCompetitions);
   };
 
   const handleUpdateStudents = (newStudents: User[], skipPersist = false) => {
@@ -1514,7 +1491,6 @@ export default function App() {
     setSelectedCourse(null);
     setPendingCourseId(null);
     setActiveCourseMedia(null);
-    setSelectedCompetition(null);
     setCurrentView(redirectView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -1597,10 +1573,6 @@ export default function App() {
     setSelectedCourse(course);
     setCurrentView('course_detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-  const handleSelectCompetition = (competition: Competition) => {
-    if (!currentUser) { handleOpenAuth('login'); return; }
-    setSelectedCompetition(competition); setCurrentView('competition_take'); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const themeModalNode = (
@@ -1731,7 +1703,6 @@ export default function App() {
           platformSettings={platformSettings}
           theme={theme}
           onToggleTheme={toggleTheme}
-          onOpenFlutterApp={() => setIsFlutterAppModalOpen(true)}
           onOpenThemeCustomizer={isAdminUser ? () => setIsThemeCustomizerOpen(true) : undefined}
         />
         <main className="flex-1 min-w-0 w-full overflow-x-clip px-3 sm:px-6 lg:px-8 py-6 transition-all duration-300">
@@ -1900,7 +1871,6 @@ export default function App() {
               <LandingHome
                 platformSettings={platformSettings}
                 courses={courses}
-                competitions={competitions}
                 currentUser={currentUser}
                 teachers={students.filter((s) => s.role === 'teacher')}
                 onNavigate={(view) => {
@@ -1909,7 +1879,6 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onSelectCourse={handleSelectCourse}
-                onSelectCompetition={handleSelectCompetition}
                 onSelectTeacher={(teacher) => {
                   setSelectedTeacherForView(teacher);
                   setCurrentView('teacher_profile');
@@ -2167,13 +2136,11 @@ export default function App() {
               <AdminDashboard
                 currentUser={currentUser}
                 courses={courses}
-                competitions={competitions}
                 students={students}
                 platformSettings={platformSettings}
                 requestedTab={adminRequestedTab}
                 requestedTabNonce={adminTabNonce}
                 onUpdateCourses={handleUpdateCourses}
-                onUpdateCompetitions={handleUpdateCompetitions}
                 onUpdateStudents={handleUpdateStudents}
                 onUpdateSettings={handleUpdateSettings}
                 onOpenAuth={() => handleOpenAuth('login')}
@@ -2439,8 +2406,6 @@ export default function App() {
       </footer>
       </div>
       <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
-      <AndroidInstallModal isOpen={isAndroidModalOpen} onClose={() => setIsAndroidModalOpen(false)} />
-      <FlutterMobileAppPreviewModal isOpen={isFlutterAppModalOpen} onClose={() => setIsFlutterAppModalOpen(false)} currentUser={currentUser} />
       <PrivacyTermsModal isOpen={isPrivacyTermsModalOpen} initialTab={privacyTermsInitialTab} onClose={() => setIsPrivacyTermsModalOpen(false)} />
       <FloatingSupportChat
         currentUser={currentUser}
@@ -2480,10 +2445,6 @@ export default function App() {
           </div>
         </div>
       )}
-      <DeveloperFrameModal
-        open={isDeveloperFrameOpen}
-        onClose={() => setIsDeveloperFrameOpen(false)}
-      />
       {isAdminUser && themeModalNode}
     </div>
   );

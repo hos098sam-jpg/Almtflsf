@@ -31,13 +31,12 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import type { Course, Competition, User, StudentExamSubmission } from '../types';
+import type { Course, User, StudentExamSubmission } from '../types';
 import { isStudentCurrentlyOnline } from '../utils/studentStats';
 
 interface AdminAnalyticsDashboardProps {
   students: User[];
   courses: Course[];
-  competitions?: Competition[];
   submissions: StudentExamSubmission[];
   onNavigateTab?: (tab: 'students' | 'courses') => void;
 }

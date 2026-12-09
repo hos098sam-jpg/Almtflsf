@@ -30,7 +30,6 @@ interface NavbarProps {
   platformSettings: PlatformSettings;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  onOpenFlutterApp?: () => void;
   onOpenThemeCustomizer?: () => void;
 }
 

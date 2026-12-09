@@ -539,8 +539,6 @@ export type AppView =
   | 'my_courses'
   | 'forum'
   | 'my_account'
-  | 'competitions'
-  | 'competition_take'
   | 'exam_take'
   | 'login'
   | 'signup'

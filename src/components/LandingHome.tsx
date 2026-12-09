@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 import learningDeskImg from '../assets/images/learning_desk_visual_1795340027547.jpg';
 import courseCoverFallback from '../assets/images/course_cover_fallback_1795340027848.jpg';
-import { PlatformSettings, Course, Competition, AppView, User, HomeSectionConfig, CustomHomeBlock, HeroExtraItem } from '../types';
+import { PlatformSettings, Course, AppView, User, HomeSectionConfig, CustomHomeBlock, HeroExtraItem } from '../types';
 import { getStudentEnrolledCourses } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
@@ -58,12 +58,10 @@ import {
 interface LandingHomeProps {
   platformSettings: PlatformSettings;
   courses: Course[];
-  competitions: Competition[];
   currentUser: User | null;
   teachers?: User[];
   onNavigate: (view: AppView) => void;
   onSelectCourse: (course: Course) => void;
-  onSelectCompetition: (comp: Competition) => void;
   onSelectTeacher?: (teacher: User) => void;
   onOpenAuth: (mode?: 'login' | 'signup' | 'parent') => void;
   onEnrollCourse?: (course: Course) => void;
@@ -154,12 +152,10 @@ const ScrollRevealItem: React.FC<{
 export const LandingHome: React.FC<LandingHomeProps> = ({
   platformSettings,
   courses,
-  competitions,
   currentUser,
   teachers = [],
   onNavigate,
   onSelectCourse,
-  onSelectCompetition,
   onSelectTeacher,
   onOpenAuth,
   onEnrollCourse,
@@ -1485,9 +1481,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             </section>
           </div>
         );
-
-      case 'competitions':
-        return null;
 
       case 'features':
         return (
