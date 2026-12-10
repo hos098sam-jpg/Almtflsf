@@ -279,12 +279,9 @@ export async function getClientAuthToken(forceRefresh = false): Promise<string |
       doesServerTokenMatchIdentity(savedServerToken, activeIdentity)
   );
 
-  // When a matching server-issued HMAC token exists, prefer it on normal requests so Express
-  // never fails with 401 if local env lacks SUPABASE_ANON_KEY. On forceRefresh, try Supabase first.
-  if (!forceRefresh && hasValidServerToken) {
-    return savedServerToken;
-  }
-
+  // Cloudflare Pages Functions (including Mux playback-token) validates the
+  // Supabase JWT through auth.getUser(). Prefer it whenever available. The
+  // server-issued token remains a fallback for the legacy Node deployment.
   const sbToken = await getValidSupabaseToken(activeIdentity, forceRefresh);
   if (sbToken) {
     return sbToken;
@@ -334,4 +331,3 @@ export async function getClientAuthHeaders(
   }
   return headers;
 }
-

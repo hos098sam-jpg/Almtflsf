@@ -50,7 +50,7 @@ import {
   extractVideoUrlFromTicket,
 } from '../utils/mediaUtils';
 import { getVideoProgress, saveVideoProgress, clearVideoProgress } from '../utils/videoProgress';
-import { getClientAuthHeaders } from '../utils/authToken';
+import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 
 declare global {
   interface Window {
@@ -2202,6 +2202,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           signRes = await fetch(endpoint, { method: 'POST', headers, body: signBody }).catch(() => signRes);
         }
+        if (signRes.status === 401 && isAuth) {
+          // Cloudflare/Mux validates a Supabase JWT, while the legacy Node
+          // path may have supplied its server token first. Refresh Supabase
+          // once and retry before treating the session as genuinely expired.
+          const refreshedToken = await getClientAuthToken(true).catch(() => null);
+          if (refreshedToken) {
+            headers = {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${refreshedToken}`,
+            };
+            signRes = await fetch(endpoint, { method: 'POST', headers, body: signBody }).catch(() => signRes);
+          }
+        }
         if (signRes.status === 401) {
           return { url: '', forceLogout: true };
         }
@@ -2236,11 +2249,21 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
       }
       try {
-        const muxHeaders = await getClientAuthHeaders();
-        const tokenResponse = await fetch(
+        let muxHeaders = await getClientAuthHeaders();
+        let tokenResponse = await fetch(
           `/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
           { headers: muxHeaders }
         );
+        if (tokenResponse.status === 401 && currentUser?.id) {
+          const refreshedToken = await getClientAuthToken(true).catch(() => null);
+          if (refreshedToken) {
+            muxHeaders = { Authorization: `Bearer ${refreshedToken}` };
+            tokenResponse = await fetch(
+              `/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
+              { headers: muxHeaders }
+            );
+          }
+        }
         const tokenData = await tokenResponse.json().catch(() => ({}));
         if (tokenResponse.status === 403) {
           return {
