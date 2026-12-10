@@ -176,6 +176,15 @@ export async function uploadVideoDirectlyToMux(
     throw new Error('تم رفع الفيديو إلى سحابة Mux بنجاح، جاري إنهاء المعالجة في الخلفية. يمكنك حفظ الدرس الآن.');
   }
 
+  // Never let an Asset ID masquerade as a Playback ID. Older API responses
+  // could include a playable URL while omitting the separate field, so derive
+  // it from stream.mux.com when possible and reject an unresolved asset.
+  const playbackIdFromUrl = playbackUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)\.m3u8/i)?.[1] || '';
+  playbackId = playbackId || playbackIdFromUrl;
+  if (!playbackId || (assetId && playbackId === assetId)) {
+    throw new Error('تم رفع الفيديو إلى Mux، لكن لم يتم إنشاء Playback ID صالح بعد. يرجى الانتظار حتى تكتمل معالجة الفيديو ثم المحاولة مرة أخرى.');
+  }
+
   const elapsedSec = Math.max(0.5, (Date.now() - startTime) / 1000);
   const avgSpeed = (totalBytes / (1024 * 1024) / elapsedSec).toFixed(1);
   const estMinutes =
@@ -238,4 +247,3 @@ export async function deleteMuxVideoFromServer(params: {
     return { success: false, error: err?.message || 'تعذر الاتصال بالخادم لحذف الفيديو من Mux.' };
   }
 }
-
