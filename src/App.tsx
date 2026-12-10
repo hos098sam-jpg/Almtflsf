@@ -609,12 +609,8 @@ export default function App() {
           const inLoginGraceWindow = Boolean(loginTs && Date.now() - loginTs < 6000);
           const localTok = getSessionToken() || currentMe?.current_session_token || currentMe?.activeSessionId || '';
           const incomingTok = sbUser.current_session_token || sbUser.activeSessionId || '';
-          if (currentMe && currentMe.role === 'student') {
-            if (!inLoginGraceWindow && localTok && incomingTok && incomingTok !== localTok) {
-              triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
-              return;
-            }
-          }
+          // The server session endpoint is authoritative. Do not evict a
+          // newly logged-in browser based on a delayed Supabase profile event.
           // Preserve active local identity, session tokens & newer device binding when Supabase auth listener fires right after login
           const sbTs = sbUser.updatedAt ? Date.parse(sbUser.updatedAt) || 0 : 0;
           const meTs = currentMe?.updatedAt ? Date.parse(currentMe.updatedAt) || 0 : 0;
@@ -724,21 +720,6 @@ export default function App() {
                   (myPhone.length >= 10 && normalizePhoneDigits(u.phone) === myPhone)
               );
               if (fresh) {
-                if (currentMe.role === 'student') {
-                  const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
-                  const incomingTok = fresh.current_session_token || fresh.activeSessionId || '';
-                  const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-                  if (Date.now() - loginTs > 3500) {
-                    if (localTok && !incomingTok) {
-                      triggerConcurrentLogoutRef.current('تم إنهاء جلستك من قِبل الإدارة.');
-                      return;
-                    }
-                    if (localTok && incomingTok && incomingTok !== localTok) {
-                      triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
-                      return;
-                    }
-                  }
-                }
                 const previousStatus = currentMe.status;
                 const freshUser: User = ensureUserPrivileges({
                   ...currentMe,
@@ -1215,17 +1196,6 @@ export default function App() {
 
         const authHeaders = await getClientAuthHeaders();
         if (!authHeaders.Authorization) {
-          if (isSupabaseConfigured() && activeMe.role === 'student') {
-            const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
-            if (sbProfile) {
-              const sbToken = sbProfile.current_session_token || sbProfile.activeSessionId;
-              if (localSessionId && sbToken && sbToken !== localSessionId) {
-                triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
-              } else if (localSessionId && !sbToken) {
-                triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
-              }
-            }
-          }
           return;
         }
 
@@ -1242,20 +1212,6 @@ export default function App() {
           return;
         }
         if (!res.ok) {
-          if (isSupabaseConfigured() && activeMe.role === 'student') {
-            const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
-            if (sbProfile) {
-              const sbToken = sbProfile.current_session_token || sbProfile.activeSessionId;
-              if (localSessionId && sbToken && sbToken !== localSessionId) {
-                triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
-                return;
-              }
-              if (localSessionId && !sbToken) {
-                triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
-                return;
-              }
-            }
-          }
           return;
         }
         const data = await res.json();
@@ -1275,42 +1231,10 @@ export default function App() {
             return;
           }
 
-          if (!serverToken) {
-            if (isSupabaseConfigured()) {
-              const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
-              const sbToken = sbProfile?.current_session_token || sbProfile?.activeSessionId || '';
-              if (sbProfile) {
-                if (localSessionId && sbToken && sbToken !== localSessionId) {
-                  triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
-                  return;
-                }
-                if (localSessionId && !sbToken) {
-                  triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
-                  return;
-                }
-              }
-            }
-            const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-            if (postHeaders.Authorization) {
-              const devPayload = await getDeviceInfoPayload().catch(() => ({
-                deviceId: activeMe.currentDeviceId || '',
-                deviceName: activeMe.currentDeviceName || '',
-                fingerprintHash: fp,
-              }));
-              fetch('/api/auth/register-session', {
-                method: 'POST',
-                headers: postHeaders,
-                body: JSON.stringify({
-                  userId: activeMe.id,
-                  phone: activeMe.phone || '',
-                  current_session_token: localSessionId,
-                  activeSessionId: localSessionId,
-                  deviceId: devPayload.deviceId || activeMe.currentDeviceId || '',
-                  deviceName: devPayload.deviceName || activeMe.currentDeviceName || '',
-                  deviceFingerprint: fp,
-                }),
-              }).catch(() => {});
-            }
+          if (!serverToken && localSessionId) {
+            // A missing authoritative token means this browser has no active
+            // server session. Never recreate it from a stale local token.
+            triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
           }
         }
       } catch {}

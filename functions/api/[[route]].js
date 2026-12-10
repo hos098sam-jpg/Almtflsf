@@ -2316,10 +2316,11 @@ export const onRequest = async (context) => {
       const isStaffClaim = claimedRole === 'admin' || claimedRole === 'teacher' || claimedRole === 'assistant';
       const roleTampered = isStaffClaim && !staffCheck.isStaff;
       const tokenMismatch = isStudent && Boolean(activeSessionId && (!clientSessionId || activeSessionId !== clientSessionId));
-      const explicitlyTerminated = isStudent && Boolean(!activeSessionId && clientSessionId && norm?.lastLogoutAt);
+      const noActiveSession = isStudent && Boolean(!activeSessionId && clientSessionId);
+      const explicitlyTerminated = noActiveSession && Boolean(norm?.lastLogoutAt);
       const fpMismatch = isStudent && Boolean(serverFp && clientFp && serverFp !== clientFp);
 
-      if ((tokenMismatch || explicitlyTerminated || fpMismatch) && !roleTampered) {
+      if ((tokenMismatch || noActiveSession || fpMismatch) && !roleTampered) {
         const killMsg = explicitlyTerminated ? 'تم إنهاء جلستك من قِبل الإدارة.' : 'تم تسجيل الدخول من جهاز آخر';
         return new Response(JSON.stringify({
           success: false,

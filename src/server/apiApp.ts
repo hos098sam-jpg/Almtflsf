@@ -6581,10 +6581,11 @@ app.get("/api/auth/check-session/:userId", verifyCloudAuthToken, async (req: Aut
 
     // Concurrent multi-device session check strictly enforces for students (staff accounts may access across multiple devices)
     const tokenMismatch = isStudent && Boolean(activeSessionId && (!clientSessionId || activeSessionId !== clientSessionId));
-    const explicitlyTerminated = isStudent && Boolean(!activeSessionId && clientSessionId && matched?.lastLogoutAt);
+    const noActiveSession = isStudent && Boolean(!activeSessionId && clientSessionId);
+    const explicitlyTerminated = noActiveSession && Boolean(matched?.lastLogoutAt);
     const activeFp = String(meta?.device_fingerprint || matched?.device_fingerprint || '').trim();
     const fpMismatch = isStudent && Boolean(activeFp && clientFp && activeFp !== clientFp);
-    const sessionKilled = tokenMismatch || explicitlyTerminated || fpMismatch || roleTampered;
+    const sessionKilled = tokenMismatch || noActiveSession || fpMismatch || roleTampered;
 
     if (sessionKilled && !roleTampered) {
       const killMsg = explicitlyTerminated
