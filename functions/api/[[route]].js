@@ -932,7 +932,7 @@ export const onRequest = async (context) => {
       const payloadBody = JSON.stringify({
         cors_origin: new URL(request.url).origin,
         new_asset_settings: {
-          playback_policy: playbackPolicy,
+          playback_policies: playbackPolicy,
           passthrough: JSON.stringify({ courseId, title: String(body.title || 'فيديو تعليمي').slice(0, 160) }),
         },
       });
