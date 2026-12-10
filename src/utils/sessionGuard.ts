@@ -1,4 +1,4 @@
-import { getClientAuthToken, getSessionToken } from './authToken';
+import { getClientAuthToken, getFallbackAlternateToken, getSessionToken } from './authToken';
 import { getStableBrowserFingerprint } from './deviceFingerprint';
 
 type ForceLogoutCallback = (message?: string) => void;
@@ -30,6 +30,22 @@ function shouldAttachSessionHeaders(urlStr: string): boolean {
   }
 }
 
+const BACKGROUND_AUTH_SILENT_PREFIXES = [
+  '/api/auth/heartbeat',
+  '/api/auth/logout',
+  '/api/auth/check-session',
+  '/api/auth/validate-session',
+];
+
+function isSilentBackgroundAuthUrl(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    return BACKGROUND_AUTH_SILENT_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+  } catch {
+    return BACKGROUND_AUTH_SILENT_PREFIXES.some((prefix) => urlStr.startsWith(prefix));
+  }
+}
+
 /**
  * Installs a global window.fetch interceptor that:
  * 1) Injects x-session-token and x-device-fingerprint on every protected /api/* request
@@ -52,12 +68,15 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
         : input.url;
 
     let nextInit = init;
+    let hadAuthHeader = false;
     if (shouldAttachSessionHeaders(urlStr)) {
       const sessionToken = getSessionToken();
       const fingerprint = getStableBrowserFingerprint();
       const headers = new Headers(
         init?.headers || (input instanceof Request ? input.headers : undefined)
       );
+
+      hadAuthHeader = headers.has('Authorization') && Boolean(headers.get('Authorization')?.trim());
 
       if (sessionToken && !headers.has('x-session-token')) {
         headers.set('x-session-token', sessionToken);
@@ -72,7 +91,55 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
       };
     }
 
-    const response = await originalFetch(input, nextInit);
+    let response = await originalFetch(input, nextInit);
+
+    // If a protected call returned 401 and wasn't FORCE_LOGOUT, try refreshing the auth token once seamlessly
+    if (
+      response.status === 401 &&
+      shouldAttachSessionHeaders(urlStr) &&
+      !isSilentBackgroundAuthUrl(urlStr)
+    ) {
+      try {
+        const clonedCheck = response.clone();
+        const checkBody = await clonedCheck.json().catch(() => null);
+        const isForceLogout = Boolean(
+          checkBody &&
+            (checkBody.code === 'FORCE_LOGOUT' ||
+              checkBody.forceLogout === true ||
+              checkBody.sessionKilled === true ||
+              checkBody.code === 'SESSION_KILLED_BY_CONCURRENT_DEVICE')
+        );
+        if (!isForceLogout) {
+          const prevHeaders = new Headers(
+            nextInit?.headers || (input instanceof Request ? input.headers : undefined)
+          );
+          const prevToken = prevHeaders.get('Authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
+          const refreshedToken = await getClientAuthToken(true).catch(() => null);
+          let nextToken = refreshedToken && refreshedToken !== prevToken ? refreshedToken : null;
+          if (!nextToken) {
+            nextToken = await getFallbackAlternateToken(prevToken).catch(() => null);
+          }
+          if (nextToken && nextToken !== prevToken) {
+            prevHeaders.set('Authorization', `Bearer ${nextToken}`);
+            hadAuthHeader = true;
+            response = await originalFetch(input, {
+              ...(nextInit || {}),
+              headers: prevHeaders,
+            });
+            if (response.status === 401) {
+              const altToken = await getFallbackAlternateToken(nextToken).catch(() => null);
+              if (altToken && altToken !== prevToken && altToken !== nextToken) {
+                prevHeaders.set('Authorization', `Bearer ${altToken}`);
+                response = await originalFetch(input, {
+                  ...(nextInit || {}),
+                  headers: prevHeaders,
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+    }
 
     if (response.status === 401 && shouldAttachSessionHeaders(urlStr)) {
       try {
@@ -88,12 +155,21 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
               body.code === 'SESSION_KILLED_BY_CONCURRENT_DEVICE')
           ) {
             activeForceLogoutCallback?.(body.error || 'تم تسجيل الدخول من جهاز آخر');
-          } else if (body && typeof body.error === 'string' && typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('al_motafalsifa_session_expired', {
-                detail: { message: body.error, url: urlStr },
-              })
-            );
+          } else if (
+            hadAuthHeader &&
+            !isSilentBackgroundAuthUrl(urlStr) &&
+            body &&
+            typeof body.error === 'string' &&
+            typeof window !== 'undefined'
+          ) {
+            const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+            if (!loginTs || Date.now() - loginTs > 3000) {
+              window.dispatchEvent(
+                new CustomEvent('al_motafalsifa_session_expired', {
+                  detail: { message: body.error, url: urlStr },
+                })
+              );
+            }
           }
         }
       } catch {

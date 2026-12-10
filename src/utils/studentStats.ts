@@ -99,9 +99,9 @@ export interface GradeAggregateStats {
 
 /**
  * Returns true only if the user has an active session and has sent a heartbeat
- * within the allowed idle threshold (default: 2 minutes).
+ * within the allowed idle threshold (default: 3 minutes).
  */
-export function isStudentCurrentlyOnline(user?: User | null, maxIdleMs = 120000): boolean {
+export function isStudentCurrentlyOnline(user?: User | null, maxIdleMs = 180000): boolean {
   if (!user) return false;
   if (user.isOnline === false) return false;
   const hasToken = Boolean(user.activeSessionId || user.current_session_token);

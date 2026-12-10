@@ -1,5 +1,5 @@
 import { getStableBrowserFingerprint } from './deviceFingerprint';
-import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 
 const SERVER_TOKEN_STORAGE_KEY = 'al_motafalsifa_auth_token';
 const SESSION_TOKEN_STORAGE_KEY = 'al_motafalsifa_current_session_token';
@@ -78,14 +78,25 @@ export function getSavedServerAuthToken(): string | null {
   }
 }
 
-export function clearServerAuthToken(): void {
-  clearSessionToken();
+export function clearServerJwtOnly(): void {
   try {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
   } catch {
     // ignore
   }
+}
+
+export function clearServerAuthToken(): void {
+  clearSessionToken();
+  clearServerJwtOnly();
+}
+
+function normalizePhoneDigits(phone: string | null | undefined): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('20') && digits.length >= 12) return '0' + digits.slice(2);
+  return digits;
 }
 
 function decodeTokenPayload(token: string | null | undefined): Record<string, any> | null {
@@ -120,68 +131,186 @@ export function isAuthTokenExpired(token: string | null | undefined, bufferSecon
   return false;
 }
 
-function getSavedActiveUserIdentity(): { id: string; email: string } {
+function getSavedActiveUserIdentity(): { id: string; uid: string; email: string; phone: string; role: string } {
   try {
-    if (typeof window === 'undefined') return { id: '', email: '' };
+    if (typeof window === 'undefined') return { id: '', uid: '', email: '', phone: '', role: '' };
     const raw = localStorage.getItem('al_motafalsifa_current_user');
-    if (!raw) return { id: '', email: '' };
+    if (!raw) return { id: '', uid: '', email: '', phone: '', role: '' };
     const parsed = JSON.parse(raw);
     return {
       id: String(parsed?.id || '').trim(),
+      uid: String(parsed?.uid || '').trim(),
       email: String(parsed?.email || '').trim().toLowerCase(),
+      phone: normalizePhoneDigits(parsed?.phone),
+      role: String(parsed?.role || '').trim().toLowerCase(),
     };
   } catch {
-    return { id: '', email: '' };
+    return { id: '', uid: '', email: '', phone: '', role: '' };
   }
 }
 
-export async function getClientAuthToken(): Promise<string | null> {
-  const savedServerToken = getSavedServerAuthToken();
-  const hasValidServerToken = Boolean(savedServerToken && !isAuthTokenExpired(savedServerToken, 15));
-  const activeIdentity = getSavedActiveUserIdentity();
+function isSupervisorAliasPair(emailA: string, emailB: string): boolean {
+  const admins = new Set(['hos098sam@gmail.com', 'ho1029ssam@gmail.com']);
+  return admins.has(emailA) && admins.has(emailB);
+}
 
-  if (isSupabaseConfigured()) {
-    try {
-      const sb = getSupabaseClient();
-      if (sb) {
-        const { data } = await sb.auth.getSession();
-        let session = data?.session || null;
+function doesServerTokenMatchIdentity(
+  token: string | null | undefined,
+  identity: { id: string; uid: string; email: string; phone: string; role: string }
+): boolean {
+  if (!token) return false;
+  if (!identity.id && !identity.uid && !identity.email && !identity.phone) return true;
+  const payload = decodeTokenPayload(token);
+  if (!payload) return false;
+  const tokUid = String(payload.uid || '').trim();
+  const tokEmail = String(payload.email || '').trim().toLowerCase();
+  const tokPhone = normalizePhoneDigits(payload.phone_number || payload.phone);
+  if (tokUid && (tokUid === identity.id || tokUid === identity.uid)) return true;
+  if (tokEmail && identity.email && (tokEmail === identity.email || isSupervisorAliasPair(tokEmail, identity.email))) {
+    return true;
+  }
+  if (tokPhone && identity.phone && tokPhone === identity.phone) return true;
+  return false;
+}
 
-        if (session?.access_token) {
-          const nowSec = Math.floor(Date.now() / 1000);
-          const expiringSoon =
-            (typeof session.expires_at === 'number' && session.expires_at <= nowSec + 60) ||
-            isAuthTokenExpired(session.access_token, 60);
+function doesSupabaseSessionMatchIdentity(
+  sbUid: string,
+  sbEmail: string,
+  identity: { id: string; uid: string; email: string; phone: string; role: string }
+): boolean {
+  if (!identity.id && !identity.uid && !identity.email && !identity.phone) return true;
+  if (sbUid && (sbUid === identity.id || sbUid === identity.uid)) return true;
+  if (sbEmail && identity.email) {
+    if (sbEmail === identity.email || isSupervisorAliasPair(sbEmail, identity.email)) return true;
+  }
+  if (sbEmail && identity.phone && sbEmail.endsWith('@al-motafalsifa.edu')) {
+    const localDigits = normalizePhoneDigits(sbEmail.split('@')[0]);
+    if (localDigits && localDigits === identity.phone) return true;
+  }
+  if (!identity.email && !identity.phone) return true;
+  return false;
+}
 
-          if (expiringSoon) {
-            try {
-              const { data: refreshed } = await sb.auth.refreshSession();
-              if (refreshed?.session?.access_token) {
-                session = refreshed.session;
-              }
-            } catch {
-              // ignore refresh errors and check fallback below
-            }
-          }
-
-          const sbToken = session?.access_token?.trim() || '';
-          const sbEmail = String(session?.user?.email || '').trim().toLowerCase();
-          const emailMismatched =
-            Boolean(activeIdentity.email) &&
-            Boolean(sbEmail) &&
-            activeIdentity.email !== sbEmail;
-
-          if (sbToken && !isAuthTokenExpired(sbToken, 10) && !emailMismatched) {
-            return sbToken;
-          }
+/**
+ * Synchronous token lookup for keepalive pagehide/beforeunload requests.
+ */
+export function getSyncAuthTokenForBeacon(): string | null {
+  const identity = getSavedActiveUserIdentity();
+  const serverTok = getSavedServerAuthToken();
+  if (serverTok && !isAuthTokenExpired(serverTok, 10) && doesServerTokenMatchIdentity(serverTok, identity)) {
+    return serverTok;
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      const rawSb = localStorage.getItem('al_motafalsifa_supabase_auth');
+      if (rawSb) {
+        const parsed = JSON.parse(rawSb);
+        const accessTok =
+          parsed?.access_token ||
+          parsed?.currentSession?.access_token ||
+          parsed?.session?.access_token ||
+          '';
+        if (accessTok && !isAuthTokenExpired(accessTok, 10)) {
+          return String(accessTok).trim();
         }
       }
-    } catch {
-      // ignore Supabase token lookup errors
     }
+  } catch {}
+  return null;
+}
+
+async function getValidSupabaseToken(
+  activeIdentity: { id: string; uid: string; email: string; phone: string; role: string },
+  forceRefresh: boolean
+): Promise<string | null> {
+  if (!isSupabaseConfigured()) {
+    await initSupabaseConfigFromServer().catch(() => false);
+  }
+  if (!isSupabaseConfigured()) return null;
+
+  try {
+    const sb = getSupabaseClient();
+    if (!sb) return null;
+
+    const { data } = await sb.auth.getSession();
+    let session = data?.session || null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expiringSoon =
+      !session?.access_token ||
+      forceRefresh ||
+      (typeof session.expires_at === 'number' && session.expires_at <= nowSec + 90) ||
+      isAuthTokenExpired(session.access_token, 90);
+
+    if (expiringSoon) {
+      try {
+        const { data: refreshed } = await sb.auth.refreshSession();
+        if (refreshed?.session?.access_token) {
+          session = refreshed.session;
+        }
+      } catch {
+        // ignore refresh errors and check fallback below
+      }
+    }
+
+    const sbToken = session?.access_token?.trim() || '';
+    const sbEmail = String(session?.user?.email || '').trim().toLowerCase();
+    const sbUid = String(session?.user?.id || '').trim();
+
+    if (
+      sbToken &&
+      !isAuthTokenExpired(sbToken, 10) &&
+      doesSupabaseSessionMatchIdentity(sbUid, sbEmail, activeIdentity)
+    ) {
+      return sbToken;
+    }
+  } catch {
+    // ignore Supabase token lookup errors
+  }
+  return null;
+}
+
+export async function getClientAuthToken(forceRefresh = false): Promise<string | null> {
+  const activeIdentity = getSavedActiveUserIdentity();
+  const savedServerToken = getSavedServerAuthToken();
+  const hasValidServerToken = Boolean(
+    savedServerToken &&
+      !isAuthTokenExpired(savedServerToken, 15) &&
+      doesServerTokenMatchIdentity(savedServerToken, activeIdentity)
+  );
+
+  // When a matching server-issued HMAC token exists, prefer it on normal requests so Express
+  // never fails with 401 if local env lacks SUPABASE_ANON_KEY. On forceRefresh, try Supabase first.
+  if (!forceRefresh && hasValidServerToken) {
+    return savedServerToken;
+  }
+
+  const sbToken = await getValidSupabaseToken(activeIdentity, forceRefresh);
+  if (sbToken) {
+    return sbToken;
   }
 
   return hasValidServerToken ? savedServerToken : null;
+}
+
+export async function getFallbackAlternateToken(failedToken: string): Promise<string | null> {
+  const activeIdentity = getSavedActiveUserIdentity();
+  const cleanFailed = String(failedToken || '').trim();
+  const savedServerToken = getSavedServerAuthToken();
+  const hasValidServerToken = Boolean(
+    savedServerToken &&
+      savedServerToken !== cleanFailed &&
+      !isAuthTokenExpired(savedServerToken, 15) &&
+      doesServerTokenMatchIdentity(savedServerToken, activeIdentity)
+  );
+  if (hasValidServerToken) {
+    return savedServerToken;
+  }
+  const sbToken = await getValidSupabaseToken(activeIdentity, true);
+  if (sbToken && sbToken !== cleanFailed) {
+    return sbToken;
+  }
+  return null;
 }
 
 export async function getClientAuthHeaders(

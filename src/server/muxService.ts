@@ -335,8 +335,10 @@ export async function uploadLocalFileToMux(filePath: string, title?: string): Pr
   };
 }
 
+export const MUX_PLAYBACK_TOKEN_TTL_SECONDS = 480;
+
 /**
- * Generates a signed JWT playback token for Mux video playback
+ * Generates a signed JWT playback token for Mux video playback (8-minute sliding window)
  */
 export function generateMuxPlaybackToken(playbackId: string, signingKeyId?: string, signingPrivateKey?: string): string {
   const effective = getEffectiveSigningKeys();
@@ -357,7 +359,8 @@ export function generateMuxPlaybackToken(playbackId: string, signingKeyId?: stri
   const payload = {
     sub: playbackId,
     aud: 'v',
-    exp: now + 7200,
+    iat: now,
+    exp: now + MUX_PLAYBACK_TOKEN_TTL_SECONDS,
     nbf: now - 60,
   };
 

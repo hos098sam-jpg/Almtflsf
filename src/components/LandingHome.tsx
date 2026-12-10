@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   TrendingUp,
   UserCheck,
-  GraduationCap,
   Key,
   Layers,
   Clock,
@@ -227,7 +226,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const coursesCarouselRef = useRef<HTMLDivElement>(null);
   const [canScrollCarouselPrev, setCanScrollCarouselPrev] = useState(false);
   const [canScrollCarouselNext, setCanScrollCarouselNext] = useState(true);
-  const [activeCarouselSlide, setActiveCarouselSlide] = useState(0);
 
   const checkCarouselScroll = () => {
     const el = coursesCarouselRef.current;
@@ -237,10 +235,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
     const absScroll = Math.abs(scrollLeft);
     setCanScrollCarouselPrev(absScroll > 20);
     setCanScrollCarouselNext(absScroll < maxScroll - 20);
-
-    const cardStep = 426; // 410px width + 16px gap
-    const idx = Math.round(absScroll / cardStep);
-    setActiveCarouselSlide(Math.max(0, Math.min(idx, 10)));
   };
 
   const handleScrollCarousel = (direction: 'prev' | 'next') => {
@@ -253,16 +247,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
     const sign = direction === 'next' ? (isRtl ? -1 : 1) : (isRtl ? 1 : -1);
     el.scrollBy({ left: sign * step, behavior: 'smooth' });
     setTimeout(checkCarouselScroll, 350);
-  };
-
-  const handleScrollToSlide = (idx: number) => {
-    const el = coursesCarouselRef.current;
-    if (!el) return;
-    const cards = el.querySelectorAll('[data-course-carousel-card]');
-    if (cards[idx]) {
-      cards[idx].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-      setActiveCarouselSlide(idx);
-    }
   };
 
   useEffect(() => {
@@ -1256,10 +1240,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         : Math.round(((course.originalPrice! - course.price) / course.originalPrice!) * 100)
                       : 0;
 
-                    const teacherName = course.teacherName || course.instructor || 'أ/ سوزان كريم فهمي';
-                    const gradeName = course.schoolYear || 'الصف الأول الثانوي';
-                    const subjectName = course.subject || 'فلسفة ومنطق';
-
                     return (
                       <div
                         key={course.id}
@@ -1288,12 +1268,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
 
                             {/* Floating Top Badges */}
-                            <div className="absolute inset-x-3.5 top-3.5 z-10 flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-xl bg-black/65 backdrop-blur-md px-3 py-1 text-[11px] font-black text-white border border-white/10 shadow-sm">
-                                <GraduationCap className="h-3.5 w-3.5 text-amber-400" />
-                                <span>{gradeName}</span>
-                              </span>
-
+                            <div className="absolute inset-x-3.5 top-3.5 z-10 flex items-center justify-end gap-2">
                               <div className="flex items-center gap-1.5">
                                 {enrolled ? (
                                   <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-600/95 px-3 py-1 text-xs font-black text-white shadow-md">
@@ -1325,26 +1300,10 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 <Play className="h-5 w-5 fill-white pr-0.5" />
                               </div>
                             </div>
-
-                            {/* Subject Pill */}
-                            <div className="absolute right-3.5 bottom-3 z-10">
-                              <span className="rounded-lg bg-white/20 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold text-white border border-white/15">
-                                {subjectName}
-                              </span>
-                            </div>
                           </div>
 
                           {/* Body Information */}
                           <div className="p-5 space-y-3">
-                            {/* Teacher Byline */}
-                            <div className="flex items-center gap-2">
-                              <div className="h-6 w-6 rounded-full bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center text-xs font-bold">
-                                <UserCheck className="h-3.5 w-3.5" />
-                              </div>
-                              <span className="text-xs font-extrabold text-neutral-700 dark:text-neutral-300">
-                                {teacherName}
-                              </span>
-                            </div>
 
                             {/* Title */}
                             <h3
@@ -1459,23 +1418,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                       </div>
                     );
                   })}
-                </div>
-
-                {/* Swiper Clickable Pagination Dots */}
-                <div className="flex items-center justify-center gap-2 pt-3">
-                  {publishedCourses.map((_, dotIdx) => (
-                    <button
-                      key={dotIdx}
-                      type="button"
-                      onClick={() => handleScrollToSlide(dotIdx)}
-                      aria-label={`شريحة رقم ${dotIdx + 1}`}
-                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
-                        dotIdx === activeCarouselSlide
-                          ? 'w-7 bg-[#E31B23]'
-                          : 'w-2.5 bg-neutral-300 dark:bg-neutral-700 hover:bg-neutral-400'
-                      }`}
-                    />
-                  ))}
                 </div>
               </div>
             </section>

@@ -120,8 +120,10 @@ export async function initSupabaseConfigFromServer(force = false): Promise<boole
   if (serverConfigHydrationPromise && !force) return serverConfigHydrationPromise;
 
   serverConfigHydrationPromise = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
     try {
-      const res = await fetch('/api/supabase/public-config');
+      const res = await fetch('/api/supabase/public-config', controller ? { signal: controller.signal } : undefined);
       if (!res.ok) return isSupabaseConfigured();
       const data = await res.json().catch(() => null);
       if (data && data.configured && data.url && data.anonKey) {
@@ -132,7 +134,9 @@ export async function initSupabaseConfigFromServer(force = false): Promise<boole
         }
         return true;
       }
-    } catch {}
+    } catch {} finally {
+      if (timer) clearTimeout(timer);
+    }
     return isSupabaseConfigured();
   })();
 

@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { User, AppView } from '../types';
 import { getSavedUsers, saveCurrentUser } from '../data/initialData';
-import { saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { clearServerJwtOnly, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseLoginWithIdentifier } from '../lib/supabaseSync';
@@ -30,7 +30,7 @@ const motafalsifaLogo = '/logo.png';
 
 interface LoginPageProps {
   onNavigate: (view: AppView) => void;
-  onAuthSuccess: (user: User) => void;
+  onAuthSuccess: (user: User) => void | Promise<void>;
   initialRole?: 'student' | 'teacher' | 'parent' | 'admin';
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
@@ -188,6 +188,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       // 2. Central Server Login Verification (handles Supervisor/Admin, Teachers, Assistants, and Students with UUID current_session_token)
       let serverErrMsg: string | null = null;
       try {
+        const loginController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const loginTimer = loginController ? setTimeout(() => loginController.abort(), 5000) : null;
         const sRes = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -198,7 +200,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             deviceName: deviceInfo.deviceName,
             deviceFingerprint: deviceInfo.fingerprintHash,
           }),
-        }).catch(() => null);
+          ...(loginController ? { signal: loginController.signal } : {}),
+        }).catch(() => null).finally(() => {
+          if (loginTimer) clearTimeout(loginTimer);
+        });
 
         if (sRes && sRes.ok) {
           const sData = await sRes.json().catch(() => ({}));
@@ -220,24 +225,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   }
                 : {}),
               ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+              _deviceInfo: deviceInfo,
+              _serverSessionRegistered: true,
               _freshServerSession: true,
             } as any;
-            // Also sign in Supabase Auth quietly when configured so cloud RLS & listeners stay active
+            // Sign in Supabase Auth quietly in background so cloud RLS & listeners activate without delaying login
             const sbSyncEmail = isSupervisor
               ? (sData.user.email || (isEmail ? cleanIdentifier.toLowerCase() : 'ho1029ssam@gmail.com'))
               : (sData.user.email || '');
             if (isSupabaseConfigured()) {
-              try {
-                const sbSync = await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass);
-                if (sbSync?.error || !sbSync?.user) {
-                  await getSupabaseClient()?.auth.signOut().catch(() => {});
-                }
-              } catch {
-                await getSupabaseClient()?.auth.signOut().catch(() => {});
-              }
+              void (async () => {
+                try {
+                  const sbSync = await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass);
+                  if (sbSync?.error || !sbSync?.user) {
+                    const client = getSupabaseClient();
+                    const { data } = (await client?.auth.getSession()) || {};
+                    if (data?.session) {
+                      await client?.auth.signOut().catch(() => {});
+                    }
+                  }
+                } catch {}
+              })();
             }
             saveCurrentUser(authedUser);
-            onAuthSuccess(authedUser);
+            await onAuthSuccess(authedUser);
             return;
           }
         } else if (sRes && sRes.status === 403) {
@@ -268,6 +279,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
                 ? crypto.randomUUID()
                 : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+            clearServerJwtOnly();
             saveSessionToken(newSessionId);
             onDismissSessionConflict?.();
             const authedUser: User = {
@@ -275,10 +287,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               current_session_token: newSessionId,
               activeSessionId: newSessionId,
               ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+              _deviceInfo: deviceInfo,
               _freshServerSession: true,
             } as any;
             saveCurrentUser(authedUser);
-            onAuthSuccess(authedUser);
+            await onAuthSuccess(authedUser);
             return;
           }
         } catch {}

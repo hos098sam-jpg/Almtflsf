@@ -94,10 +94,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   }, [courses, filterCourseId, selectedCourseId]);
 
   const loadSessions = useCallback(async () => {
-    if (!currentUser) return;
+    if (!currentUser?.id) return;
     setLoading(true);
     try {
       const headers = await getClientAuthHeaders();
+      if (!headers.Authorization) {
+        setLoading(false);
+        return;
+      }
       const q = filterCourseId ? `?courseId=${encodeURIComponent(filterCourseId)}` : '';
       const [sessRes, cfgRes] = await Promise.all([
         fetch(`/api/live/sessions${q}`, { headers }),
@@ -105,7 +109,15 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       ]);
       const sessData = await sessRes.json().catch(() => null);
       if (sessRes.status === 401) {
-        setAuthError(sessData?.error || 'انتهت صلاحية الجلسة أو الرمز غير صالح. يرجى تسجيل الدخول مجدداً.');
+        const isForceLogout = Boolean(
+          sessData &&
+            (sessData.code === 'FORCE_LOGOUT' ||
+              sessData.forceLogout === true ||
+              sessData.sessionKilled === true)
+        );
+        if (!isForceLogout) {
+          setAuthError(sessData?.error || 'انتهت صلاحية الجلسة أو الرمز غير صالح. يرجى تسجيل الدخول مجدداً.');
+        }
       } else if (sessRes.ok && sessData?.success && Array.isArray(sessData.sessions)) {
         setAuthError(null);
         setSessions(sessData.sessions);
@@ -120,7 +132,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [currentUser, filterCourseId, isStaff]);
+  }, [currentUser?.id, filterCourseId, isStaff]);
 
   useEffect(() => {
     loadSessions();

@@ -37,6 +37,8 @@ import {
   CheckCircle2,
   Link2,
   Power,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -139,6 +141,9 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
   const [teacherCamSize, setTeacherCamSize] = useState<'corner' | 'fullscreen' | 'hidden'>(
     session.syncState?.teacherCamSize || 'corner'
   );
+  const [boardTheme, setBoardTheme] = useState<'light' | 'dark'>(
+    session.syncState?.boardTheme === 'dark' ? 'dark' : 'light'
+  );
 
   // Scroll & Video sync refs
   const stageScrollRef = useRef<HTMLDivElement>(null);
@@ -165,9 +170,14 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageContainerRef = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<DrawTool>('stroke');
-  const [color, setColor] = useState<string>('#E31B23');
+  const [color, setColor] = useState<string>(
+    session.syncState?.boardTheme === 'dark' ? '#FFFFFF' : '#0F172A'
+  );
   const [strokeWidth, setStrokeWidth] = useState<number>(3);
   const isDrawingRef = useRef<boolean>(false);
+  const activeStrokeIdRef = useRef<string | null>(null);
+  const lastStrokeSentAtRef = useRef<number>(0);
+  const lastSentPointsLenRef = useRef<number>(0);
   const strokesRef = useRef<StrokeElement[]>([]);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
   const laserTimeoutRef = useRef<any>(null);
@@ -424,7 +434,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       }
       if (
         isTeacher &&
-        ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam'].includes(payload.type) &&
+        ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam', 'board:theme'].includes(payload.type) &&
         payload.syncState
       ) {
         persistSyncStateDebounced(payload.syncState);
@@ -465,6 +475,9 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
             if (msg.syncState.pdfPage) setPdfPage(msg.syncState.pdfPage);
             if (msg.syncState.zoom) setZoomLevel(msg.syncState.zoom);
             if (msg.syncState.teacherCamSize) setTeacherCamSize(msg.syncState.teacherCamSize);
+            if (msg.syncState.boardTheme === 'light' || msg.syncState.boardTheme === 'dark') {
+              setBoardTheme(msg.syncState.boardTheme);
+            }
             if (msg.syncState.scrollX !== undefined || msg.syncState.scrollY !== undefined) {
               setTimeout(() => applyRemoteScroll(msg.syncState.scrollX, msg.syncState.scrollY), 180);
             }
@@ -487,13 +500,19 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           if (Array.isArray(msg.privateQuestions)) setLocalQuestions(msg.privateQuestions);
         } else if (msg.type === 'presence:sync') {
           setParticipantsRoster(msg.participants || []);
-        } else if (msg.type === 'stage:material' || msg.type === 'pdf:view' || msg.type === 'teacher:cam') {
+        } else if (
+          msg.type === 'stage:material' ||
+          msg.type === 'pdf:view' ||
+          msg.type === 'teacher:cam' ||
+          msg.type === 'board:theme'
+        ) {
           const s = msg.syncState || msg;
           if (s.activeMode) setActiveMode(s.activeMode);
           if (s.activeMaterialId !== undefined) setActiveMaterialId(s.activeMaterialId);
           if (s.pdfPage !== undefined) setPdfPage(s.pdfPage);
           if (s.zoom !== undefined) setZoomLevel(s.zoom);
           if (s.teacherCamSize !== undefined) setTeacherCamSize(s.teacherCamSize);
+          if (s.boardTheme === 'light' || s.boardTheme === 'dark') setBoardTheme(s.boardTheme);
           if (s.scrollX !== undefined || s.scrollY !== undefined) {
             applyRemoteScroll(s.scrollX, s.scrollY);
           }
@@ -513,11 +532,39 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
             if (playing) videoPlayerRef.current.play().catch(() => {});
             else videoPlayerRef.current.pause();
           }
-        } else if (msg.type === 'whiteboard:stroke' && msg.element) {
-          if (!strokesRef.current.some((el) => el.id === msg.element.id)) {
+        } else if (msg.type === 'whiteboard:stroke-start' && msg.element?.id) {
+          const idx = strokesRef.current.findIndex((el) => el.id === msg.element.id);
+          if (idx >= 0) {
+            strokesRef.current[idx] = msg.element;
+          } else {
             strokesRef.current.push(msg.element);
-            redrawCanvas();
           }
+          redrawCanvas();
+        } else if (msg.type === 'whiteboard:stroke-delta' && msg.id && Array.isArray(msg.points)) {
+          const existing = strokesRef.current.find((el) => el.id === msg.id);
+          if (!existing) {
+            strokesRef.current.push({
+              id: msg.id,
+              pageKey: msg.pageKey || currentPageKeyRef.current,
+              kind: msg.kind || 'stroke',
+              color: msg.color || '#0F172A',
+              strokeWidth: msg.strokeWidth || 3,
+              points: [...msg.points],
+            });
+          } else if (msg.replacePoints) {
+            existing.points = [...msg.points];
+          } else {
+            existing.points.push(...msg.points);
+          }
+          redrawCanvas();
+        } else if (msg.type === 'whiteboard:stroke' && msg.element?.id) {
+          const idx = strokesRef.current.findIndex((el) => el.id === msg.element.id);
+          if (idx >= 0) {
+            strokesRef.current[idx] = msg.element;
+          } else {
+            strokesRef.current.push(msg.element);
+          }
+          redrawCanvas();
         } else if ((msg.type === 'whiteboard:erase' || msg.type === 'whiteboard:undo') && msg.elementId) {
           strokesRef.current = strokesRef.current.filter((el) => el.id !== msg.elementId);
           redrawCanvas();
@@ -567,7 +614,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           if (String(msg.studentId) === String(currentUser.id) && !isTeacher) {
             if (msg.decision === 'approved') {
               setRaiseHandStatus('approved');
-              showNotice('🎉 وافقت المعلمة على مداخلتك! تم ترقية دورك لمتحدث وفتح المايك.', 'success');
+              showNotice('🎉 وافقت المعلمة على مداخلتك! اضغط على زر المايك أو الكاميرا بالأسفل للبدء.', 'success');
               enableStudentSpeakerRef.current(msg.requestType === 'av');
             } else {
               setRaiseHandStatus('idle');
@@ -717,7 +764,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
             if (amIApproved && raiseHandStatus !== 'approved') {
               const myReq = (fresh.raiseHandRequests || []).find((r: any) => String(r.studentId) === String(currentUser.id));
               setRaiseHandStatus('approved');
-              showNotice('🎉 وافقت المعلمة على مداخلتك! تم ترقية دورك لمتحدث وفتح المايك.', 'success');
+              showNotice('🎉 وافقت المعلمة على مداخلتك! اضغط على زر المايك أو الكاميرا بالأسفل للبدء.', 'success');
               enableStudentSpeakerRef.current(myReq?.requestType === 'av');
             } else if (!amIApproved && raiseHandStatus === 'approved') {
               setRaiseHandStatus('idle');
@@ -733,6 +780,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           if (s.pdfPage !== undefined) setPdfPage(s.pdfPage);
           if (s.zoom !== undefined) setZoomLevel(s.zoom);
           if (s.teacherCamSize !== undefined) setTeacherCamSize(s.teacherCamSize);
+          if (s.boardTheme === 'light' || s.boardTheme === 'dark') setBoardTheme(s.boardTheme);
           if (s.scrollX !== undefined || s.scrollY !== undefined) applyRemoteScroll(s.scrollX, s.scrollY);
         }
       } catch {}
@@ -834,31 +882,11 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
 
         await client.join(data.appId, data.channel, data.token || null, data.uid || null);
 
+        // Keep microphone and camera off on initial room entry so browser media permissions
+        // are requested strictly upon an explicit user button click (toggleTeacherMic / toggleTeacherCam).
         if (effectiveHost) {
-          try {
-            const [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
-              { encoderConfig: 'speech_standard' },
-              { encoderConfig: '720p_2' }
-            );
-            localAudioTrackRef.current = micTrack;
-            localVideoTrackRef.current = camTrack;
-            setMicEnabled(true);
-            setCamEnabled(true);
-            await client.publish([micTrack, camTrack]);
-            if (teacherCamStageRef.current) {
-              teacherCamStageRef.current.innerHTML = '';
-              camTrack.play(teacherCamStageRef.current);
-            }
-          } catch (mediaErr: any) {
-            const msg = String(mediaErr?.message || mediaErr?.code || '').toLowerCase();
-            if (msg.includes('notfound') || msg.includes('device')) {
-              setAgoraPermissionWarning('no_device');
-            } else {
-              setAgoraPermissionWarning('denied');
-            }
-            setMicEnabled(false);
-            setCamEnabled(false);
-          }
+          setMicEnabled(false);
+          setCamEnabled(false);
         }
 
         setAgoraStatus('live');
@@ -892,12 +920,18 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     }
   }, [teacherCamSize, isTeacher]);
 
-  // Student speaker promotion (requires fresh publisher token!)
+  // Student speaker promotion (upgrades Agora role cleanly; mic/cam tracks are created only when student clicks the unlocked controls)
+  const speakerRolePromotedRef = useRef<boolean>(false);
   const enableStudentSpeaker = useCallback(
-    async (withCam: boolean = false) => {
+    async (_withCam: boolean = false) => {
+      if (speakerRolePromotedRef.current) return;
+      speakerRolePromotedRef.current = true;
       try {
         const client = agoraClientRef.current;
-        if (!client) return;
+        if (!client) {
+          speakerRolePromotedRef.current = false;
+          return;
+        }
 
         const headers = await getClientAuthHeaders();
         const res = await fetch(
@@ -912,35 +946,15 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         }
 
         await client.setClientRole('host');
-        const tracksToPublish: any[] = [];
-
-        try {
-          const micTrack = await AgoraRTC.createMicrophoneAudioTrack({ encoderConfig: 'speech_standard' });
-          localAudioTrackRef.current = micTrack;
-          tracksToPublish.push(micTrack);
-          setMicEnabled(true);
-        } catch {
-          setAgoraPermissionWarning('denied');
-        }
-
-        if (withCam) {
-          try {
-            const camTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '480p_1' });
-            localVideoTrackRef.current = camTrack;
-            tracksToPublish.push(camTrack);
-            setCamEnabled(true);
-          } catch {}
-        }
-
-        if (tracksToPublish.length > 0) {
-          await client.publish(tracksToPublish);
-        }
-      } catch {}
+      } catch {
+        speakerRolePromotedRef.current = false;
+      }
     },
     [session.agoraChannel, session.courseId, session.id, activeAgoraAccount]
   );
 
   const disableStudentSpeaker = useCallback(async () => {
+    speakerRolePromotedRef.current = false;
     try {
       const client = agoraClientRef.current;
       if (localAudioTrackRef.current) {
@@ -1139,8 +1153,12 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       strokeWidth,
       points: [x, y, x, y],
     };
+    activeStrokeIdRef.current = newElement.id;
+    lastStrokeSentAtRef.current = Date.now();
+    lastSentPointsLenRef.current = newElement.points.length;
     strokesRef.current.push(newElement);
     redrawCanvas();
+    sendWsMessage({ type: 'whiteboard:stroke-start', element: newElement });
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1164,14 +1182,52 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       return;
     }
 
-    const current = strokesRef.current[strokesRef.current.length - 1];
+    const current =
+      (activeStrokeIdRef.current
+        ? strokesRef.current.find((el) => el.id === activeStrokeIdRef.current)
+        : null) || strokesRef.current[strokesRef.current.length - 1];
     if (current) {
-      if (current.kind === 'rect' || current.kind === 'circle' || current.kind === 'arrow') {
+      const isShape = current.kind === 'rect' || current.kind === 'circle' || current.kind === 'arrow';
+      if (isShape) {
         current.points = [current.points[0], current.points[1], x, y];
       } else {
         current.points.push(x, y);
       }
       redrawCanvas();
+
+      // Stream live stroke deltas to students continuously while drawing
+      const now = Date.now();
+      if (now - lastStrokeSentAtRef.current >= 32) {
+        if (isShape) {
+          lastStrokeSentAtRef.current = now;
+          sendWsMessage({
+            type: 'whiteboard:stroke-delta',
+            id: current.id,
+            pageKey: current.pageKey,
+            kind: current.kind,
+            color: current.color,
+            strokeWidth: current.strokeWidth,
+            points: [...current.points],
+            replacePoints: true,
+          });
+        } else {
+          const delta = current.points.slice(lastSentPointsLenRef.current);
+          if (delta.length >= 2) {
+            lastStrokeSentAtRef.current = now;
+            lastSentPointsLenRef.current = current.points.length;
+            sendWsMessage({
+              type: 'whiteboard:stroke-delta',
+              id: current.id,
+              pageKey: current.pageKey,
+              kind: current.kind,
+              color: current.color,
+              strokeWidth: current.strokeWidth,
+              points: delta,
+              replacePoints: false,
+            });
+          }
+        }
+      }
     }
   };
 
@@ -1189,7 +1245,13 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     }
     if (tool === 'eraser') return;
 
-    const last = strokesRef.current[strokesRef.current.length - 1];
+    const targetId = activeStrokeIdRef.current;
+    activeStrokeIdRef.current = null;
+    lastSentPointsLenRef.current = 0;
+
+    const last =
+      (targetId ? strokesRef.current.find((el) => el.id === targetId) : null) ||
+      strokesRef.current[strokesRef.current.length - 1];
     if (last) {
       sendWsMessage({ type: 'whiteboard:stroke', element: last });
     }
@@ -1758,14 +1820,26 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         )}
 
         {/* 2. Center Stage (Physical CENTER via order-2): Interactive Whiteboard / PDF / Image / Video + Annotation Layer */}
-        <main className="order-2 flex-1 bg-slate-950 flex flex-col relative overflow-hidden">
+        <main
+          className={`order-2 flex-1 flex flex-col relative overflow-hidden ${
+            activeMode === 'whiteboard' && boardTheme === 'light' ? 'bg-slate-100' : 'bg-slate-950'
+          }`}
+        >
           <div
             ref={stageContainerRef}
-            className="flex-1 relative flex items-center justify-center overflow-hidden bg-slate-900/40"
+            className={`flex-1 relative flex items-center justify-center overflow-hidden ${
+              activeMode === 'whiteboard' && boardTheme === 'light' ? 'bg-white' : 'bg-slate-900/40'
+            }`}
           >
-            {/* Whiteboard background when in whiteboard mode */}
+            {/* Whiteboard background when in whiteboard mode (Bright white by default, optional dark chalkboard) */}
             {activeMode === 'whiteboard' && (
-              <div className="absolute inset-0 bg-slate-950 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:24px_24px]" />
+              <div
+                className={`absolute inset-0 transition-colors duration-200 ${
+                  boardTheme === 'light'
+                    ? 'bg-white bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:24px_24px]'
+                    : 'bg-slate-950 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:24px_24px]'
+                }`}
+              />
             )}
 
             {/* PDF Viewer Layer */}
@@ -1990,6 +2064,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={handleCanvasPointerUp}
                 onPointerLeave={() => {
                   if (isTeacher && tool === 'laser') {
                     setLaserPos(null);
@@ -2019,21 +2094,33 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                 className={`absolute z-30 transition-all duration-300 ${
                   teacherCamSize === 'fullscreen'
                     ? 'inset-4 sm:inset-8 rounded-3xl border-2 border-rose-500/80 bg-slate-950 shadow-2xl overflow-hidden'
-                    : 'top-4 right-4 w-32 h-32 sm:w-40 sm:h-40 rounded-full border-[3px] border-rose-500 ring-4 ring-rose-500/25 bg-slate-950 shadow-2xl overflow-visible'
+                    : 'top-4 right-4 w-28 h-28 sm:w-36 sm:h-36 rounded-full border-[3px] border-rose-500 ring-4 ring-rose-500/25 bg-slate-900 shadow-2xl overflow-visible'
                 }`}
               >
+                {/* Keep Agora video mount div completely empty of React children so video track DOM is never clobbered */}
                 <div
                   ref={teacherCamStageRef}
-                  className={`w-full h-full bg-slate-900 flex items-center justify-center text-slate-400 font-bold text-[11px] text-center px-2 overflow-hidden [&_video]:object-cover ${
+                  className={`w-full h-full bg-slate-900 overflow-hidden [&_video]:object-cover ${
                     teacherCamSize === 'fullscreen' ? 'rounded-3xl' : 'rounded-full'
                   }`}
-                >
-                  {agoraStatus === 'connecting'
-                    ? 'جاري فتح الكاميرا...'
-                    : !isTeacher && !hasRemoteTeacherVideo
-                    ? 'كاميرا المعلمة'
-                    : 'كاميرا المعلمة'}
-                </div>
+                />
+
+                {(isTeacher ? !camEnabled && !screenSharing : !hasRemoteTeacherVideo) && (
+                  <div
+                    className={`absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-300 font-bold text-[10px] sm:text-[11px] text-center px-2 pointer-events-none bg-slate-900/95 ${
+                      teacherCamSize === 'fullscreen' ? 'rounded-3xl' : 'rounded-full'
+                    }`}
+                  >
+                    <VideoOff className="w-5 h-5 text-slate-400" />
+                    <span>
+                      {agoraStatus === 'connecting'
+                        ? 'جاري فتح الكاميرا...'
+                        : isTeacher
+                        ? 'الكاميرا مغلقة'
+                        : 'في انتظار كاميرا المعلمة'}
+                    </span>
+                  </div>
+                )}
 
                 {isTeacher && (
                   <div
@@ -2143,18 +2230,57 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
 
               {/* Color Palette */}
               <div className="flex items-center gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
-                {['#E31B23', '#3B82F6', '#10B981', '#F59E0B', '#FFFFFF', '#A855F7'].map((c) => (
+                {['#0F172A', '#E31B23', '#2563EB', '#059669', '#D97706', '#7C3AED', '#FFFFFF'].map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setColor(c)}
                     style={{ backgroundColor: c }}
                     className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                      color === c ? 'scale-115 border-white shadow-md' : 'border-transparent'
+                      color === c ? 'scale-115 border-amber-400 shadow-md' : 'border-slate-600'
                     }`}
+                    title={c === '#0F172A' ? 'حبر أسود' : c === '#FFFFFF' ? 'حبر أبيض' : undefined}
                   />
                 ))}
               </div>
+
+              {/* Synced Whiteboard Background Toggle */}
+              {activeMode === 'whiteboard' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextTheme: 'light' | 'dark' = boardTheme === 'light' ? 'dark' : 'light';
+                    setBoardTheme(nextTheme);
+                    if (nextTheme === 'dark' && color === '#0F172A') setColor('#FFFFFF');
+                    if (nextTheme === 'light' && color === '#FFFFFF') setColor('#0F172A');
+                    sendWsMessage({
+                      type: 'board:theme',
+                      syncState: {
+                        activeMode,
+                        activeMaterialId,
+                        pdfPage,
+                        zoom: zoomLevel,
+                        teacherCamSize,
+                        boardTheme: nextTheme,
+                      },
+                    });
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer border border-slate-700"
+                  title={boardTheme === 'light' ? 'تحويل للسبورة الداكنة' : 'تحويل للسبورة البيضاء'}
+                >
+                  {boardTheme === 'light' ? (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                      <span className="hidden sm:inline">داكنة</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-300" />
+                      <span className="hidden sm:inline">بيضاء</span>
+                    </>
+                  )}
+                </button>
+              )}
 
               {/* Stroke width */}
               <select

@@ -486,6 +486,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [luckyWheelGrade, setLuckyWheelGrade] = useState<string>('all');
   const [selectedStudentForModal, setSelectedStudentForModal] = useState<User | null>(null);
   const [isRefreshingStudents, setIsRefreshingStudents] = useState(false);
+  const [pendingSecurityConfirm, setPendingSecurityConfirm] = useState<{
+    studentId: string;
+    action: 'reset_device' | 'terminate_session';
+  } | null>(null);
+  const [isSecurityActionBusy, setIsSecurityActionBusy] = useState(false);
+
+  const activeModalStudent = useMemo(() => {
+    if (!selectedStudentForModal) return null;
+    return students.find((s) => s.id === selectedStudentForModal.id) || selectedStudentForModal;
+  }, [selectedStudentForModal, students]);
 
   // --- Course Creation Modal / State ---
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
@@ -997,20 +1007,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleTerminateStudentSession = async (studentId: string, studentName: string) => {
-    if (
-      !window.confirm(
-        `هل أنت متأكد من إنهاء جلسة الطالب "${studentName}"؟\nسيتم تسجيل خروجه فوراً من جهازه ومنعه من المتابعة دون تسجيل الدخول مجدداً.`
-      )
-    ) {
-      return;
-    }
-
+    if (isSecurityActionBusy) return;
+    setIsSecurityActionBusy(true);
     try {
-      const target = students.find((s) => s.id === studentId);
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/admin/terminate-student-session', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ studentId }),
+      }).catch(() => null);
+
+      const resData = res ? await res.json().catch(() => null) : null;
+      if (res && res.status === 403) {
+        showFeedback(resData?.error || 'صلاحية غير كافية لتنفيذ هذا الإجراء.', 'error');
+        return;
+      }
+
+      const target = students.find((s) => s.id === studentId) || (selectedStudentForModal?.id === studentId ? selectedStudentForModal : null);
       const nowIso = new Date().toISOString();
       const updatedStudent: User | null = target
         ? {
             ...target,
+            ...(resData?.user && typeof resData.user === 'object' ? resData.user : {}),
             activeSessionId: '',
             current_session_token: '',
             isOnline: false,
@@ -1020,84 +1038,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }
         : null;
       const updated = students.map((s) =>
-        s.id === studentId
-          ? {
-              ...s,
-              activeSessionId: '',
-              current_session_token: '',
-              isOnline: false,
-              lastSeenAt: nowIso,
-              lastLogoutAt: nowIso,
-              updatedAt: nowIso,
-            }
-          : s
+        s.id === studentId && updatedStudent ? updatedStudent : s
       );
       onUpdateStudents(updated);
       saveUsers(updated);
-      if (updatedStudent) {
+      if (updatedStudent && (!res || !res.ok)) {
         await saveSingleUserToServer(updatedStudent).catch(() => {});
       }
-      if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
-        setSelectedStudentForModal(
-          updatedStudent || {
-            ...selectedStudentForModal,
-            activeSessionId: '',
-            current_session_token: '',
-            isOnline: false,
-          }
-        );
+      if (selectedStudentForModal && selectedStudentForModal.id === studentId && updatedStudent) {
+        setSelectedStudentForModal(updatedStudent);
       }
+      setPendingSecurityConfirm(null);
       showFeedback(`تم إنهاء جلسة الطالب "${studentName}" وتسجيل خروجه من جهازه بنجاح ✅`, 'success');
     } catch (err: any) {
       console.warn('Error terminating student session:', err);
       showFeedback('تعذر إنهاء الجلسة، يرجى المحاولة لاحقاً.', 'error');
+    } finally {
+      setIsSecurityActionBusy(false);
     }
   };
 
   const handleResetStudentDeviceBinding = async (studentId: string, studentName: string) => {
-    if (
-      !window.confirm(
-        `هل أنت متأكد من رغبتك في إعادة ضبط اقتران جهاز الطالب "${studentName}"؟\nسيتم مسح الجهاز المقترن وسجل تغييرات الجهاز فوراً ليتمكن الطالب من الدخول بجهازه الجديد.`
-      )
-    ) {
-      return;
-    }
-
+    if (isSecurityActionBusy) return;
+    setIsSecurityActionBusy(true);
     try {
       const resetHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      await fetch('/api/admin/reset-student-device', {
+      const res = await fetch('/api/admin/reset-student-device', {
         method: 'POST',
         headers: resetHeaders,
         body: JSON.stringify({ studentId }),
-      });
-      const updated = students.map((s) => (s.id === studentId ? {
-        ...s,
-        currentDeviceId: '',
-        currentDeviceName: '',
-        deviceChangesHistory: [],
-        activeSessionId: '',
-        isOnline: false,
-      } : s));
-      const resetTarget = updated.find((s) => s.id === studentId);
-      if (resetTarget) {
+      }).catch(() => null);
+
+      const resData = res ? await res.json().catch(() => null) : null;
+      if (res && res.status === 403) {
+        showFeedback(resData?.error || 'صلاحية غير كافية لإعادة ضبط جهاز الطالب.', 'error');
+        return;
+      }
+
+      const target = students.find((s) => s.id === studentId) || (selectedStudentForModal?.id === studentId ? selectedStudentForModal : null);
+      const nowIso = new Date().toISOString();
+      const resetTarget: User | null = target
+        ? {
+            ...target,
+            ...(resData?.user && typeof resData.user === 'object' ? resData.user : {}),
+            currentDeviceId: '',
+            currentDeviceName: '',
+            device_fingerprint: '',
+            deviceChangesHistory: [],
+            activeSessionId: '',
+            current_session_token: '',
+            isOnline: false,
+            lastSeenAt: nowIso,
+            lastLogoutAt: nowIso,
+            updatedAt: nowIso,
+          }
+        : null;
+
+      const updated = students.map((s) =>
+        s.id === studentId && resetTarget ? resetTarget : s
+      );
+      if (resetTarget && (!res || !res.ok)) {
         await saveSingleUserToServer(resetTarget).catch(() => {});
       }
       onUpdateStudents(updated);
       saveUsers(updated);
-      if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
-        setSelectedStudentForModal({
-          ...selectedStudentForModal,
-          currentDeviceId: '',
-          currentDeviceName: '',
-          deviceChangesHistory: [],
-          activeSessionId: '',
-          isOnline: false,
-        });
+      if (selectedStudentForModal && selectedStudentForModal.id === studentId && resetTarget) {
+        setSelectedStudentForModal(resetTarget);
       }
+      setPendingSecurityConfirm(null);
       showFeedback(`تمت إعادة ضبط جهاز الطالب "${studentName}" بنجاح، ويمكنه الآن الدخول من أي جهاز جديد ✅`, 'success');
     } catch (err: any) {
       console.warn('Error resetting student device:', err);
       showFeedback('تعذر إعادة ضبط الجهاز، يرجى المحاولة لاحقاً.', 'error');
+    } finally {
+      setIsSecurityActionBusy(false);
     }
   };
 
@@ -1885,7 +1899,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
                   <button
-                    onClick={() => setSelectedStudentForModal(null)}
+                    onClick={() => {
+                      setPendingSecurityConfirm(null);
+                      setSelectedStudentForModal(null);
+                    }}
                     className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center"
                   >
                     ✕
@@ -2002,45 +2019,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
 
                   {/* Device Session & Security Info */}
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 sm:col-span-2 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                        <Smartphone className="w-4 h-4 text-indigo-600" />
-                        <span>أمان الحساب والجهاز المقترن (Anti-Sharing):</span>
-                      </span>
-                      {isStudentCurrentlyOnline(selectedStudentForModal) ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                          <span>متصل الآن بجلسة نشطة</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">
-                          <span>غير متصل حالياً</span>
-                        </span>
-                      )}
-                    </div>
+                  {(() => {
+                    const secStudent = activeModalStudent || selectedStudentForModal;
+                    const hasBoundDevice = Boolean(
+                      secStudent.currentDeviceId ||
+                        secStudent.currentDeviceName ||
+                        secStudent.device_fingerprint ||
+                        (Array.isArray(secStudent.deviceChangesHistory) && secStudent.deviceChangesHistory.length > 0)
+                    );
+                    const hasActiveSession = Boolean(
+                      secStudent.activeSessionId ||
+                        secStudent.current_session_token ||
+                        secStudent.isOnline ||
+                        isStudentCurrentlyOnline(secStudent)
+                    );
+                    const boundIdPreview = secStudent.currentDeviceId || secStudent.device_fingerprint || '';
+                    const changes = (secStudent.deviceChangesHistory || []).filter((c: any, idx: number) => {
+                      if (!c) return false;
+                      const isActualChange =
+                        c.type === 'initial_binding'
+                          ? false
+                          : c.isChange === true ||
+                            c.type === 'device_change' ||
+                            (idx > 0 && (!c.fromDeviceId || c.fromDeviceId !== c.deviceId));
+                      if (!isActualChange) return false;
+                      const ts = new Date(c.changedAt).getTime();
+                      return !Number.isNaN(ts) && Date.now() - ts < 30 * 24 * 60 * 60 * 1000;
+                    });
+                    const isMaxed = changes.length >= 2;
+                    const isConfirmingReset =
+                      pendingSecurityConfirm?.studentId === secStudent.id &&
+                      pendingSecurityConfirm?.action === 'reset_device';
+                    const isConfirmingTerminate =
+                      pendingSecurityConfirm?.studentId === secStudent.id &&
+                      pendingSecurityConfirm?.action === 'terminate_session';
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-100">
-                        <span className="text-slate-400 block text-[10px] font-bold">الجهاز المقترن حالياً:</span>
-                        <strong className="text-slate-900 text-xs">{selectedStudentForModal.currentDeviceName || 'لم يتم ربط جهاز بعد'}</strong>
-                        {selectedStudentForModal.currentDeviceId && (
-                          <div className="text-[10px] text-slate-400 font-mono truncate max-w-full">
-                            ID: {selectedStudentForModal.currentDeviceId.substring(0, 16)}...
+                    return (
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 sm:col-span-2 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                            <Smartphone className="w-4 h-4 text-indigo-600" />
+                            <span>أمان الحساب والجهاز المقترن (Anti-Sharing):</span>
+                          </span>
+                          {isStudentCurrentlyOnline(secStudent) ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                              <span>متصل الآن بجلسة نشطة</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">
+                              <span>غير متصل حالياً</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-100">
+                            <span className="text-slate-400 block text-[10px] font-bold">الجهاز المقترن حالياً:</span>
+                            <strong className="text-slate-900 text-xs">
+                              {secStudent.currentDeviceName ||
+                                (boundIdPreview ? 'جهاز متصفح مسجل' : 'لم يتم ربط جهاز بعد')}
+                            </strong>
+                            {boundIdPreview && (
+                              <div className="text-[10px] text-slate-400 font-mono truncate max-w-full">
+                                ID: {boundIdPreview.substring(0, 18)}...
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
 
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-100">
-                        <span className="text-slate-400 block text-[10px] font-bold">مرات تغيير الجهاز (آخر 30 يوماً):</span>
-                        {(() => {
-                          const changes = (selectedStudentForModal.deviceChangesHistory || []).filter(
-                            (c, idx) =>
-                              (c.isChange === true || c.type === 'device_change' || idx > 0) &&
-                              Date.now() - new Date(c.changedAt).getTime() < 30 * 24 * 60 * 60 * 1000
-                          );
-                          const isMaxed = changes.length >= 2;
-                          return (
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-100">
+                            <span className="text-slate-400 block text-[10px] font-bold">مرات تغيير الجهاز (آخر 30 يوماً):</span>
                             <div className="flex items-center justify-between">
                               <span className={`font-mono font-black text-xs ${isMaxed ? 'text-rose-600' : 'text-slate-900'}`}>
                                 {changes.length} من 2 مرات مسموحة
@@ -2051,45 +2099,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </span>
                               )}
                             </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
+                          </div>
+                        </div>
 
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 pt-1">
-                      <div>
-                        {selectedStudentForModal.lastLoginAt ? (
-                          <span>آخر تسجيل دخول: <strong className="font-mono text-slate-900">{new Date(selectedStudentForModal.lastLoginAt).toLocaleString('ar-EG')}</strong></span>
-                        ) : (
-                          <span>لم يقم بتسجيل الدخول بعد</span>
-                        )}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 pt-1">
+                          <div>
+                            {secStudent.lastLoginAt ? (
+                              <span>آخر تسجيل دخول: <strong className="font-mono text-slate-900">{new Date(secStudent.lastLoginAt).toLocaleString('ar-EG')}</strong></span>
+                            ) : (
+                              <span>لم يقم بتسجيل الدخول بعد</span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {hasBoundDevice && (
+                              isConfirmingReset ? (
+                                <div className="flex items-center gap-1.5 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-xl">
+                                  <span className="text-[11px] font-bold text-purple-900">تأكيد فك اقتران الجهاز؟</span>
+                                  <button
+                                    type="button"
+                                    disabled={isSecurityActionBusy}
+                                    onClick={() => handleResetStudentDeviceBinding(secStudent.id, secStudent.name)}
+                                    className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+                                  >
+                                    {isSecurityActionBusy ? 'جاري التنفيذ...' : 'نعم، فك الاقتران'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSecurityActionBusy}
+                                    onClick={() => setPendingSecurityConfirm(null)}
+                                    className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 font-bold text-[11px] cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isSecurityActionBusy}
+                                  onClick={() => setPendingSecurityConfirm({ studentId: secStudent.id, action: 'reset_device' })}
+                                  className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                                  title="إعادة ضبط جهاز الطالب ومسح قيد التغيير"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                  <span>فك اقتران الجهاز 📱</span>
+                                </button>
+                              )
+                            )}
+                            {hasActiveSession && (
+                              isConfirmingTerminate ? (
+                                <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-xl">
+                                  <span className="text-[11px] font-bold text-amber-900">تأكيد إنهاء الجلسة؟</span>
+                                  <button
+                                    type="button"
+                                    disabled={isSecurityActionBusy}
+                                    onClick={() => handleTerminateStudentSession(secStudent.id, secStudent.name)}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+                                  >
+                                    {isSecurityActionBusy ? 'جاري التنفيذ...' : 'نعم، إنهاء'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSecurityActionBusy}
+                                    onClick={() => setPendingSecurityConfirm(null)}
+                                    className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 font-bold text-[11px] cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isSecurityActionBusy}
+                                  onClick={() => setPendingSecurityConfirm({ studentId: secStudent.id, action: 'terminate_session' })}
+                                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                                  title="تسجيل خروج إجباري من جهازه"
+                                >
+                                  <LogOut className="w-3.5 h-3.5" />
+                                  <span>إنهاء الجلسة فوراً</span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        {selectedStudentForModal.currentDeviceId && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetStudentDeviceBinding(selectedStudentForModal.id, selectedStudentForModal.name)}
-                            className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                            title="إعادة ضبط جهاز الطالب ومسح قيد التغيير"
-                          >
-                            <Smartphone className="w-3.5 h-3.5" />
-                            <span>فك اقتران الجهاز 📱</span>
-                          </button>
-                        )}
-                        {Boolean(selectedStudentForModal.activeSessionId || selectedStudentForModal.current_session_token || isStudentCurrentlyOnline(selectedStudentForModal)) && (
-                          <button
-                            type="button"
-                            onClick={() => handleTerminateStudentSession(selectedStudentForModal.id, selectedStudentForModal.name)}
-                            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                            title="تسجيل خروج إجباري من جهازه"
-                          >
-                            <LogOut className="w-3.5 h-3.5" />
-                            <span>إنهاء الجلسة فوراً</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Student Electronic Wallet Direct Management Section */}
                   <div className="sm:col-span-2 p-4 rounded-2xl bg-gradient-to-l from-amber-50 via-yellow-50/70 to-white border-2 border-amber-200 space-y-3">

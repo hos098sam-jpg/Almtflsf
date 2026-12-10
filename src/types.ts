@@ -795,6 +795,7 @@ export interface LiveRoomSyncState {
   videoCurrentTime: number;
   videoUpdatedAt: number;
   teacherCamSize: 'corner' | 'fullscreen' | 'hidden';
+  boardTheme?: 'light' | 'dark';
 }
 
 export interface LiveClassSession {

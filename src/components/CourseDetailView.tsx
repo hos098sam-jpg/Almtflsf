@@ -236,11 +236,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     setServerVerifiedPrice(Math.max(0, Number(course.price ?? 0)));
     let cancelled = false;
     const verifyFromServerDb = async () => {
+      if (!currentUser?.id) return;
       try {
-        const q = new URLSearchParams();
-        if (currentUser?.id) q.set('studentId', currentUser.id);
-        if (currentUser?.phone) q.set('studentPhone', currentUser.phone);
         const headers = await getClientAuthHeaders();
+        if (!headers.Authorization || cancelled) return;
+        const q = new URLSearchParams();
+        q.set('studentId', currentUser.id);
+        if (currentUser?.phone) q.set('studentPhone', currentUser.phone);
         const res = await fetch(`/api/courses/${encodeURIComponent(course.id)}/enrollment-status?${q.toString()}`, { headers });
         const ct = res.headers.get("content-type") || "";
         if (!res.ok || !ct.includes("application/json") || cancelled) return;
@@ -1737,7 +1739,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         <div>
                           <span className="text-[10px] text-slate-400 block font-medium">
                             {selectedPaymentTab === 'instapay'
-                              ? 'رقم / حساب استلام إنستا باي الرسمي:'
+                              ? 'رقم / حساب إنستا باي الرسمي لاستلام الاشتراك:'
                               : 'رقم محفظة فودافون كاش لاستلام الاشتراك:'}
                           </span>
                           <span className="text-base sm:text-lg font-black font-mono text-white tracking-wider select-all">
@@ -1985,90 +1987,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       <span>تفعيل كارت شراء الكورس وفتح المحتوى الآن 🚀</span>
                     </button>
                   </form>
-                )}
-
-                {/* PANEL D: SUBSCRIBE WITH EXISTING ACCOUNT BALANCE (اشتراك من رصيد الحساب الموجود) */}
-                {selectedPaymentTab === 'wallet_balance' && (
-                  <div className="p-5 sm:p-6 rounded-2xl bg-slate-950 border-2 border-emerald-500/50 space-y-4 animate-fadeIn">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center font-black shrink-0 shadow-md">
-                          <Wallet className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <span className="text-xs sm:text-sm font-black text-emerald-300 block">
-                            الاشتراك المباشر من رصيد الحساب الموجود 💰
-                          </span>
-                          <span className="text-[11px] text-slate-400 block">
-                            يتم خصم قيمة الاشتراك ({finalPayableAmount} ج.م) مباشرة من رصيد حسابك الحالي وتفعيل الكورس فوراً
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Account Balance Breakdown Summary */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                        <span className="text-[11px] text-slate-400 font-bold block mb-1">رصيد الحساب الموجود</span>
-                        <span className="text-lg font-black font-mono text-emerald-400">{effectiveStudentBalance} ج.م</span>
-                      </div>
-                      <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                        <span className="text-[11px] text-slate-400 font-bold block mb-1">المبلغ المطلوب للكورس</span>
-                        <span className="text-lg font-black font-mono text-amber-400">{finalPayableAmount} ج.م</span>
-                      </div>
-                      <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                        <span className="text-[11px] text-slate-400 font-bold block mb-1">
-                          {effectiveStudentBalance >= finalPayableAmount
-                            ? 'المتبقي في الحساب بعد الاشتراك'
-                            : 'الرصيد المتبقي المطلوب'}
-                        </span>
-                        <span
-                          className={`text-lg font-black font-mono ${
-                            effectiveStudentBalance >= finalPayableAmount ? 'text-teal-300' : 'text-rose-400'
-                          }`}
-                        >
-                          {effectiveStudentBalance >= finalPayableAmount
-                            ? `${effectiveStudentBalance - finalPayableAmount} ج.م`
-                            : `${finalPayableAmount - effectiveStudentBalance} ج.م`}
-                        </span>
-                      </div>
-                    </div>
-
-                    {rechargeFeedback && (
-                      <div
-                        className={`p-3 rounded-xl text-xs font-bold border ${
-                          rechargeFeedback.type === 'success'
-                            ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
-                            : 'bg-rose-950/60 border-rose-500/50 text-rose-300'
-                        }`}
-                      >
-                        {rechargeFeedback.text}
-                      </div>
-                    )}
-
-                    {/* Primary Pay from Existing Account Balance Button */}
-                    <button
-                      type="button"
-                      onClick={handlePayCourseFromStudentWallet}
-                      disabled={isPayingWithWallet}
-                      className={`w-full py-4 px-4 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xl ${
-                        effectiveStudentBalance >= finalPayableAmount
-                          ? 'bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 shadow-emerald-500/20'
-                          : 'bg-amber-500/90 hover:bg-amber-400 text-slate-950'
-                      }`}
-                    >
-                      {isPayingWithWallet ? (
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                      ) : (
-                        <Zap className="w-5 h-5" />
-                      )}
-                      <span>
-                        {effectiveStudentBalance >= finalPayableAmount
-                          ? `تأكيد الاشتراك وخصم ${finalPayableAmount} ج.م من رصيد الحساب الآن 🚀`
-                          : `اشترك من رصيد الحساب الموجود (رصيدك: ${effectiveStudentBalance} ج.م | المطلوب: ${finalPayableAmount} ج.م)`}
-                      </span>
-                    </button>
-                  </div>
                 )}
               </div>
 

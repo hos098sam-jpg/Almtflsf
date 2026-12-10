@@ -138,6 +138,12 @@ export const SignupPage: React.FC<SignupPageProps> = ({
       const cleanPhone = phone.replace(/\D/g, '');
       const targetEmail = email.trim() || `${cleanPhone}@al-motafalsifa.edu`;
       const effectiveDivision = division;
+      const nowIso = new Date().toISOString();
+      const deviceInfo = await getDeviceInfoPayload().catch(() => ({
+        deviceId: '',
+        deviceName: '',
+        fingerprintHash: '',
+      }));
 
       let newUser: User | null = null;
 
@@ -161,6 +167,25 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           gender,
           religion,
           status: 'active',
+          currentDeviceId: deviceInfo.deviceId || undefined,
+          currentDeviceName: deviceInfo.deviceName || undefined,
+          device_fingerprint: deviceInfo.fingerprintHash || undefined,
+          deviceChangesHistory: deviceInfo.deviceId
+            ? [
+                {
+                  deviceId: deviceInfo.deviceId,
+                  deviceName: deviceInfo.deviceName || 'جهاز الطالب',
+                  changedAt: nowIso,
+                  type: 'initial_binding',
+                  isChange: false,
+                },
+              ]
+            : [],
+          isOnline: true,
+          lastLoginAt: nowIso,
+          lastActiveAt: nowIso,
+          lastSeenAt: nowIso,
+          updatedAt: nowIso,
         });
         if (sbSignup.error) {
           setError(sbSignup.error);
@@ -173,12 +198,9 @@ export const SignupPage: React.FC<SignupPageProps> = ({
       }
 
       // Persist & obtain signed HMAC token + UUID current_session_token from server (when Express backend is available)
-      const deviceInfo = await getDeviceInfoPayload().catch(() => ({
-        deviceId: '',
-        deviceName: '',
-        fingerprintHash: '',
-      }));
       const cloudToken = await getClientAuthToken().catch(() => null);
+      const signupController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const signupTimer = signupController ? setTimeout(() => signupController.abort(), 5000) : null;
       const signupRes = await fetch('/api/auth/signup', {
         method: 'POST',
         headers: {
@@ -209,7 +231,10 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           deviceName: deviceInfo.deviceName,
           deviceFingerprint: deviceInfo.fingerprintHash,
         }),
-      }).catch(() => null);
+        ...(signupController ? { signal: signupController.signal } : {}),
+      }).catch(() => null).finally(() => {
+        if (signupTimer) clearTimeout(signupTimer);
+      });
 
       const signupData = signupRes ? await signupRes.json().catch(() => ({})) : {};
       if (signupRes && signupRes.ok && signupData?.user) {
@@ -226,6 +251,8 @@ export const SignupPage: React.FC<SignupPageProps> = ({
             ? { current_session_token: issuedSessionToken, activeSessionId: issuedSessionToken }
             : {}),
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
+          _serverSessionRegistered: true,
           _freshServerSession: true,
         } as any;
       } else if (!newUser) {
@@ -238,6 +265,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           current_session_token: sid,
           activeSessionId: sid,
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
           _freshServerSession: true,
         } as any;
       }

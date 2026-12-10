@@ -39,11 +39,6 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
   onNotify,
 }) => {
   const [accessCodes, setAccessCodes] = useState<CourseAccessCode[]>(() => getSavedAccessCodes());
-  const [walletCodes, setWalletCodes] = useState<WalletRechargeCode[]>(() => getSavedWalletCodes());
-
-  const [walletCodeAmount, setWalletCodeAmount] = useState<number>(100);
-  const [walletCodeCount, setWalletCodeCount] = useState<number>(5);
-  const [walletCodeNote, setWalletCodeNote] = useState<string>('');
 
   const [codeSelectedCourse, setCodeSelectedCourse] = useState<string>(courses[0]?.id || 'general');
   const [codeCustomCourseTitle, setCodeCustomCourseTitle] = useState<string>('');
@@ -59,9 +54,6 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
     fetchAccessCodesFromServer().then((codes) => {
       if (Array.isArray(codes) && codes.length > 0) setAccessCodes(codes);
     });
-    fetchWalletCodesFromServer().then((codes) => {
-      if (Array.isArray(codes) && codes.length > 0) setWalletCodes(codes);
-    });
   }, []);
 
   const notify = (text: string, type: 'success' | 'error' = 'success') => {
@@ -72,45 +64,6 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
-  };
-
-  const handleGenerateWalletCodes = (customCount?: number, customAmount?: number) => {
-    const count = customCount || Math.max(1, Math.min(100, Number(walletCodeCount) || 5));
-    const amount = customAmount || Math.max(1, Number(walletCodeAmount) || 100);
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const generated: WalletRechargeCode[] = [];
-    const nowStr = new Date().toLocaleDateString('ar-EG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-
-    for (let i = 0; i < count; i++) {
-      let randPart = '';
-      for (let j = 0; j < 8; j++) {
-        randPart += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-      const formattedCode = `WLT-${amount}-${randPart.slice(0, 4)}-${randPart.slice(4, 8)}`;
-      generated.push({
-        code: formattedCode,
-        amount,
-        isUsed: false,
-        createdAt: nowStr,
-        notes: walletCodeNote.trim() || `كارت شحن محفظة بقيمة ${amount} ج.م`,
-      });
-    }
-
-    const updated = [...generated, ...walletCodes];
-    setWalletCodes(updated);
-    saveWalletCodes(updated);
-    notify(`تم توليد ${count} كود شحن محفظة بقيمة ${amount} ج.م لكل كود بنجاح! 💰`);
-  };
-
-  const handleDeleteWalletCode = (codeToDelete: string) => {
-    const updated = walletCodes.filter((c) => c.code !== codeToDelete);
-    setWalletCodes(updated);
-    saveWalletCodes(updated);
-    notify('تم حذف كود شحن المحفظة بنجاح.');
   };
 
   const handleGenerateCodes = (countToGen?: number) => {
@@ -183,168 +136,6 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
 
   return (
     <div className="space-y-6 animate-fadeIn">
-      {/* WALLET RECHARGE CODES GENERATOR */}
-      <div className="bg-gradient-to-l from-amber-50 via-yellow-50/40 to-white border-2 border-amber-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-amber-200/70 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm">
-              <CreditCard className="w-6 h-6" />
-            </div>
-            <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900 flex items-center gap-2 flex-wrap">
-                <span>توليد أكواد شحن محفظة الطلاب بمبلغ معين 💰</span>
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-xs font-black">
-                  شحن رصيد فوري
-                </span>
-              </h3>
-              <p className="text-xs text-slate-600 mt-0.5 font-bold">
-                أنشئي أكواد شحن بمبالغ محددة (مثلاً 50 أو 100 أو 200 ج.م) ليقوم الطالب بإدخال الكود في محفظته وشحن رصيده فوراً لشراء أي كورس
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs font-black">
-            <span className="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-900">
-              إجمالي الأكواد: {walletCodes.length}
-            </span>
-            <span className="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800">
-              متاح: {walletCodes.filter((c) => !c.isUsed).length}
-            </span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
-          <div className="space-y-1.5">
-            <label className="text-xs font-black text-slate-800 block">مبلغ شحن الكود (بالجنيه المصري):</label>
-            <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-              {[50, 100, 150, 200, 300, 500].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setWalletCodeAmount(amt)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
-                    walletCodeAmount === amt
-                      ? 'bg-amber-600 text-white shadow-2xs'
-                      : 'bg-white border border-amber-200 text-amber-900 hover:bg-amber-100'
-                  }`}
-                >
-                  {amt} ج.م
-                </button>
-              ))}
-            </div>
-            <input
-              type="number"
-              min="1"
-              value={walletCodeAmount}
-              onChange={(e) => setWalletCodeAmount(Number(e.target.value))}
-              className="w-full p-3 rounded-2xl border border-amber-300 bg-white text-sm font-black font-mono text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-black text-slate-800 block">عدد الأكواد المطلوب توليدها:</label>
-            <input
-              type="number"
-              min="1"
-              max="100"
-              value={walletCodeCount}
-              onChange={(e) => setWalletCodeCount(Number(e.target.value))}
-              className="w-full p-3 rounded-2xl border border-amber-300 bg-white text-sm font-black font-mono text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-black text-slate-800 block">ملاحظة على الكود (اختياري):</label>
-            <input
-              type="text"
-              value={walletCodeNote}
-              onChange={(e) => setWalletCodeNote(e.target.value)}
-              placeholder="مثال: دفعة شهر أكتوبر..."
-              className="w-full p-3 rounded-2xl border border-amber-300 bg-white text-xs font-bold text-slate-900"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handleGenerateWalletCodes()}
-            className="w-full py-3.5 px-5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs transition-all shadow-md shadow-amber-500/20 flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>توليد {walletCodeCount} كود بقيمة {walletCodeAmount} ج.م 💰</span>
-          </button>
-        </div>
-
-        {walletCodes.length > 0 && (
-          <div className="pt-3 border-t border-amber-200/70 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-slate-800">
-                قائمة أكواد شحن المحفظة ({walletCodes.length} كود):
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-y-auto p-1">
-              {walletCodes.map((wc) => (
-                <div
-                  key={wc.code}
-                  className={`p-3.5 rounded-2xl border flex flex-col justify-between gap-2 ${
-                    wc.isUsed ? 'bg-slate-100 border-slate-200 opacity-75' : 'bg-white border-amber-300 shadow-2xs'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black text-xs font-mono">
-                      💰 {wc.amount} ج.م
-                    </span>
-                    <span
-                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                        wc.isUsed ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {wc.isUsed ? 'تم الشحن ✓' : 'متاح للشحن ✅'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-                    <span className="font-mono font-black text-xs sm:text-sm text-slate-900 tracking-wider" dir="ltr">
-                      {wc.code}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyCode(wc.code)}
-                        className="p-1.5 rounded-lg bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 border border-slate-200 cursor-pointer"
-                        title="نسخ كود الشحن"
-                      >
-                        {copiedCode === wc.code ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteWalletCode(wc.code)}
-                        className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer"
-                        title="حذف الكود"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  {wc.isUsed && wc.usedByStudentName ? (
-                    <div className="text-[10px] font-bold text-slate-600 flex items-center justify-between">
-                      <span>شحنه: {wc.usedByStudentName}</span>
-                      <span dir="ltr">{wc.usedByStudentPhone}</span>
-                    </div>
-                  ) : (
-                    <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                      <span>{wc.notes || `كارت شحن ${wc.amount} ج.م`}</span>
-                      <span>{wc.createdAt}</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* COURSE ACCESS CARDS GENERATOR */}
       <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">

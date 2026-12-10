@@ -274,6 +274,9 @@ export async function handleLiveRoomWsUpgrade(
               'pdf:view',
               'video:sync',
               'teacher:cam',
+              'board:theme',
+              'whiteboard:stroke-start',
+              'whiteboard:stroke-delta',
               'whiteboard:stroke',
               'whiteboard:erase',
               'whiteboard:clear',
@@ -284,13 +287,45 @@ export async function handleLiveRoomWsUpgrade(
           ) {
             if (!client.isStaff) return; // Enforce server role authorization
 
-            if (msg.type === 'whiteboard:stroke' && msg.element?.id) {
+            if (msg.type === 'whiteboard:stroke-start' && msg.element?.id) {
               const arr = roomStrokes.get(sessionId) || [];
-              if (!arr.some((item) => item.id === msg.element.id)) {
+              const idx = arr.findIndex((item) => item.id === msg.element.id);
+              if (idx >= 0) {
+                arr[idx] = msg.element;
+              } else {
                 arr.push(msg.element);
                 if (arr.length > 2500) arr.shift();
-                roomStrokes.set(sessionId, arr);
               }
+              roomStrokes.set(sessionId, arr);
+            } else if (msg.type === 'whiteboard:stroke-delta' && msg.id && Array.isArray(msg.points)) {
+              const arr = roomStrokes.get(sessionId) || [];
+              const target = arr.find((item) => item.id === msg.id);
+              if (!target) {
+                arr.push({
+                  id: msg.id,
+                  pageKey: msg.pageKey || 'whiteboard_main_1',
+                  kind: msg.kind || 'stroke',
+                  color: msg.color || '#0F172A',
+                  strokeWidth: msg.strokeWidth || 3,
+                  points: [...msg.points],
+                });
+                if (arr.length > 2500) arr.shift();
+              } else if (msg.replacePoints) {
+                target.points = [...msg.points];
+              } else {
+                target.points.push(...msg.points);
+              }
+              roomStrokes.set(sessionId, arr);
+            } else if (msg.type === 'whiteboard:stroke' && msg.element?.id) {
+              const arr = roomStrokes.get(sessionId) || [];
+              const idx = arr.findIndex((item) => item.id === msg.element.id);
+              if (idx >= 0) {
+                arr[idx] = msg.element;
+              } else {
+                arr.push(msg.element);
+                if (arr.length > 2500) arr.shift();
+              }
+              roomStrokes.set(sessionId, arr);
             } else if (msg.type === 'whiteboard:erase' && msg.elementId) {
               const arr = roomStrokes.get(sessionId) || [];
               roomStrokes.set(
@@ -311,7 +346,7 @@ export async function handleLiveRoomWsUpgrade(
                 pageKey ? arr.filter((item) => item.pageKey !== pageKey) : []
               );
             } else if (
-              ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam'].includes(msg.type) &&
+              ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam', 'board:theme'].includes(msg.type) &&
               msg.syncState
             ) {
               const prevState = roomSyncState.get(sessionId) || {};

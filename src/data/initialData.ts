@@ -929,6 +929,32 @@ export function mergeUsers(existingUsers: User[], incomingUsers: User[]): User[]
         : baseIsNewer
         ? base.current_session_token
         : base.current_session_token ?? inc.current_session_token,
+      currentDeviceId: incIsNewer
+        ? inc.currentDeviceId
+        : baseIsNewer
+        ? base.currentDeviceId
+        : base.currentDeviceId || inc.currentDeviceId,
+      currentDeviceName: incIsNewer
+        ? inc.currentDeviceName
+        : baseIsNewer
+        ? base.currentDeviceName
+        : base.currentDeviceName || inc.currentDeviceName,
+      device_fingerprint: incIsNewer
+        ? inc.device_fingerprint
+        : baseIsNewer
+        ? base.device_fingerprint
+        : base.device_fingerprint || inc.device_fingerprint,
+      deviceChangesHistory: incIsNewer
+        ? inc.deviceChangesHistory || []
+        : baseIsNewer
+        ? base.deviceChangesHistory || []
+        : Array.isArray(base.deviceChangesHistory) && base.deviceChangesHistory.length >= (Array.isArray(inc.deviceChangesHistory) ? inc.deviceChangesHistory.length : 0)
+        ? base.deviceChangesHistory
+        : inc.deviceChangesHistory || [],
+      lastLoginAt:
+        getSafeUserTs(inc.lastLoginAt) >= getSafeUserTs(base.lastLoginAt)
+          ? inc.lastLoginAt || base.lastLoginAt
+          : base.lastLoginAt,
       lastActiveAt:
         getSafeUserTs(inc.lastActiveAt) >= getSafeUserTs(base.lastActiveAt)
           ? inc.lastActiveAt || base.lastActiveAt

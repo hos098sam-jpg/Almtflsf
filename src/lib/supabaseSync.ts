@@ -114,7 +114,7 @@ export function subscribeToSupabaseAuthChanges(
       }
       return;
     }
-    const profile = await fetchOwnSupabaseProfile();
+    const profile = await fetchOwnSupabaseProfile(session.user);
     if (profile) {
       callback(profile);
     }
@@ -277,7 +277,7 @@ export function hydrateCourseWithProtectedMedia(
   const hydrateExam = (exam: CourseExam): CourseExam => ({
     ...exam,
     questions: (exam.questions || []).map((q) => {
-      const k = media.questionKeys?.[q.id];
+      const k = media?.questionKeys?.[q.id];
       if (!k) return q;
       return {
         ...q,
@@ -310,7 +310,7 @@ export function hydrateCourseWithProtectedMedia(
       };
     }),
     pdfs: (lesson.pdfs || []).map((p) => {
-      const mp = media.pdfs?.[p.id];
+      const mp = media?.pdfs?.[p.id];
       if (!mp) return p;
       return {
         ...p,
@@ -413,40 +413,45 @@ export async function getSupabaseAccessToken(): Promise<string | null> {
   }
 }
 
-export async function fetchOwnSupabaseProfile(): Promise<User | null> {
+export async function fetchOwnSupabaseProfile(providedAuthUser?: {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, any>;
+} | null): Promise<User | null> {
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data: userData } = await client.auth.getUser();
-    const authUser = userData?.user;
+    let authUser = providedAuthUser || null;
+    if (!authUser) {
+      const { data: userData } = await client.auth.getUser();
+      authUser = userData?.user || null;
+    }
     if (!authUser) return null;
 
-    const { data: row, error } = await client
-      .from('platform_users')
-      .select('*')
-      .eq('auth_uid', authUser.id)
-      .maybeSingle();
-
-    if (!error && row) {
-      return mapRowToUser(row);
+    const email = (authUser.email || '').trim().toLowerCase();
+    const orConditions = [`auth_uid.eq.${authUser.id}`];
+    if (email && !/[(),\\"]/.test(email)) {
+      orConditions.push(`email.eq."${email}"`);
     }
 
-    const email = (authUser.email || '').trim().toLowerCase();
-    if (email) {
-      const { data: byEmail } = await client
-        .from('platform_users')
-        .select('*')
-        .eq('email', email)
-        .maybeSingle();
-      if (byEmail) {
-        try {
-          await client
-            .from('platform_users')
-            .update({ auth_uid: authUser.id })
-            .eq('id', byEmail.id);
-        } catch {}
-        return mapRowToUser({ ...byEmail, auth_uid: authUser.id });
+    const { data: rows, error } = await client
+      .from('platform_users')
+      .select('*')
+      .or(orConditions.join(','))
+      .limit(2);
+
+    if (!error && Array.isArray(rows) && rows.length > 0) {
+      const byUid = rows.find((r) => r.auth_uid === authUser!.id);
+      const matched = byUid || rows[0];
+      if (!byUid && matched?.id) {
+        void client
+          .from('platform_users')
+          .update({ auth_uid: authUser.id })
+          .eq('id', matched.id)
+          .then(() => {}, () => {});
       }
+      const mapped = mapRowToUser({ ...matched, auth_uid: matched.auth_uid || authUser.id });
+      return mapped ? { ...mapped, uid: authUser.id } : null;
     }
 
     return null;
@@ -465,15 +470,22 @@ export async function supabaseLoginWithIdentifier(
   const cleanId = identifier.trim();
   const cleanPass = password.trim();
   const cleanDigits = cleanId.replace(/\D/g, '');
+  const lowerCleanId = cleanId.toLowerCase();
   const isSupervisor =
-    cleanId.toLowerCase() === 'hos098sam@gmail.com' ||
-    cleanId.toLowerCase() === 'ho1029ssam@gmail.com' ||
+    lowerCleanId === 'hos098sam@gmail.com' ||
+    lowerCleanId === 'ho1029ssam@gmail.com' ||
     cleanDigits === '01040672314';
 
   const candidateEmails = isSupervisor
-    ? ['hos098sam@gmail.com', 'ho1029ssam@gmail.com']
+    ? Array.from(
+        new Set([
+          ...(lowerCleanId.includes('@') ? [lowerCleanId] : []),
+          'ho1029ssam@gmail.com',
+          'hos098sam@gmail.com',
+        ])
+      )
     : cleanId.includes('@')
-    ? [cleanId.toLowerCase()]
+    ? [lowerCleanId]
     : cleanDigits.length >= 10
     ? [`${cleanDigits}@al-motafalsifa.edu`]
     : [];
@@ -487,12 +499,18 @@ export async function supabaseLoginWithIdentifier(
       if (error || !data?.user) continue;
 
       const authUser = data.user;
-      let profile = await fetchOwnSupabaseProfile();
+      let profile = await fetchOwnSupabaseProfile(authUser);
+
+      const lowerEmail = email.toLowerCase();
+      const isAdminEmail = lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com';
+      const isTeacherEmail = lowerEmail === 'almtflsft@gmail.com';
+      const resolvedRole = String(profile?.role || (isAdminEmail ? 'admin' : isTeacherEmail ? 'teacher' : 'student')).toLowerCase();
+
+      if (resolvedRole === 'student') {
+        void client.auth.signOut({ scope: 'others' }).catch(() => {});
+      }
 
       if (!profile) {
-        const lowerEmail = email.toLowerCase();
-        const isAdminEmail = lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com';
-        const isTeacherEmail = lowerEmail === 'almtflsft@gmail.com';
         const meta = (authUser.user_metadata || {}) as Record<string, any>;
         const synthesized: User = {
           id: authUser.id,
@@ -511,13 +529,17 @@ export async function supabaseLoginWithIdentifier(
           registeredAt: new Date().toISOString().split('T')[0],
           platform: 'al_motafalsifa',
         };
-        await client.from('platform_users').upsert(mapUserToRow(synthesized, authUser.id), { onConflict: 'id' });
+        void client
+          .from('platform_users')
+          .upsert(mapUserToRow(synthesized, authUser.id), { onConflict: 'id' })
+          .then(() => {}, () => {});
         profile = synthesized;
       }
 
       // Strip any previous device's session tokens so new login mints a fresh single-device token
       const freshLoginProfile: User = {
         ...profile,
+        uid: authUser.id,
         current_session_token: '',
         activeSessionId: '',
       };

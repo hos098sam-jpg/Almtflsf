@@ -34,16 +34,16 @@ const motafalsifaLogo = '/logo.png';
 import {
   getFriendlyAuthErrorMessage,
 } from '../auth';
-import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { clearServerJwtOnly, getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
-import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseLoginWithIdentifier, supabaseSignupStudent } from '../lib/supabaseSync';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialMode?: 'login' | 'signup' | 'parent';
-  onAuthSuccess: (user: User) => void;
+  onAuthSuccess: (user: User) => void | Promise<void>;
   supportWhatsapp?: string;
 }
 
@@ -179,6 +179,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      await initSupabaseConfigFromServer().catch(() => false);
       let targetEmail = cleanInput.toLowerCase();
 
       // 1. Fetch hardware device identity & deterministic browser fingerprint
@@ -212,6 +213,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       // 2. Express backend authoritative verification (returns verified HMAC token + UUID current_session_token + user profile)
       let serverErrMsg: string | null = null;
       try {
+        const loginController = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const loginTimer = loginController ? setTimeout(() => loginController.abort(), 5000) : null;
         const sRes = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -222,6 +225,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             deviceName: deviceInfo.deviceName,
             deviceFingerprint: deviceInfo.fingerprintHash,
           }),
+          ...(loginController ? { signal: loginController.signal } : {}),
+        }).finally(() => {
+          if (loginTimer) clearTimeout(loginTimer);
         });
         const sContentType = sRes.headers.get("content-type") || "";
         if (sContentType.includes("application/json")) {
@@ -240,23 +246,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               saveSessionToken(sid);
               const sbCandidateEmail = sData.user.email || targetEmail;
               if (isSupabaseConfigured()) {
-                try {
-                  const sbSync = await supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass);
-                  if (sbSync?.error || !sbSync?.user) {
-                    await getSupabaseClient()?.auth.signOut().catch(() => {});
-                  }
-                } catch {
-                  await getSupabaseClient()?.auth.signOut().catch(() => {});
-                }
+                void (async () => {
+                  try {
+                    const sbSync = await supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass);
+                    if (sbSync?.error || !sbSync?.user) {
+                      const client = getSupabaseClient();
+                      const { data } = (await client?.auth.getSession()) || {};
+                      if (data?.session) {
+                        await client?.auth.signOut().catch(() => {});
+                      }
+                    }
+                  } catch {}
+                })();
               }
               const authedUser: User = {
                 ...sData.user,
                 current_session_token: sid,
                 activeSessionId: sid,
                 ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-              };
+                _deviceInfo: deviceInfo,
+                _serverSessionRegistered: true,
+                _freshServerSession: true,
+              } as any;
               saveCurrentUser(authedUser);
-              onAuthSuccess(authedUser);
+              await onAuthSuccess(authedUser);
               onClose();
               return;
             }
@@ -286,15 +299,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
                 ? crypto.randomUUID()
                 : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+            clearServerJwtOnly();
             saveSessionToken(sid);
             const authedUser: User = {
               ...sbRes.user,
               current_session_token: sid,
               activeSessionId: sid,
               ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-            };
+              _deviceInfo: deviceInfo,
+              _freshServerSession: true,
+            } as any;
             saveCurrentUser(authedUser);
-            onAuthSuccess(authedUser);
+            await onAuthSuccess(authedUser);
             onClose();
             return;
           }

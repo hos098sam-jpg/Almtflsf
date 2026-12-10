@@ -61,21 +61,38 @@ function normalizePlatformUserRow(row) {
 }
 
 async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone }) {
-  const tryQueries = [];
-  if (id) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('id', String(id)).maybeSingle());
-  if (authUid) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('auth_uid', String(authUid)).maybeSingle());
-  if (id && id !== authUid) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('auth_uid', String(id)).maybeSingle());
-  if (email) tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').ilike('email', String(email).trim()).maybeSingle());
+  const safeVal = (v) => String(v || '').trim().replace(/["\\]/g, '');
+  const cleanId = safeVal(id);
+  const cleanAuthUid = safeVal(authUid);
+  const cleanEmail = safeVal(email).toLowerCase();
   const cleanPhone = String(phone || '').replace(/\D/g, '');
-  if (cleanPhone.length >= 10) {
-    tryQueries.push(() => supabaseAdmin.from('platform_users').select('*').eq('phone', cleanPhone).maybeSingle());
-  }
-  for (const run of tryQueries) {
-    try {
-      const res = await run();
-      if (res && !res.error && res.data) return res.data;
-    } catch {}
-  }
+
+  const orParts = [];
+  if (cleanId && !/[(),]/.test(cleanId)) orParts.push(`id.eq."${cleanId}"`);
+  if (cleanAuthUid && !/[(),]/.test(cleanAuthUid)) orParts.push(`auth_uid.eq."${cleanAuthUid}"`);
+  if (cleanId && cleanId !== cleanAuthUid && !/[(),]/.test(cleanId)) orParts.push(`auth_uid.eq."${cleanId}"`);
+  if (cleanEmail && !/[(),]/.test(cleanEmail)) orParts.push(`email.ilike."${cleanEmail}"`);
+  if (cleanPhone.length >= 10) orParts.push(`phone.eq."${cleanPhone}"`);
+
+  if (orParts.length === 0) return null;
+  try {
+    const res = await supabaseAdmin
+      .from('platform_users')
+      .select('*')
+      .or(orParts.join(','))
+      .limit(5);
+    if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
+      const rows = res.data;
+      return (
+        (cleanId && rows.find((r) => String(r.id) === cleanId)) ||
+        (cleanAuthUid && rows.find((r) => String(r.auth_uid || '') === cleanAuthUid)) ||
+        (cleanId && rows.find((r) => String(r.auth_uid || '') === cleanId)) ||
+        (cleanEmail && rows.find((r) => String(r.email || '').trim().toLowerCase() === cleanEmail)) ||
+        (cleanPhone.length >= 10 && rows.find((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone)) ||
+        rows[0]
+      );
+    }
+  } catch {}
   return null;
 }
 
@@ -112,36 +129,41 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
 }
 
 async function isUserStaff(supabaseAdmin, authUid, email) {
+  const cleanEmailRaw = String(email || '').trim().toLowerCase();
+  if (cleanEmailRaw === 'hos098sam@gmail.com' || cleanEmailRaw === 'ho1029ssam@gmail.com') {
+    return { isStaff: true, role: 'admin' };
+  }
+  if (cleanEmailRaw === 'almtflsft@gmail.com') {
+    return { isStaff: true, role: 'teacher' };
+  }
   try {
-    const byUid = await supabaseAdmin
-      .from('platform_users')
-      .select('role, status')
-      .eq('auth_uid', authUid)
-      .maybeSingle();
-
-    if (byUid.data && byUid.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byUid.data.role)) {
-      return { isStaff: true, role: byUid.data.role };
+    const cleanUid = String(authUid || '').trim().replace(/["\\]/g, '');
+    const cleanEmail = cleanEmailRaw.replace(/["\\]/g, '');
+    const orParts = [];
+    if (cleanUid && !/[(),]/.test(cleanUid)) {
+      orParts.push(`auth_uid.eq."${cleanUid}"`);
+      orParts.push(`id.eq."${cleanUid}"`);
     }
-
-    const byId = await supabaseAdmin
-      .from('platform_users')
-      .select('role, status')
-      .eq('id', authUid)
-      .maybeSingle();
-
-    if (byId.data && byId.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byId.data.role)) {
-      return { isStaff: true, role: byId.data.role };
+    if (cleanEmail && !/[(),]/.test(cleanEmail)) {
+      orParts.push(`email.ilike."${cleanEmail}"`);
     }
+    if (orParts.length === 0) return { isStaff: false, role: 'student' };
 
-    if (email) {
-      const byEmail = await supabaseAdmin
-        .from('platform_users')
-        .select('role, status')
-        .ilike('email', String(email).trim())
-        .maybeSingle();
+    const res = await supabaseAdmin
+      .from('platform_users')
+      .select('id, auth_uid, email, role, status')
+      .or(orParts.join(','))
+      .limit(3);
 
-      if (byEmail.data && byEmail.data.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(byEmail.data.role)) {
-        return { isStaff: true, role: byEmail.data.role };
+    if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
+      const rows = res.data;
+      const matched =
+        (cleanUid && rows.find((r) => String(r.auth_uid || '') === cleanUid)) ||
+        (cleanUid && rows.find((r) => String(r.id || '') === cleanUid)) ||
+        (cleanEmail && rows.find((r) => String(r.email || '').trim().toLowerCase() === cleanEmail)) ||
+        rows[0];
+      if (matched && matched.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(matched.role)) {
+        return { isStaff: true, role: matched.role };
       }
     }
   } catch {}
@@ -196,6 +218,161 @@ async function verifySingleDeviceSession(request, serverSupabase, authUser, staf
     return { valid: false, status: 401, code: 'FORCE_LOGOUT', error: 'تم تسجيل الدخول من جهاز أو متصفح آخر.' };
   }
   return { valid: true, userRow: row, normUser: norm };
+}
+
+async function verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders) {
+  const auth = await verifyAuthUser(request, publicSupabase);
+  if (auth.error || !auth.user) {
+    return {
+      ok: false,
+      response: new Response(JSON.stringify({ success: false, error: auth.error || 'غير مصرح: يرجى تسجيل الدخول.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      }),
+    };
+  }
+  const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+  const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
+  if (!sessionCheck.valid) {
+    return {
+      ok: false,
+      response: new Response(JSON.stringify({
+        success: false,
+        code: 'FORCE_LOGOUT',
+        forceLogout: true,
+        sessionKilled: true,
+        error: sessionCheck.error || 'تم تسجيل الدخول من جهاز آخر',
+      }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      }),
+    };
+  }
+  return {
+    ok: true,
+    user: auth.user,
+    token: auth.token,
+    staff,
+    sessionCheck,
+  };
+}
+
+function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName) {
+  if (!user || (user.role && user.role !== 'student')) {
+    return {
+      allowed: true,
+      isNewDevice: false,
+      changesCount: 0,
+      updatedUser: user,
+    };
+  }
+
+  const effectiveDeviceId = String(incomingDeviceId || '').trim();
+  const effectiveDeviceName = String(incomingDeviceName || '').trim() || 'جهاز غير معروف';
+  if (!effectiveDeviceId) {
+    return {
+      allowed: true,
+      isNewDevice: false,
+      changesCount: 0,
+      updatedUser: user,
+    };
+  }
+
+  const currentDeviceId = String(user.currentDeviceId || '').trim();
+  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const history = Array.isArray(user.deviceChangesHistory) ? [...user.deviceChangesHistory] : [];
+
+  const recentChanges = history.filter((c, idx) => {
+    if (!c) return false;
+    const isActualChange =
+      c.type === 'initial_binding'
+        ? false
+        : c.isChange === true ||
+          c.type === 'device_change' ||
+          (idx > 0 && c.fromDeviceId && c.fromDeviceId !== c.deviceId);
+    if (!isActualChange) return false;
+    const changeTs = new Date(c.changedAt).getTime();
+    return !Number.isNaN(changeTs) && now - changeTs < THIRTY_DAYS_MS;
+  });
+
+  if (!currentDeviceId) {
+    const updatedUser = {
+      ...user,
+      currentDeviceId: effectiveDeviceId,
+      currentDeviceName: effectiveDeviceName,
+      deviceChangesHistory: [
+        ...history,
+        {
+          deviceId: effectiveDeviceId,
+          deviceName: effectiveDeviceName,
+          changedAt: nowIso,
+          type: 'initial_binding',
+          isChange: false,
+        },
+      ],
+    };
+    return {
+      allowed: true,
+      isNewDevice: true,
+      changesCount: 0,
+      updatedUser,
+      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز رئيسي معتمد. متاح لك تغييره مرتان شهرياً عند الحاجة.`,
+    };
+  }
+
+  if (currentDeviceId === effectiveDeviceId) {
+    return {
+      allowed: true,
+      isNewDevice: false,
+      changesCount: recentChanges.length,
+      updatedUser: {
+        ...user,
+        currentDeviceName: effectiveDeviceName || user.currentDeviceName,
+      },
+    };
+  }
+
+  if (recentChanges.length >= 2) {
+    recentChanges.sort((a, b) => new Date(a.changedAt).getTime() - new Date(b.changedAt).getTime());
+    const oldestChangeTs = new Date(recentChanges[0].changedAt).getTime();
+    const daysRemaining = Math.max(1, Math.ceil((oldestChangeTs + THIRTY_DAYS_MS - now) / (24 * 60 * 60 * 1000)));
+    return {
+      allowed: false,
+      isNewDevice: true,
+      changesCount: recentChanges.length,
+      daysRemaining,
+      errorMessage: `عذراً، لا يمكن تسجيل الدخول من هذا الجهاز. لقد استنفذت الحد الأقصى المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب). هذا الحساب مقترن حالياً بجهاز (${user.currentDeviceName || 'جهازك المسجل'}). يرجى تسجيل الدخول من جهازك المعتمد أو مراجعة إدارة المنصة (متبقي ${daysRemaining} يوم لإتاحة ربط جهاز جديد).`,
+      updatedUser: user,
+    };
+  }
+
+  const newChangesCount = recentChanges.length + 1;
+  const remainingChanges = 2 - newChangesCount;
+  return {
+    allowed: true,
+    isNewDevice: true,
+    changesCount: newChangesCount,
+    updatedUser: {
+      ...user,
+      currentDeviceId: effectiveDeviceId,
+      currentDeviceName: effectiveDeviceName,
+      deviceChangesHistory: [
+        ...history,
+        {
+          fromDeviceId: currentDeviceId,
+          fromDeviceName: user.currentDeviceName || 'جهاز سابق',
+          deviceId: effectiveDeviceId,
+          deviceName: effectiveDeviceName,
+          changedAt: nowIso,
+          type: 'device_change',
+          isChange: true,
+        },
+      ],
+    },
+    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء أي جلسات سابقة فوراً لحماية حسابك. لقد استهلكت (${newChangesCount}/2) من مرات تغيير الجهاز المسموح بها شهرياً (متبقي ${remainingChanges} مرة).`,
+  };
 }
 
 class AgoraByteBuf {
@@ -971,7 +1148,8 @@ export const onRequest = async (context) => {
       const enc = new TextEncoder();
       const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
       const now = Math.floor(Date.now() / 1000);
-      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', exp: now + 3600, iat: now })));
+      const muxTtlSeconds = 480;
+      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', iat: now, exp: now + muxTtlSeconds, nbf: now - 60 })));
       const unsigned = header + '.' + payload;
       let pemText = String(pem).trim();
       if (!pemText.includes('-----BEGIN')) {
@@ -981,7 +1159,7 @@ export const onRequest = async (context) => {
       const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
       const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
       const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
-      return muxJson({ success: true, token: unsigned + '.' + b64url(signature), expiresIn: 3600 });
+      return muxJson({ success: true, token: unsigned + '.' + b64url(signature), expiresIn: muxTtlSeconds, expiresAt: now + muxTtlSeconds });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
     }
@@ -1174,16 +1352,17 @@ export const onRequest = async (context) => {
   };
 
   if (path === '/api/live/sessions' && request.method === 'GET') {
-    const auth = await getMuxUser();
-    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff, sessionCheck } = authRes;
     try {
       const courseId = String(url.searchParams.get('courseId') || '').trim();
-      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
-      const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
-      const normCaller = normalizePlatformUserRow(callerRow);
+      const normCaller = sessionCheck.normUser || normalizePlatformUserRow(
+        await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
+      );
       const all = await loadLiveSessionsStore();
       const filtered = courseId ? all.filter((s) => s && s.courseId === courseId) : all;
-      const sessions = filtered.map((s) => sanitizeLiveSessionForCaller(s, auth.user.id, normCaller?.id, staff.isStaff));
+      const sessions = filtered.map((s) => sanitizeLiveSessionForCaller(s, user.id, normCaller?.id, staff.isStaff));
       return muxJson({ success: true, sessions });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر تحميل الحصص المباشرة.' }, 500);
@@ -1191,9 +1370,9 @@ export const onRequest = async (context) => {
   }
 
   if (path === '/api/live/sessions' && request.method === 'POST') {
-    const auth = await getMuxUser();
-    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff } = authRes;
     if (!staff.isStaff || !['admin', 'teacher', 'assistant'].includes(staff.role)) {
       return muxJson({ success: false, error: 'غير مصرح بإنشاء أو تعديل الحصص المباشرة.' }, 403);
     }
@@ -1228,7 +1407,7 @@ export const onRequest = async (context) => {
 
       const id = `live_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
       const safeChannel = `room_${courseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}_${Date.now().toString(36)}`;
-      const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
+      const callerRow = await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email });
       const normCaller = normalizePlatformUserRow(callerRow);
       const created = {
         id,
@@ -1236,8 +1415,8 @@ export const onRequest = async (context) => {
         courseTitle: String(body.courseTitle || '').trim(),
         title,
         description: String(body.description || '').trim(),
-        teacherId: String(normCaller?.id || auth.user.id || 'teacher'),
-        teacherName: String(normCaller?.name || auth.user.user_metadata?.name || 'المعلمة'),
+        teacherId: String(normCaller?.id || user.id || 'teacher'),
+        teacherName: String(normCaller?.name || user.user_metadata?.name || 'المعلمة'),
         scheduledAt: String(body.scheduledAt || nowIso),
         durationMinutes: Math.max(15, Number(body.durationMinutes) || 60),
         agoraChannel: safeChannel,
@@ -1272,9 +1451,9 @@ export const onRequest = async (context) => {
 
   const liveSessionDeleteMatch = path.match(/^\/api\/live\/sessions\/([^/]+)$/);
   if (liveSessionDeleteMatch && request.method === 'DELETE') {
-    const auth = await getMuxUser();
-    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
       const id = decodeURIComponent(liveSessionDeleteMatch[1]);
@@ -1288,14 +1467,16 @@ export const onRequest = async (context) => {
 
   const liveSessionActionMatch = path.match(/^\/api\/live\/sessions\/([^/]+)\/(status|sync|book|upload-material|hand|speaker|qa)$/);
   if (liveSessionActionMatch && request.method === 'POST') {
-    const auth = await getMuxUser();
-    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff, sessionCheck } = authRes;
+    const auth = { user };
     const id = decodeURIComponent(liveSessionActionMatch[1]);
     const actionName = liveSessionActionMatch[2];
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
-    const callerRow = await findPlatformUserRow(serverSupabase, { id: auth.user.id, authUid: auth.user.id, email: auth.user.email });
-    const normCaller = normalizePlatformUserRow(callerRow);
-    const callerId = String(normCaller?.id || auth.user.id);
+    const normCaller = sessionCheck.normUser || normalizePlatformUserRow(
+      await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
+    );
+    const callerId = String(normCaller?.id || user.id);
 
     try {
       const body = await request.json().catch(() => ({}));
@@ -1495,9 +1676,9 @@ export const onRequest = async (context) => {
 
   const liveMaterialDeleteMatch = path.match(/^\/api\/live\/sessions\/([^/]+)\/materials\/([^/]+)$/);
   if (liveMaterialDeleteMatch && request.method === 'DELETE') {
-    const auth = await getMuxUser();
-    if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
       const id = decodeURIComponent(liveMaterialDeleteMatch[1]);
@@ -1515,7 +1696,7 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 3. Platform Data (Enforces RLS & Role Separation + Strips Exam Answer Keys for Students)
+  // 3. Platform Data (Enforces RLS & Role Separation + Single-Device Session + Strips Exam Answer Keys for Students)
   if (path.includes('/api/platform-data') || path === '/api/platform-data') {
     try {
       const authHeader = request.headers.get('Authorization');
@@ -1523,12 +1704,10 @@ export const onRequest = async (context) => {
       let staffCheck = { isStaff: false, role: 'student' };
 
       if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.replace('Bearer ', '').trim();
-        const { data: { user } } = await publicSupabase.auth.getUser(token);
-        if (user) {
-          callerUser = user;
-          staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-        }
+        const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+        if (!authRes.ok) return authRes.response;
+        callerUser = authRes.user;
+        staffCheck = authRes.staff;
       }
 
       const coursesRes = await serverSupabase.from('courses').select('*');
@@ -1666,14 +1845,12 @@ export const onRequest = async (context) => {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
     }
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
-    if (authErr || !user) {
-      return new Response(JSON.stringify({ error: authErr || 'غير مصرح: يرجى تسجيل الدخول.' }), { status: 401, headers: corsHeaders });
-    }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
 
     try {
       const body = await request.json();
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const incomingList = Array.isArray(body.users)
         ? body.users
         : body.user
@@ -1770,13 +1947,11 @@ export const onRequest = async (context) => {
   // 4b. Course Enrollment Status Endpoint
   const enrollStatusMatch = path.match(/^\/api\/courses\/([^/]+)\/enrollment-status$/);
   if (enrollStatusMatch && request.method === 'GET') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
-    if (authErr || !user) {
-      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
-    }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
     try {
       const courseId = decodeURIComponent(enrollStatusMatch[1]);
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const requestedStudentId = url.searchParams.get('studentId') || user.id;
       const requestedPhone = url.searchParams.get('studentPhone') || '';
       const effectiveId = staffCheck.isStaff ? requestedStudentId : user.id;
@@ -1816,10 +1991,9 @@ export const onRequest = async (context) => {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
     }
-    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
-    if (authErr || !user) {
-      return new Response(JSON.stringify({ error: authErr || 'غير مصرح: يرجى تسجيل الدخول لتفعيل الاشتراك.' }), { status: 401, headers: corsHeaders });
-    }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, token: authToken, staff: staffCheck } = authRes;
 
     try {
       const body = await request.json();
@@ -1828,7 +2002,6 @@ export const onRequest = async (context) => {
         return new Response(JSON.stringify({ error: 'معرف الكورس مطلوب.' }), { status: 400, headers: corsHeaders });
       }
 
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const effectiveStudentId = studentId || user.id;
       const existingRow = await findPlatformUserRow(serverSupabase, {
         id: effectiveStudentId,
@@ -2014,47 +2187,90 @@ export const onRequest = async (context) => {
 
   // 6. Single-Device Session & Live Online Status Endpoints
   if (path === '/api/auth/register-session' && request.method === 'POST') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
       const body = await request.json();
-      const { userId, phone, activeSessionId, current_session_token, deviceFingerprint } = body || {};
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-      const existingRow = await findPlatformUserRow(serverSupabase, {
-        id: userId || user.id,
-        authUid: user.id,
-        email: user.email,
-        phone,
-      });
+      const { userId, phone, activeSessionId, current_session_token, deviceId, deviceName, deviceFingerprint } = body || {};
+      const cleanFp = String(deviceFingerprint || request.headers.get('x-device-fingerprint') || '').trim();
+      const [staffCheck, existingRow] = await Promise.all([
+        isUserStaff(serverSupabase, user.id, user.email),
+        findPlatformUserRow(serverSupabase, {
+          id: userId || user.id,
+          authUid: user.id,
+          email: user.email,
+          phone,
+        }),
+      ]);
       const ownsRow = !existingRow || existingRow.id === user.id || existingRow.auth_uid === user.id ||
         (existingRow.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
       if (!staffCheck.isStaff && !ownsRow) {
         return new Response(JSON.stringify({ error: 'غير مصرح بتعديل جلسة مستخدم آخر.' }), { status: 403, headers: corsHeaders });
       }
+
+      const normBase = existingRow
+        ? normalizePlatformUserRow(existingRow)
+        : {
+            id: String(userId || user.id),
+            uid: user.id,
+            email: user.email || '',
+            phone: String(phone || '').replace(/\D/g, ''),
+            name: user.user_metadata?.name || 'طالب منصة المتفلسفة',
+            role: staffCheck.isStaff ? staffCheck.role : 'student',
+            status: 'active',
+            enrolledCourseIds: [],
+            walletBalance: 0,
+            registeredAt: new Date().toISOString().split('T')[0],
+            platform: 'al_motafalsifa',
+          };
+
+      const bindingEval = deviceId
+        ? evaluateStudentDeviceBinding(normBase, deviceId, deviceName)
+        : { allowed: true, updatedUser: normBase, deviceChangeNotice: undefined };
+
+      if (!bindingEval.allowed) {
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'DEVICE_CHANGE_LIMIT_EXCEEDED',
+          error: bindingEval.errorMessage,
+          daysRemaining: bindingEval.daysRemaining,
+          changesCount: bindingEval.changesCount,
+        }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+
       const nextToken = String(current_session_token || activeSessionId || '').trim() || crypto.randomUUID();
       const nowIso = new Date().toISOString();
-      if (existingRow) {
-        const norm = normalizePlatformUserRow(existingRow);
-        const updatedProfile = {
-          ...norm,
-          current_session_token: nextToken,
-          activeSessionId: nextToken,
-          ...(deviceFingerprint ? { device_fingerprint: String(deviceFingerprint).trim() } : {}),
-          isOnline: true,
-          lastLoginAt: nowIso,
-          lastActiveAt: nowIso,
-          lastSeenAt: nowIso,
-          updatedAt: nowIso,
-        };
-        const dbRecord = buildPlatformUserDbRecord(updatedProfile, existingRow, user.id);
-        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      const updatedProfile = {
+        ...bindingEval.updatedUser,
+        current_session_token: nextToken,
+        activeSessionId: nextToken,
+        ...(cleanFp ? { device_fingerprint: cleanFp } : {}),
+        isOnline: true,
+        lastLoginAt: nowIso,
+        lastActiveAt: nowIso,
+        lastSeenAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const dbRecord = buildPlatformUserDbRecord(updatedProfile, existingRow, user.id);
+      await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+
+      if (!staffCheck.isStaff && authToken) {
+        fetch(`${sbUrl}/auth/v1/logout?scope=others`, {
+          method: 'POST',
+          headers: {
+            apikey: sbAnonKey,
+            Authorization: `Bearer ${authToken}`,
+          },
+        }).catch(() => {});
       }
       return new Response(JSON.stringify({
         success: true,
         activeSessionId: nextToken,
         current_session_token: nextToken,
+        deviceChangeNotice: bindingEval.deviceChangeNotice,
+        user: dbRecord.profile_data,
       }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     } catch (err) {
       return new Response(JSON.stringify({ error: err?.message || 'Failed to register session' }), { status: 500, headers: corsHeaders });
@@ -2085,12 +2301,17 @@ export const onRequest = async (context) => {
       const norm = normalizePlatformUserRow(row);
       const actualRole = staffCheck.isStaff ? staffCheck.role : (norm?.role || 'student');
       const activeSessionId = String(norm?.current_session_token || norm?.activeSessionId || '').trim() || null;
+      const serverFp = String(norm?.device_fingerprint || '').trim();
+      const clientFp = String(request.headers.get('x-device-fingerprint') || url.searchParams.get('fingerprint') || '').trim();
       const isStudent = actualRole === 'student' && !staffCheck.isStaff;
       const isStaffClaim = claimedRole === 'admin' || claimedRole === 'teacher' || claimedRole === 'assistant';
       const roleTampered = isStaffClaim && !staffCheck.isStaff;
-      const tokenMismatch = isStudent && Boolean(activeSessionId && clientSessionId && activeSessionId !== clientSessionId);
+      const tokenMismatch = isStudent && Boolean(activeSessionId && (!clientSessionId || activeSessionId !== clientSessionId));
+      const explicitlyTerminated = isStudent && Boolean(!activeSessionId && clientSessionId && norm?.lastLogoutAt);
+      const fpMismatch = isStudent && Boolean(serverFp && clientFp && serverFp !== clientFp);
 
-      if (tokenMismatch && !roleTampered) {
+      if ((tokenMismatch || explicitlyTerminated || fpMismatch) && !roleTampered) {
+        const killMsg = explicitlyTerminated ? 'تم إنهاء جلستك من قِبل الإدارة.' : 'تم تسجيل الدخول من جهاز آخر';
         return new Response(JSON.stringify({
           success: false,
           code: 'FORCE_LOGOUT',
@@ -2100,8 +2321,8 @@ export const onRequest = async (context) => {
           current_session_token: activeSessionId,
           actualRole,
           roleTampered: false,
-          error: 'تم تسجيل الدخول من جهاز آخر',
-          message: 'تم تسجيل الدخول من جهاز آخر',
+          error: killMsg,
+          message: killMsg,
         }), { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
 
@@ -2126,6 +2347,7 @@ export const onRequest = async (context) => {
     try {
       const body = await request.json().catch(() => ({}));
       const clientToken = String(body.current_session_token || body.sessionId || request.headers.get('x-session-token') || '').trim();
+      const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
       const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const row = await findPlatformUserRow(serverSupabase, {
         id: body.userId || user.id,
@@ -2135,7 +2357,10 @@ export const onRequest = async (context) => {
       });
       const norm = normalizePlatformUserRow(row);
       const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
-      if (!staffCheck.isStaff && serverSession && clientToken && serverSession !== clientToken) {
+      const serverFp = String(norm?.device_fingerprint || '').trim();
+      const tokenMismatch = !staffCheck.isStaff && Boolean(serverSession && (!clientToken || serverSession !== clientToken));
+      const fpMismatch = !staffCheck.isStaff && Boolean(serverFp && clientFp && serverFp !== clientFp);
+      if (tokenMismatch || fpMismatch) {
         return new Response(JSON.stringify({
           valid: false,
           sessionKilled: true,
@@ -2162,18 +2387,24 @@ export const onRequest = async (context) => {
     }
     try {
       const body = await request.json().catch(() => ({}));
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const clientToken = String(body.sessionToken || request.headers.get('x-session-token') || '').trim();
+      const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
       const nextOnline = body.isOnline !== false;
-      const row = await findPlatformUserRow(serverSupabase, {
-        id: body.userId || user.id,
-        authUid: user.id,
-        email: user.email,
-      });
+      const [staffCheck, row] = await Promise.all([
+        isUserStaff(serverSupabase, user.id, user.email),
+        findPlatformUserRow(serverSupabase, {
+          id: body.userId || user.id,
+          authUid: user.id,
+          email: user.email,
+        }),
+      ]);
       if (row) {
         const norm = normalizePlatformUserRow(row);
         const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
-        if (!staffCheck.isStaff && serverSession && clientToken && serverSession !== clientToken) {
+        const serverFp = String(norm?.device_fingerprint || '').trim();
+        const tokenMismatch = !staffCheck.isStaff && Boolean(serverSession && (!clientToken || serverSession !== clientToken));
+        const fpMismatch = !staffCheck.isStaff && Boolean(serverFp && clientFp && serverFp !== clientFp);
+        if (tokenMismatch || fpMismatch) {
           return new Response(JSON.stringify({
             success: false,
             code: 'FORCE_LOGOUT',
@@ -2187,6 +2418,7 @@ export const onRequest = async (context) => {
           isOnline: nextOnline,
           lastSeenAt: nowIso,
           ...(nextOnline ? { lastActiveAt: nowIso } : {}),
+          updatedAt: nowIso,
         };
         const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
         await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
@@ -2221,6 +2453,7 @@ export const onRequest = async (context) => {
           current_session_token: '',
           lastSeenAt: nowIso,
           lastLogoutAt: nowIso,
+          updatedAt: nowIso,
         };
         const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
         await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
@@ -2235,14 +2468,71 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 7. Submissions Endpoints (Cloudflare Pages parity for Admin & Teacher reports)
-  if (path === '/api/submissions' && request.method === 'GET') {
+  if ((path === '/api/admin/reset-student-device' || path === '/api/admin/terminate-student-session') && request.method === 'POST') {
     const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
       const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
+      if (staffCheck.role !== 'admin') {
+        return new Response(JSON.stringify({ error: 'صلاحية غير كافية: هذا الإجراء مخصص لإدارة المنصة فقط.' }), { status: 403, headers: corsHeaders });
+      }
+      const body = await request.json().catch(() => ({}));
+      const studentId = String(body.studentId || '').trim();
+      if (!studentId) {
+        return new Response(JSON.stringify({ error: 'معرّف الطالب مطلوب.' }), { status: 400, headers: corsHeaders });
+      }
+      const row = await findPlatformUserRow(serverSupabase, {
+        id: studentId,
+        phone: studentId,
+      });
+      if (!row) {
+        return new Response(JSON.stringify({ error: 'لم يتم العثور على حساب الطالب.' }), { status: 404, headers: corsHeaders });
+      }
+      const norm = normalizePlatformUserRow(row);
+      const nowIso = new Date().toISOString();
+      const isReset = path === '/api/admin/reset-student-device';
+      const updatedProfile = {
+        ...norm,
+        ...(isReset
+          ? {
+              currentDeviceId: '',
+              currentDeviceName: '',
+              device_fingerprint: '',
+              deviceChangesHistory: [],
+            }
+          : {}),
+        activeSessionId: '',
+        current_session_token: '',
+        isOnline: false,
+        lastSeenAt: nowIso,
+        lastLogoutAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, row.auth_uid || null);
+      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      if (saveRes.error) {
+        return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        user: dbRecord.profile_data,
+        message: isReset
+          ? `تمت إعادة ضبط اقتران جهاز الطالب (${norm?.name || norm?.phone}) بنجاح.`
+          : `تم إنهاء جلسة الطالب (${norm?.name || norm?.phone}) وتسجيل خروجه فوراً.`,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'فشل تنفيذ الإجراء' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 7. Submissions Endpoints (Cloudflare Pages parity for Admin & Teacher reports)
+  if (path === '/api/submissions' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
+    try {
       const map = new Map();
       const subRowsRes = staffCheck.isStaff
         ? await serverSupabase.from('exam_submissions').select('*').order('created_at', { ascending: false }).limit(1000)
@@ -2272,12 +2562,10 @@ export const onRequest = async (context) => {
   }
 
   if (path === '/api/submissions/save' && request.method === 'POST') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
-    if (authErr || !user) {
-      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
-    }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
     try {
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
       const body = await request.json().catch(() => ({}));
       const incoming = Array.isArray(body.submissions) ? body.submissions : [];
       const allowed = staffCheck.isStaff
@@ -2305,17 +2593,15 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff)
+  // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff + Session Guard for Logged-in Callers)
   if (path === '/api/courses' && request.method === 'GET') {
     try {
       const authHeader = request.headers.get('Authorization');
       let staffCheck = { isStaff: false, role: 'student' };
       if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.replace('Bearer ', '').trim();
-        const { data: { user } } = await publicSupabase.auth.getUser(token);
-        if (user) {
-          staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-        }
+        const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+        if (!authRes.ok) return authRes.response;
+        staffCheck = authRes.staff;
       }
       const coursesRes = await serverSupabase.from('courses').select('*');
       if (coursesRes.error) throw new Error(coursesRes.error.message);

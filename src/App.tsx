@@ -19,7 +19,6 @@ import {
   Layers,
   MessageCircle,
   ExternalLink,
-  Globe,
   AlertCircle,
   RefreshCw,
   Cloud,
@@ -36,7 +35,6 @@ import {
 } from './types';
 import { Navbar } from './components/Navbar';
 import { AnimatedSidebar } from './components/AnimatedSidebar';
-import { TikTokIcon } from './components/TikTokIcon';
 import { LandingHome } from './components/LandingHome';
 import { CoursesView } from './components/CoursesView';
 import { CourseDetailView } from './components/CourseDetailView';
@@ -69,7 +67,7 @@ import {
   PlatformThemeConfig,
 } from './utils/themeEngine';
 import { getDeviceInfoPayload, getStableBrowserFingerprint } from './utils/deviceFingerprint';
-import { clearServerAuthToken, getClientAuthHeaders, getSessionToken, saveSessionToken } from './utils/authToken';
+import { clearServerAuthToken, getClientAuthHeaders, getSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
 import { connectRealtimeSessionWatcher, installSessionFetchInterceptor } from './utils/sessionGuard';
 import {
   getSavedPlatformSettings,
@@ -483,6 +481,18 @@ export default function App() {
     const currentPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
     const normalizedNext = nextPath.replace(/\/+$/, '') || '/';
 
+    if (
+      currentView !== 'login' &&
+      currentView !== 'signup' &&
+      currentView !== 'privacy' &&
+      currentView !== 'terms'
+    ) {
+      try {
+        sessionStorage.setItem('al_motafalsifa_session_last_path', normalizedNext);
+        localStorage.setItem('al_motafalsifa_last_visited_path', normalizedNext);
+      } catch {}
+    }
+
     if (isPopStateNavRef.current) {
       isPopStateNavRef.current = false;
       if (currentPath !== normalizedNext) {
@@ -549,6 +559,8 @@ export default function App() {
 
     const handleSessionExpired = (e: any) => {
       if (isLoggingOutRef.current || !currentUserRef.current) return;
+      const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+      if (loginTs && Date.now() - loginTs < 3000) return;
       const msg = String(e?.detail?.message || 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً لتجديد الصلاحيات.');
       setSessionExpiredNotice(msg);
     };
@@ -590,17 +602,47 @@ export default function App() {
         if (isLoggingOutRef.current) return;
         if (sbUser) {
           const currentMe = currentUserRef.current;
+          const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+          const inLoginGraceWindow = Boolean(loginTs && Date.now() - loginTs < 6000);
+          const localTok = getSessionToken() || currentMe?.current_session_token || currentMe?.activeSessionId || '';
+          const incomingTok = sbUser.current_session_token || sbUser.activeSessionId || '';
           if (currentMe && currentMe.role === 'student') {
-            const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
-            const incomingTok = sbUser.current_session_token || sbUser.activeSessionId || '';
-            const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-            if (Date.now() - loginTs > 3500 && localTok && incomingTok && incomingTok !== localTok) {
+            if (!inLoginGraceWindow && localTok && incomingTok && incomingTok !== localTok) {
               triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
               return;
             }
           }
+          // Preserve active local identity, session tokens & newer device binding when Supabase auth listener fires right after login
+          const sbTs = sbUser.updatedAt ? Date.parse(sbUser.updatedAt) || 0 : 0;
+          const meTs = currentMe?.updatedAt ? Date.parse(currentMe.updatedAt) || 0 : 0;
+          const keepLocalDeviceFields = Boolean(currentMe && (inLoginGraceWindow || meTs >= sbTs));
+          const mergedIncoming: User = currentMe
+            ? {
+                ...sbUser,
+                id: currentMe.id || sbUser.id,
+                uid: sbUser.uid || currentMe.uid || currentMe.id,
+                current_session_token: localTok || sbUser.current_session_token,
+                activeSessionId: localTok || sbUser.activeSessionId,
+                device_fingerprint: currentMe.device_fingerprint || sbUser.device_fingerprint,
+                ...(keepLocalDeviceFields
+                  ? {
+                      currentDeviceId: currentMe.currentDeviceId || sbUser.currentDeviceId,
+                      currentDeviceName: currentMe.currentDeviceName || sbUser.currentDeviceName,
+                      deviceChangesHistory:
+                        Array.isArray(currentMe.deviceChangesHistory) && currentMe.deviceChangesHistory.length > 0
+                          ? currentMe.deviceChangesHistory
+                          : sbUser.deviceChangesHistory,
+                      isOnline: currentMe.isOnline ?? sbUser.isOnline,
+                      lastLoginAt: currentMe.lastLoginAt || sbUser.lastLoginAt,
+                      lastActiveAt: currentMe.lastActiveAt || sbUser.lastActiveAt,
+                      lastSeenAt: currentMe.lastSeenAt || sbUser.lastSeenAt,
+                      updatedAt: currentMe.updatedAt || sbUser.updatedAt,
+                    }
+                  : {}),
+              }
+            : sbUser;
           const previousStatus = currentUserRef.current?.status;
-          const verified = ensureUserPrivileges(sbUser);
+          const verified = ensureUserPrivileges(mergedIncoming);
           setCurrentUser(verified);
           saveCurrentUser(verified);
 
@@ -666,7 +708,18 @@ export default function App() {
             setStudents((prev) => mergeUsers(prev, newUsers));
             const currentMe = currentUserRef.current;
             if (currentMe) {
-              const fresh = newUsers.find((u) => u.id === currentMe.id || (u.phone && u.phone === currentMe.phone));
+              const normalizePhoneDigits = (p?: string) => {
+                const d = String(p || '').replace(/\D/g, '');
+                if (d.startsWith('20') && d.length >= 12) return '0' + d.slice(2);
+                return d;
+              };
+              const myPhone = normalizePhoneDigits(currentMe.phone);
+              const fresh = newUsers.find(
+                (u) =>
+                  u.id === currentMe.id ||
+                  u.uid === currentMe.id ||
+                  (myPhone.length >= 10 && normalizePhoneDigits(u.phone) === myPhone)
+              );
               if (fresh) {
                 if (currentMe.role === 'student') {
                   const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
@@ -1139,9 +1192,9 @@ export default function App() {
       }
     } catch {}
 
-    let tickCount = 0;
+    let disposed = false;
     const verifyActiveSession = async () => {
-      if (isLoggingOutRef.current) return;
+      if (disposed || isLoggingOutRef.current) return;
       const activeMe = currentUserRef.current;
       if (!activeMe?.id) return;
 
@@ -1153,10 +1206,26 @@ export default function App() {
       const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
       if (Date.now() - loginTs <= 3000) return;
 
-      tickCount++;
-
       try {
+        await initSupabaseConfigFromServer().catch(() => false);
+        if (disposed || isLoggingOutRef.current) return;
+
         const authHeaders = await getClientAuthHeaders();
+        if (!authHeaders.Authorization) {
+          if (isSupabaseConfigured() && activeMe.role === 'student') {
+            const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
+            if (sbProfile) {
+              const sbToken = sbProfile.current_session_token || sbProfile.activeSessionId;
+              if (localSessionId && sbToken && sbToken !== localSessionId) {
+                triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
+              } else if (localSessionId && !sbToken) {
+                triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
+              }
+            }
+          }
+          return;
+        }
+
         const fp = getStableBrowserFingerprint();
         const res = await fetch(
           `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`,
@@ -1170,8 +1239,7 @@ export default function App() {
           return;
         }
         if (!res.ok) {
-          // If server restarted or proxy failed, check Supabase fallback profile every 3rd tick (12s)
-          if (tickCount % 3 === 0 && isSupabaseConfigured() && activeMe.role === 'student') {
+          if (isSupabaseConfigured() && activeMe.role === 'student') {
             const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
             if (sbProfile) {
               const sbToken = sbProfile.current_session_token || sbProfile.activeSessionId;
@@ -1198,65 +1266,111 @@ export default function App() {
 
           if (activeMe.role !== 'student') return;
 
-          const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           const serverToken = data.current_session_token || data.activeSessionId;
-          if (!serverToken) {
-            // Register this device's session on server if server restarted
-            fetch('/api/auth/register-session', {
-              method: 'POST',
-              headers: postHeaders,
-              body: JSON.stringify({
-                userId: activeMe.id,
-                phone: activeMe.phone || '',
-                current_session_token: localSessionId,
-                activeSessionId: localSessionId,
-                deviceFingerprint: fp,
-              }),
-            }).catch(() => {});
-          } else if (data.sessionKilled || (localSessionId && serverToken !== localSessionId)) {
+          if (data.sessionKilled || (localSessionId && serverToken && serverToken !== localSessionId)) {
             triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
+            return;
+          }
+
+          if (!serverToken) {
+            if (isSupabaseConfigured()) {
+              const sbProfile = await fetchOwnSupabaseProfile().catch(() => null);
+              const sbToken = sbProfile?.current_session_token || sbProfile?.activeSessionId || '';
+              if (sbProfile) {
+                if (localSessionId && sbToken && sbToken !== localSessionId) {
+                  triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
+                  return;
+                }
+                if (localSessionId && !sbToken) {
+                  triggerConcurrentDeviceLogout('تم إنهاء جلستك من قِبل الإدارة.');
+                  return;
+                }
+              }
+            }
+            const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+            if (postHeaders.Authorization) {
+              const devPayload = await getDeviceInfoPayload().catch(() => ({
+                deviceId: activeMe.currentDeviceId || '',
+                deviceName: activeMe.currentDeviceName || '',
+                fingerprintHash: fp,
+              }));
+              fetch('/api/auth/register-session', {
+                method: 'POST',
+                headers: postHeaders,
+                body: JSON.stringify({
+                  userId: activeMe.id,
+                  phone: activeMe.phone || '',
+                  current_session_token: localSessionId,
+                  activeSessionId: localSessionId,
+                  deviceId: devPayload.deviceId || activeMe.currentDeviceId || '',
+                  deviceName: devPayload.deviceName || activeMe.currentDeviceName || '',
+                  deviceFingerprint: fp,
+                }),
+              }).catch(() => {});
+            }
           }
         }
       } catch {}
     };
 
-    // Online activity heartbeat sender (every 4 minutes when tab is active)
+    // Online activity heartbeat sender (every 60 seconds when tab is active)
     const sendHeartbeat = async (isOnline = true) => {
-      if (isLoggingOutRef.current) return;
+      if (disposed || isLoggingOutRef.current) return;
       const activeMe = currentUserRef.current;
       if (!activeMe?.id) return;
       try {
         const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-        await fetch('/api/auth/heartbeat', {
+        if (!postHeaders.Authorization) return;
+        const tok = getSessionToken() || activeMe.current_session_token || activeMe.activeSessionId || '';
+        const hbRes = await fetch('/api/auth/heartbeat', {
           method: 'POST',
           headers: postHeaders,
           body: JSON.stringify({
             userId: activeMe.id,
             phone: activeMe.phone || '',
+            sessionToken: tok,
             isOnline,
           }),
-        }).catch(() => {});
+        }).catch(() => null);
+        if (hbRes && hbRes.status === 401 && activeMe.role === 'student') {
+          const errData = await hbRes.json().catch(() => null);
+          if (errData?.forceLogout || errData?.sessionKilled || errData?.code === 'FORCE_LOGOUT') {
+            triggerConcurrentDeviceLogout(errData?.error || 'تم تسجيل الدخول من جهاز آخر');
+          }
+        }
       } catch {}
     };
 
-    const checkSessionInterval = setInterval(verifyActiveSession, 90000);
+    // Run immediately on mount so an evicted browser/device is logged out right upon re-opening
+    void verifyActiveSession();
+    void sendHeartbeat(true);
+
+    const checkSessionInterval = setInterval(verifyActiveSession, 15000);
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        sendHeartbeat(true);
+        void sendHeartbeat(true);
       }
-    }, 240000);
+    }, 60000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        verifyActiveSession();
-        sendHeartbeat(true);
+        void verifyActiveSession();
+        void sendHeartbeat(true);
       }
+    };
+
+    const handleWindowFocus = () => {
+      void verifyActiveSession();
     };
 
     const handlePageHide = () => {
       const activeMe = currentUserRef.current;
       if (!activeMe?.id) return;
       try {
+        const beaconToken = getSyncAuthTokenForBeacon();
+        if (!beaconToken) return;
+        const sessionToken = getSessionToken();
+        const fp = getStableBrowserFingerprint();
         const bodyStr = JSON.stringify({
           userId: activeMe.id,
           phone: activeMe.phone || '',
@@ -1265,20 +1379,28 @@ export default function App() {
         fetch('/api/auth/heartbeat', {
           method: 'POST',
           keepalive: true,
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${beaconToken}`,
+            ...(sessionToken ? { 'x-session-token': sessionToken } : {}),
+            ...(fp ? { 'x-device-fingerprint': fp } : {}),
+          },
           body: bodyStr,
         }).catch(() => {});
       } catch {}
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
 
     return () => {
+      disposed = true;
       clearInterval(checkSessionInterval);
       clearInterval(heartbeatInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
     };
@@ -1290,6 +1412,8 @@ export default function App() {
     setSessionConflictNotice(null);
     const rawUser = (user as any)?.serverUser ? (user as any).serverUser : user;
     const isFreshServer = Boolean((rawUser as any)?._freshServerSession);
+    const isServerSessionRegistered = Boolean((rawUser as any)?._serverSessionRegistered);
+    const providedDeviceInfo = (rawUser as any)?._deviceInfo;
 
     // Use server-provided UUID current_session_token or generate a fresh UUID for single-device isolation
     let newSessionId =
@@ -1305,11 +1429,14 @@ export default function App() {
       localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
     } catch {}
 
-    const deviceInfo = await getDeviceInfoPayload().catch(() => ({
-      deviceId: '',
-      deviceName: '',
-      fingerprintHash: getStableBrowserFingerprint(),
-    }));
+    const deviceInfo =
+      providedDeviceInfo && (providedDeviceInfo.fingerprintHash || providedDeviceInfo.deviceId)
+        ? providedDeviceInfo
+        : await getDeviceInfoPayload().catch(() => ({
+            deviceId: '',
+            deviceName: '',
+            fingerprintHash: getStableBrowserFingerprint(),
+          }));
 
     const privileged = ensureUserPrivileges({
       ...rawUser,
@@ -1325,100 +1452,91 @@ export default function App() {
       updatedAt: nowIso,
     });
     delete (privileged as any)._freshServerSession;
+    delete (privileged as any)._serverSessionRegistered;
+    delete (privileged as any)._deviceInfo;
 
-    setCurrentUser(privileged);
+    // Save user to localStorage before registering so getClientAuthHeaders() reads the matching identity.
     saveCurrentUser(privileged);
 
-    // Sync the new current_session_token and device fingerprint binding to server, local cache, and Supabase
-    await saveSingleUserToServer(privileged).catch(() => {});
-    const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-    const regRes = await fetch('/api/auth/register-session', {
-      method: 'POST',
-      headers: regHeaders,
-      body: JSON.stringify({
-        userId: privileged.id,
-        phone: privileged.phone || '',
-        current_session_token: newSessionId,
-        activeSessionId: newSessionId,
-        deviceId: deviceInfo.deviceId,
-        deviceName: deviceInfo.deviceName,
-        deviceFingerprint: deviceInfo.fingerprintHash,
-      }),
-    }).catch(() => null);
-
-    if (regRes && !regRes.ok && regRes.status === 403) {
-      const regErr = await regRes.json().catch(() => ({}));
-      setSessionConflictNotice(
-        regErr.error || 'عذراً، لقد استنفذت الحد المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب).'
-      );
-      performLogout('login');
-      return;
-    }
-
-    if (regRes && regRes.ok) {
-      const regData = await regRes.json().catch(() => null);
-      if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
-        newSessionId = regData.current_session_token;
-        saveSessionToken(newSessionId);
-        const synced = {
-          ...privileged,
+    let finalUser = privileged;
+    if (!isServerSessionRegistered) {
+      const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const regController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const regTimer = regController ? setTimeout(() => regController.abort(), 5000) : null;
+      const regRes = await fetch('/api/auth/register-session', {
+        method: 'POST',
+        headers: regHeaders,
+        body: JSON.stringify({
+          userId: privileged.id,
+          phone: privileged.phone || '',
           current_session_token: newSessionId,
           activeSessionId: newSessionId,
-        };
-        setCurrentUser(synced);
-        saveCurrentUser(synced);
-      }
-    }
+          deviceId: deviceInfo.deviceId,
+          deviceName: deviceInfo.deviceName,
+          deviceFingerprint: deviceInfo.fingerprintHash,
+        }),
+        ...(regController ? { signal: regController.signal } : {}),
+      })
+        .catch(() => null)
+        .finally(() => {
+          if (regTimer) clearTimeout(regTimer);
+        });
 
-    if (isSupabaseConfigured()) {
-      loadCoursesFromSupabase()
-        .then((sbCourses) => {
-          if (Array.isArray(sbCourses) && sbCourses.length > 0) {
-            setCourses((prev) => mergeCourses(prev, sbCourses));
-            setSelectedCourse((prev) => {
-              if (!prev) return prev;
-              const match = sbCourses.find((c) => c.id === prev.id);
-              return match ? mergeCourses([prev], [match])[0] || prev : prev;
-            });
-          }
-        })
-        .catch(() => {});
-    }
-
-    const allUsers = getSavedUsers();
-    setStudents(allUsers);
-
-    // Check if user tried to open a protected link (video/file/userprofile) before signing in
-    const savedRedirectPath = sessionStorage.getItem('post_auth_redirect_path');
-    if (savedRedirectPath) {
-      sessionStorage.removeItem('post_auth_redirect_path');
-      const parsedRedirect = parsePathnameToRoute(savedRedirectPath);
-      if (parsedRedirect.view && parsedRedirect.view !== 'login' && parsedRedirect.view !== 'signup') {
-        if (parsedRedirect.courseId) {
-          const targetCourse = courses.find((c) => matchesUrlId(c.id, parsedRedirect.courseId));
-          setSelectedCourse(targetCourse || null);
-          setPendingCourseId(targetCourse ? null : parsedRedirect.courseId);
-          setActiveCourseMedia(
-            parsedRedirect.lessonId || parsedRedirect.videoId || parsedRedirect.fileId || parsedRedirect.examId
-              ? {
-                  lessonId: parsedRedirect.lessonId,
-                  videoId: parsedRedirect.videoId,
-                  fileId: parsedRedirect.fileId,
-                  examId: parsedRedirect.examId,
-                }
-              : null
-          );
-        }
-        setCurrentView(parsedRedirect.view);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (regRes && !regRes.ok && regRes.status === 403) {
+        const regErr = await regRes.json().catch(() => ({}));
+        setSessionConflictNotice(
+          regErr.error || 'عذراً، لقد استنفذت الحد المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب).'
+        );
+        performLogout('login');
         return;
       }
+
+      if (regRes && regRes.ok) {
+        const regData = await regRes.json().catch(() => null);
+        if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
+          newSessionId = regData.current_session_token;
+          saveSessionToken(newSessionId);
+        }
+        if (regData?.user || regData?.current_session_token) {
+          finalUser = ensureUserPrivileges({
+            ...privileged,
+            ...(regData?.user && typeof regData.user === 'object' ? regData.user : {}),
+            current_session_token: newSessionId,
+            activeSessionId: newSessionId,
+            currentDeviceId: regData?.user?.currentDeviceId || privileged.currentDeviceId || deviceInfo.deviceId,
+            currentDeviceName: regData?.user?.currentDeviceName || privileged.currentDeviceName || deviceInfo.deviceName,
+            device_fingerprint: regData?.user?.device_fingerprint || privileged.device_fingerprint || deviceInfo.fingerprintHash,
+            isOnline: true,
+            lastLoginAt: regData?.user?.lastLoginAt || nowIso,
+            lastActiveAt: regData?.user?.lastActiveAt || nowIso,
+            lastSeenAt: regData?.user?.lastSeenAt || nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      }
     }
+
+    try {
+      localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
+    } catch {}
+    currentUserRef.current = finalUser;
+    saveCurrentUser(finalUser);
+    setCurrentUser(finalUser);
+
+    // Sync profile metadata after session registration for non-Express fallback logins
+    if (!isServerSessionRegistered) {
+      void saveSingleUserToServer(finalUser).catch(() => {});
+    }
+
+    const mergedUsersList = mergeUsers(getSavedUsers(), [finalUser]);
+    saveUsers(mergedUsersList);
+    setStudents(mergedUsersList);
 
     // Check if user clicked "اشتراك في الكورس" and needs immediate checkout redirect!
     const pendingCourseIdEnroll = sessionStorage.getItem('pending_enroll_course_id');
     if (pendingCourseIdEnroll) {
       sessionStorage.removeItem('pending_enroll_course_id');
+      sessionStorage.removeItem('post_auth_redirect_path');
       const targetCourse = courses.find((c) => c.id === pendingCourseIdEnroll);
       if (targetCourse) {
         setActiveCourseMedia(null);
@@ -1443,8 +1561,93 @@ export default function App() {
     const isTeacherLogin =
       !isAdminLogin &&
       (privileged.role === 'teacher' || lowerEmail === 'almtflsft@gmail.com');
+    const isAssistantLogin =
+      privileged.role === 'assistant' ||
+      Boolean(privileged.isAssistant) ||
+      Boolean(privileged.assistantSpecialty);
 
-    setCurrentView(isAdminLogin ? 'admin' : isTeacherLogin ? 'teacher_dashboard' : 'student_dashboard');
+    const isRouteAllowedForUser = (parsed: ReturnType<typeof parsePathnameToRoute>): boolean => {
+      const v = parsed.view;
+      if (!v || v === 'login' || v === 'signup' || v === 'privacy' || v === 'terms') return false;
+      if (v === 'admin') return isAdminLogin;
+      if (
+        v === 'teacher_dashboard' ||
+        v === 'teacher_add_course' ||
+        v === 'teacher_students' ||
+        v === 'teacher_progress' ||
+        v === 'teacher_grading'
+      ) {
+        return isAdminLogin || isTeacherLogin;
+      }
+      if (v === 'assistant_workspace') return isAssistantLogin;
+      if (v === 'my_courses' && (isAdminLogin || isTeacherLogin)) return false;
+      return true;
+    };
+
+    const savedRedirectPath = sessionStorage.getItem('post_auth_redirect_path');
+    if (savedRedirectPath) {
+      sessionStorage.removeItem('post_auth_redirect_path');
+    }
+    let lastVisitedPath: string | null = null;
+    try {
+      lastVisitedPath =
+        savedRedirectPath ||
+        sessionStorage.getItem('al_motafalsifa_session_last_path') ||
+        localStorage.getItem('al_motafalsifa_last_visited_path');
+    } catch {
+      lastVisitedPath = savedRedirectPath;
+    }
+
+    if (lastVisitedPath) {
+      const parsedRedirect = parsePathnameToRoute(lastVisitedPath);
+      if (isRouteAllowedForUser(parsedRedirect)) {
+        if (parsedRedirect.courseId) {
+          const targetCourse = courses.find((c) => matchesUrlId(c.id, parsedRedirect.courseId));
+          setSelectedCourse(targetCourse || null);
+          setPendingCourseId(targetCourse ? null : parsedRedirect.courseId);
+          setActiveCourseMedia(
+            parsedRedirect.lessonId || parsedRedirect.videoId || parsedRedirect.fileId || parsedRedirect.examId
+              ? {
+                  lessonId: parsedRedirect.lessonId,
+                  videoId: parsedRedirect.videoId,
+                  fileId: parsedRedirect.fileId,
+                  examId: parsedRedirect.examId,
+                }
+              : null
+          );
+        } else {
+          setSelectedCourse(null);
+          setPendingCourseId(null);
+          setActiveCourseMedia(null);
+        }
+
+        if (parsedRedirect.teacherId) {
+          const targetTeacher = mergedUsersList.find(
+            (u) => u.role === 'teacher' && matchesUrlId(u.id, parsedRedirect.teacherId)
+          );
+          setSelectedTeacherForView(targetTeacher || null);
+          setPendingTeacherId(targetTeacher ? null : parsedRedirect.teacherId);
+        } else {
+          setSelectedTeacherForView(null);
+          setPendingTeacherId(null);
+        }
+
+        if (parsedRedirect.adminTab) {
+          setAdminRequestedTab(parsedRedirect.adminTab);
+        }
+
+        setCurrentView(parsedRedirect.view);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    setSelectedCourse(null);
+    setPendingCourseId(null);
+    setActiveCourseMedia(null);
+    setSelectedTeacherForView(null);
+    setPendingTeacherId(null);
+    setCurrentView('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1505,10 +1708,36 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    try {
+      sessionStorage.removeItem('post_auth_redirect_path');
+      sessionStorage.setItem('al_motafalsifa_session_last_path', '/');
+      localStorage.setItem('al_motafalsifa_last_visited_path', '/');
+    } catch {}
     void performLogout('home');
   };
 
   const handleOpenAuth = (mode: 'login' | 'signup' | 'parent' = 'login') => {
+    if (
+      currentView !== 'login' &&
+      currentView !== 'signup' &&
+      currentView !== 'privacy' &&
+      currentView !== 'terms'
+    ) {
+      try {
+        const currentPagePath = buildPathFromState({
+          view: currentView,
+          courseId: selectedCourse?.id || pendingCourseId,
+          media: currentView === 'course_detail' ? activeCourseMedia : null,
+          teacherId: selectedTeacherForView?.id || pendingTeacherId,
+          adminTab: currentView === 'admin' ? adminRequestedTab : null,
+        });
+        if (!sessionStorage.getItem('post_auth_redirect_path')) {
+          sessionStorage.setItem('post_auth_redirect_path', currentPagePath);
+        }
+        sessionStorage.setItem('al_motafalsifa_session_last_path', currentPagePath);
+        localStorage.setItem('al_motafalsifa_last_visited_path', currentPagePath);
+      } catch {}
+    }
     setAuthInitialMode(mode);
     if (mode === 'login') {
       setCurrentView('login');
@@ -2327,38 +2556,6 @@ export default function App() {
               </button>
 
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <a
-                  href="https://www.facebook.com/profile.php?id=61594492453139"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ backgroundColor: '#1b48d5' }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-[#1b48d5] px-3 py-1.5 font-bold text-white transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700"
-                  title="صفحة فيسبوك المتفلسفة"
-                >
-                  <Globe className="h-3.5 w-3.5 text-white" />
-                  <span>فيسبوك: المتفلسفة</span>
-                </a>
-                <a
-                  href="https://www.facebook.com/share/g/1KcP6KBSRC/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ backgroundColor: '#ff0000' }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-[#ff0000] px-3 py-1.5 font-bold text-white transition-colors hover:border-[#1769D2] hover:text-[#1769D2] dark:border-neutral-700"
-                  title="جروب طلاب المتفلسفة"
-                >
-                  <Globe className="h-3.5 w-3.5 text-white" />
-                  <span>جروب الطلاب</span>
-                </a>
-                <a
-                  href="https://www.tiktok.com/@almotafalsifa"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 font-bold text-[#151515] transition-colors hover:border-[#E31B23] hover:text-[#E31B23] dark:border-neutral-700 dark:bg-[#18181D] dark:text-neutral-200 dark:hover:border-[#E31B23]"
-                  title="تيك توك المتفلسفة"
-                >
-                  <TikTokIcon className="h-3.5 w-3.5" />
-                  <span>تيك توك</span>
-                </a>
                 <a
                   href="https://wa.me/201040672314"
                   target="_blank"
