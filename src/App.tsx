@@ -543,6 +543,17 @@ export default function App() {
     // Enforce strictly on student accounts
     if (!activeMe || activeMe.role !== 'student') return;
 
+    // Match dEB's session-establishment guard: immediately after a new login,
+    // stale realtime/API responses from the previous device must not eject the
+    // new browser. The regular session check will run again after this window.
+    try {
+      const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+      if (loginTs && Date.now() - loginTs < 15000) {
+        console.warn('[Single-Device Guard] Ignoring stale eviction during new-session establishment.');
+        return;
+      }
+    } catch {}
+
     console.warn('🚨 [Single-Device Guard] تم تسجيل الدخول من جهاز آخر — طرد الجلسة القديمة فوراً...');
     setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
     // This browser was evicted by a newer login. Clean up locally only;
