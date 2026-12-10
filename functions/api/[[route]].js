@@ -279,12 +279,11 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
   }
 
   const currentDeviceId = String(user.currentDeviceId || '').trim();
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const history = Array.isArray(user.deviceChangesHistory) ? [...user.deviceChangesHistory] : [];
 
-  const recentChanges = history.filter((c, idx) => {
+  const recordedChanges = history.filter((c, idx) => {
     if (!c) return false;
     const isActualChange =
       c.type === 'initial_binding'
@@ -293,8 +292,7 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
           c.type === 'device_change' ||
           (idx > 0 && c.fromDeviceId && c.fromDeviceId !== c.deviceId);
     if (!isActualChange) return false;
-    const changeTs = new Date(c.changedAt).getTime();
-    return !Number.isNaN(changeTs) && now - changeTs < THIRTY_DAYS_MS;
+    return true;
   });
 
   if (!currentDeviceId) {
@@ -318,7 +316,7 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
       isNewDevice: true,
       changesCount: 0,
       updatedUser,
-      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز رئيسي معتمد. متاح لك تغييره مرتان شهرياً عند الحاجة.`,
+      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز نشط. عند تسجيل الدخول من جهاز آخر سيتم إنهاء الجلسة السابقة تلقائياً.`,
     };
   }
 
@@ -326,7 +324,7 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
     return {
       allowed: true,
       isNewDevice: false,
-      changesCount: recentChanges.length,
+      changesCount: recordedChanges.length,
       updatedUser: {
         ...user,
         currentDeviceName: effectiveDeviceName || user.currentDeviceName,
@@ -334,22 +332,7 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
     };
   }
 
-  if (recentChanges.length >= 2) {
-    recentChanges.sort((a, b) => new Date(a.changedAt).getTime() - new Date(b.changedAt).getTime());
-    const oldestChangeTs = new Date(recentChanges[0].changedAt).getTime();
-    const daysRemaining = Math.max(1, Math.ceil((oldestChangeTs + THIRTY_DAYS_MS - now) / (24 * 60 * 60 * 1000)));
-    return {
-      allowed: false,
-      isNewDevice: true,
-      changesCount: recentChanges.length,
-      daysRemaining,
-      errorMessage: `عذراً، لا يمكن تسجيل الدخول من هذا الجهاز. لقد استنفذت الحد الأقصى المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب). هذا الحساب مقترن حالياً بجهاز (${user.currentDeviceName || 'جهازك المسجل'}). يرجى تسجيل الدخول من جهازك المعتمد أو مراجعة إدارة المنصة (متبقي ${daysRemaining} يوم لإتاحة ربط جهاز جديد).`,
-      updatedUser: user,
-    };
-  }
-
-  const newChangesCount = recentChanges.length + 1;
-  const remainingChanges = 2 - newChangesCount;
+  const newChangesCount = recordedChanges.length + 1;
   return {
     allowed: true,
     isNewDevice: true,
@@ -371,7 +354,7 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
         },
       ],
     },
-    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء أي جلسات سابقة فوراً لحماية حسابك. لقد استهلكت (${newChangesCount}/2) من مرات تغيير الجهاز المسموح بها شهرياً (متبقي ${remainingChanges} مرة).`,
+    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء الجلسة السابقة فوراً. يمكنك الانتقال بين أجهزتك دون حد شهري، مع بقاء جلسة واحدة نشطة فقط.`,
   };
 }
 
