@@ -2240,18 +2240,39 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     let muxTargetSource = activePlayableSource;
 
     const resolveMuxSource = async (): Promise<MuxResolutionResult> => {
-      if (!muxPlaybackId) {
+      const storedAssetId = String((video as any)?.muxAssetId || '').trim();
+      if (!muxPlaybackId && !storedAssetId) {
         return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' };
       }
       const courseId = String((video as any)?.courseId || '').trim();
-      const defaultSource = `https://stream.mux.com/${encodeURIComponent(muxPlaybackId)}.m3u8`;
+      let resolvedPlaybackId = muxPlaybackId || storedAssetId;
+      // Older records sometimes stored the Mux Asset ID in muxPlaybackId. An
+      // Asset ID is not playable; resolve the real Playback ID before asking
+      // for a signed playback token. This also repairs legacy lessons without
+      // requiring the teacher to upload the video again.
+      const looksLikeAssetId = Boolean(storedAssetId) || muxPlaybackId.length >= 30;
+      if (looksLikeAssetId) {
+        const candidateAssetId = storedAssetId || muxPlaybackId;
+        try {
+          const assetHeaders = await getClientAuthHeaders();
+          const assetResponse = await fetch(
+            `/api/mux/asset/${encodeURIComponent(candidateAssetId)}?courseId=${encodeURIComponent(courseId)}`,
+            { headers: assetHeaders }
+          );
+          const assetData = await assetResponse.json().catch(() => ({}));
+          if (assetResponse.ok && assetData?.playbackId) {
+            resolvedPlaybackId = String(assetData.playbackId).trim();
+          }
+        } catch {}
+      }
+      const defaultSource = `https://stream.mux.com/${encodeURIComponent(resolvedPlaybackId)}.m3u8`;
       if (!courseId) {
         return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
       }
       try {
         let muxHeaders = await getClientAuthHeaders();
         let tokenResponse = await fetch(
-          `/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
+          `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
           { headers: muxHeaders }
         );
         if (tokenResponse.status === 401 && currentUser?.id) {
@@ -2259,7 +2280,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           if (refreshedToken) {
             muxHeaders = { Authorization: `Bearer ${refreshedToken}` };
             tokenResponse = await fetch(
-              `/api/mux/playback-token?playbackId=${encodeURIComponent(muxPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
+              `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
               { headers: muxHeaders }
             );
           }
