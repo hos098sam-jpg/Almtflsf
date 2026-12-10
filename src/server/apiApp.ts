@@ -6381,6 +6381,20 @@ app.post("/api/auth/logout", async (req, res) => {
     const uid = String(req.body?.userId || authUser?.uid || "").trim();
     const phone = String(req.body?.phone || authUser?.phone_number || "").replace(/\D/g, "");
     const cleanEmail = String(authUser?.email || req.body?.email || "").trim().toLowerCase();
+    const clientSessionToken = String(
+      req.body?.current_session_token ||
+        req.body?.activeSessionId ||
+        req.headers["x-session-token"] ||
+        req.headers["x-session-id"] ||
+        ""
+    ).trim();
+
+    // A stale browser may send a delayed logout after a newer device has
+    // already signed in. Never let that stale request clear the new session.
+    const currentMeta = getStoredSessionMeta(uid, phone);
+    if (currentMeta?.current_session_token && clientSessionToken && currentMeta.current_session_token !== clientSessionToken) {
+      return res.json({ success: true, ignoredStaleLogout: true });
+    }
 
     clearCachedCloudTokensForUser(uid, cleanEmail, phone);
     if (uid) {
@@ -13894,4 +13908,3 @@ registerLiveStudioRoutes(app, {
   findUserByPhoneOrEmail,
   matchesPhone,
 });
-

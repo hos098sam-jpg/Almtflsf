@@ -2454,6 +2454,21 @@ export const onRequest = async (context) => {
       });
       if (row) {
         const norm = normalizePlatformUserRow(row);
+        const clientSessionToken = String(
+          body.current_session_token ||
+            body.activeSessionId ||
+            request.headers.get('x-session-token') ||
+            request.headers.get('x-session-id') ||
+            ''
+        ).trim();
+        const currentSessionToken = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
+        // Ignore a delayed logout from an evicted device; only the active
+        // session is allowed to clear the authoritative server-side token.
+        if (currentSessionToken && clientSessionToken && currentSessionToken !== clientSessionToken) {
+          return new Response(JSON.stringify({ success: true, ignoredStaleLogout: true }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
         const nowIso = new Date().toISOString();
         const updatedProfile = {
           ...norm,
