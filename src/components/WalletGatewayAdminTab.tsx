@@ -459,7 +459,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           }`}
         >
           <FileText className="w-4 h-4 text-indigo-500" />
-          <span>طلبات الدفع بالمحفظة ({orders.length})</span>
+          <span>طلبات تحويل فودافون كاش ({orders.length})</span>
           {pendingOrdersCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
               {pendingOrdersCount}
@@ -524,7 +524,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-lg sm:text-xl font-black text-slate-900">
-                سجل طلبات التحويل بالمحفظة الإلكترونية
+                سجل طلبات تحويلات فودافون كاش اليدوية
               </h3>
               <p className="text-xs text-slate-500 mt-1">
                 تتبع حالة عمليات تحويل الطلاب، مع إمكانية التحقق والتفعيل التلقائي أو اليدوي الفوري.
@@ -787,9 +787,9 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                     <span className="font-mono font-black text-slate-900">{previewReceiptOrder.senderPhone}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block">طريقة الدفع:</span>
+                    <span className="text-slate-400 block">طريقة التحويل:</span>
                     <span className="font-black text-indigo-700">
-                      {previewReceiptOrder.paymentMethod === 'instapay' ? 'إنستا باي (InstaPay)' : 'فودافون كاش'}
+                      فودافون كاش (Vodafone Cash)
                     </span>
                   </div>
                 </div>
@@ -944,7 +944,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 </div>
 
                 <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 block">رقم المحفظة المحول منها:</span>
+                  <span className="text-[10px] font-bold text-slate-400 block">رقم فودافون كاش المحول منه:</span>
                   <span className="text-base font-black text-slate-900 font-mono" dir="ltr">
                     {simResult?.result?.senderPhone || 'غير متوفر'}
                   </span>
@@ -987,7 +987,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 إعدادات البوابة وهاتف الاستقبال
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                تعديل رقم محفظة فودافون كاش المعتمدة للمنصة، ومفتاح الأمان السري الخاص بالـ Webhook.
+                تعديل رقم فودافون كاش المعتمد للمنصة لاستلام التحويلات، ومفتاح الأمان السري الخاص بالـ Webhook.
               </p>
             </div>
 
@@ -995,7 +995,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <Smartphone className="w-4 h-4 text-emerald-600" />
-                  <span>رقم محفظة فودافون كاش المستلمة (الرسمية للمنصة):</span>
+                  <span>رقم فودافون كاش المستلم (الرسمي للمنصة):</span>
                 </label>
                 <input
                   type="text"
@@ -1327,7 +1327,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               سجل الرسائل الواردة غير المطابقة بعد (Waiting SMS Buffer)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              تعرض هذه القائمة رسائل فودافون كاش التي استلمها السيرفر من الهاتف المخصص ولكن لم يسجل الطالب طلبها بعد. بمجرد قيام الطالب بإدخال رقم محفظته في الموقع، سيتم تفعيل الكورس فوراً!
+              تعرض هذه القائمة رسائل فودافون كاش التي استلمها السيرفر من الهاتف المخصص ولكن لم يسجل الطالب طلبها بعد. بمجرد قيام الطالب بإدخال رقم تحويله في الموقع، سيتم تفعيل الكورس فوراً!
             </p>
           </div>
 
@@ -1335,7 +1335,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
             <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
               <Radio className="w-8 h-8 mx-auto text-slate-300" />
               <p className="text-xs font-bold text-slate-600">لا توجد رسائل معلقة في الانتظار حالياً.</p>
-              <p className="text-[11px] text-slate-400">جميع رسائل المحفظة الواردة تمت مطابقتها وتفعيل كورساتها بنجاح 🎯</p>
+              <p className="text-[11px] text-slate-400">جميع رسائل فودافون كاش الواردة تمت مطابقتها وتفعيل كورساتها بنجاح 🎯</p>
             </div>
           ) : (
             <div className="space-y-3">

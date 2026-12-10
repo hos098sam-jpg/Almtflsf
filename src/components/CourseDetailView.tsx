@@ -47,7 +47,7 @@ import {
   Send,
   Radio,
 } from 'lucide-react';
-import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder, WalletTransaction } from '../types';
+import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder } from '../types';
 import { ExamTakeView } from './ExamTakeView';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import { CertificateModal } from './CertificateModal';
@@ -56,7 +56,7 @@ import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { matchesUrlId } from '../utils/urlRouter';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { enrollWithWalletViaSupabase, redeemCourseAccessCodeViaSupabase } from '../lib/supabaseSync';
+import { redeemCourseAccessCodeViaSupabase } from '../lib/supabaseSync';
 import { getVideoProgress, clearVideoProgress, formatSecondsToTime } from '../utils/videoProgress';
 import {
   getSavedAccessCodes,
@@ -67,7 +67,6 @@ import {
   saveCurrentUser,
   saveStudentEnrolledCourse,
   getStudentEnrolledCourses,
-  redeemStudentWalletCode
 } from '../data/initialData';
 import {
   getCompletedVideos,
@@ -198,19 +197,18 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     finalAmount: number;
   } | null>(null);
 
-  // Selected Payment Method from the 4 main buttons:
-  // 'instapay' | 'vodafone_cash' | 'purchase_card' | 'wallet_balance'
-  const [selectedPaymentTab, setSelectedPaymentTab] = useState<'instapay' | 'vodafone_cash' | 'purchase_card' | 'wallet_balance'>('vodafone_cash');
+  // Selected Payment Method:
+  // 'vodafone_cash' | 'purchase_card'
+  const [selectedPaymentTab, setSelectedPaymentTab] = useState<'vodafone_cash' | 'purchase_card'>('vodafone_cash');
   const [highlightPaymentMethods, setHighlightPaymentMethods] = useState(false);
   const paymentMethodsGridRef = useRef<HTMLDivElement | null>(null);
   const activePaymentPanelRef = useRef<HTMLDivElement | null>(null);
 
-  // Authoritative server-verified price & wallet balance (Anti-Price-Tampering Protection)
+  // Authoritative server-verified price (Anti-Price-Tampering Protection)
   const initialCoursePrice = Math.max(0, Number(course.price ?? 0));
   const [serverVerifiedPrice, setServerVerifiedPrice] = useState<number>(initialCoursePrice);
-  const [serverWalletBalance, setServerWalletBalance] = useState<number | null>(null);
 
-  // Custom Automated Mobile Wallet State (Vodafone Cash & InstaPay)
+  // Manual Vodafone Cash Transfer State
   const [senderWalletPhone, setSenderWalletPhone] = useState(currentUser?.phone || '');
   const [transactionRefId, setTransactionRefId] = useState('');
   const [activePendingOrder, setActivePendingOrder] = useState<WalletOrder | null>(null);
@@ -223,12 +221,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   // Target platform wallet number (or custom course wallet number if configured)
   const PLATFORM_VODAFONE_WALLET = '01040672314';
   const effectiveReceivingWallet = course.paymentPhone?.trim() || PLATFORM_VODAFONE_WALLET;
-
-  // Student Electronic Wallet & Recharge Code states
-  const [rechargeCodeInput, setRechargeCodeInput] = useState('');
-  const [isRedeemingRechargeCode, setIsRedeemingRechargeCode] = useState(false);
-  const [rechargeFeedback, setRechargeFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  const [isPayingWithWallet, setIsPayingWithWallet] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
 
   // Sync authoritative price & enrollment status from server database on mount
@@ -250,9 +242,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         if (cancelled) return;
         if (typeof data.authoritativePrice === 'number' && data.authoritativePrice >= 0) {
           setServerVerifiedPrice(data.authoritativePrice);
-        }
-        if (typeof data.walletBalance === 'number' && data.walletBalance > 0) {
-          setServerWalletBalance(data.walletBalance);
         }
         if (data.isEnrolledInDb && currentUser) {
           setLocalEnrolled(true);
@@ -293,11 +282,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const finalPayableAmount = appliedCoupon
     ? Math.max(0, appliedCoupon.finalAmount)
     : Math.max(0, courseBasePrice - currentDiscountAmount);
-
-  // Use the student's existing account balance (from currentUser.walletBalance or synced server balance)
-  const accountExistingBalance = Math.max(0, Number(currentUser?.walletBalance) || 0);
-  const effectiveStudentBalance =
-    serverWalletBalance !== null ? serverWalletBalance : accountExistingBalance;
 
   // Helper: Unlock course immediately via server database when coupon gives 100% discount
   const unlockCourseWith100CouponInDB = async (cleanCode: string) => {
@@ -397,136 +381,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
     return () => clearTimeout(timer);
   }, [couponInput, courseBasePrice, course.id]);
-
-  const handleRedeemWalletRechargeInCourse = async () => {
-    if (!currentUser) {
-      onOpenAuth();
-      return;
-    }
-    if (!rechargeCodeInput.trim()) {
-      setRechargeFeedback({ text: 'يرجى إدخال كود شحن المحفظة أولاً.', type: 'error' });
-      return;
-    }
-    setIsRedeemingRechargeCode(true);
-    setRechargeFeedback(null);
-    try {
-      const res = await redeemStudentWalletCode(rechargeCodeInput, currentUser);
-      if (res.success && res.updatedUser) {
-        setRechargeCodeInput('');
-        if (typeof res.newBalance === 'number') {
-          setServerWalletBalance(res.newBalance);
-        }
-        setRechargeFeedback({
-          text: res.message || `تم شحن محفظتك بمبلغ ${res.amount} ج.م بنجاح! رصيدك الآن ${res.newBalance} ج.م 🎉`,
-          type: 'success',
-        });
-        if (onUpdateUser) onUpdateUser(res.updatedUser);
-      } else {
-        setRechargeFeedback({ text: res.error || 'كود الشحن غير صالح أو تم استخدامه.', type: 'error' });
-      }
-    } catch {
-      setRechargeFeedback({ text: 'حدث خطأ أثناء شحن الكود. حاول مرة أخرى.', type: 'error' });
-    } finally {
-      setIsRedeemingRechargeCode(false);
-    }
-  };
-
-  // Database-verified Existing Account Balance Subscription (Anti-Tampering)
-  const handlePayCourseFromStudentWallet = async () => {
-    if (!currentUser) {
-      onOpenAuth();
-      return;
-    }
-
-    if (finalPayableAmount === 0 && appliedCoupon) {
-      await unlockCourseWith100CouponInDB(appliedCoupon.code);
-      return;
-    }
-
-    if (effectiveStudentBalance < finalPayableAmount) {
-      setRechargeFeedback({
-        text: `رصيد الحساب الموجود حالياً (${effectiveStudentBalance} ج.م) غير كافٍ لسداد قيمة الاشتراك (${finalPayableAmount} ج.م). المتبقي المطلوب: ${finalPayableAmount - effectiveStudentBalance} ج.م.`,
-        type: 'error',
-      });
-      return;
-    }
-
-    setIsPayingWithWallet(true);
-    setRechargeFeedback(null);
-    try {
-      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/courses/subscribe-db', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          method: 'wallet_balance',
-          courseId: course.id,
-          courseTitle: course.title,
-          coursePrice: courseBasePrice,
-          studentId: currentUser.id,
-          studentName: currentUser.name,
-          studentPhone: currentUser.phone,
-          accountBalance: effectiveStudentBalance,
-          couponCode: appliedCoupon?.code,
-        }),
-      }).catch(() => null);
-
-      const contentType = res?.headers.get('content-type') || '';
-      let data: any = res && contentType.includes('application/json') ? await res.json().catch(() => ({})) : null;
-
-      if ((!res || !contentType.includes('application/json')) && isSupabaseConfigured()) {
-        const sbRes = await enrollWithWalletViaSupabase(course.id);
-        if (sbRes) {
-          data = sbRes;
-        }
-      }
-
-      if (!data || !data.success) {
-        if (typeof data?.currentBalance === 'number') {
-          setServerWalletBalance(data.currentBalance);
-        }
-        setRechargeFeedback({
-          text: data?.error || 'تعذر إتمام الخصم من رصيد الحساب، يرجى التأكد من رصيدك والمحاولة مرة أخرى.',
-          type: 'error',
-        });
-        return;
-      }
-
-      const nextBalance =
-        typeof data.newBalance === 'number'
-          ? data.newBalance
-          : Math.max(0, effectiveStudentBalance - finalPayableAmount);
-      const nextEnrolled = Array.from(new Set([...(currentUser.enrolledCourseIds || []), course.id]));
-      const updatedUser: User = {
-        ...currentUser,
-        ...(data.updatedUser || {}),
-        walletBalance: nextBalance,
-        enrolledCourseIds: nextEnrolled,
-      };
-
-      setServerWalletBalance(nextBalance);
-
-      saveCurrentUser(updatedUser);
-      saveStudentEnrolledCourse(currentUser.id, course.id);
-      await saveSingleUserToServer(updatedUser).catch(() => {});
-
-      const allUsers = getSavedUsers();
-      if (allUsers.some((u) => u.id === currentUser.id)) {
-        saveUsers(allUsers.map((u) => (u.id === currentUser.id ? updatedUser : u)));
-      }
-
-      if (onUpdateUser) onUpdateUser(updatedUser);
-      setLocalEnrolled(true);
-      setWalletSuccess(
-        data.message ||
-          `تم خصم ${finalPayableAmount} ج.م من رصيد حسابك الموجود وتفعيل كورس (${course.title}) بنجاح! 🎉`
-      );
-    } catch {
-      setRechargeFeedback({ text: 'تعذر الاتصال بقاعدة البيانات لإتمام الاشتراك، يرجى المحاولة مرة أخرى.', type: 'error' });
-    } finally {
-      setIsPayingWithWallet(false);
-    }
-  };
 
   // Real-time polling effect when an order is in 'Pending' status
   useEffect(() => {
@@ -631,14 +485,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       return;
     }
 
-    const isInstaPay = selectedPaymentTab === 'instapay';
-
     if (!senderWalletPhone.trim() || senderWalletPhone.trim().length < 5) {
-      setWalletError(
-        isInstaPay
-          ? 'الرجاء إدخال رقم الهاتف أو عنوان إنستا باي (InstaPay) الذي قمت بالتحويل منه.'
-          : 'الرجاء إدخال رقم المحفظة (فودافون كاش) التي قمت بالتحويل منها.'
-      );
+      setWalletError('الرجاء إدخال رقم فودافون كاش الذي قمت بالتحويل منه.');
       return;
     }
 
@@ -657,7 +505,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         courseTitle: course.title,
         coursePrice: courseBasePrice,
         couponCode: appliedCoupon?.code || "",
-        paymentMethod: isInstaPay ? "instapay" : "vodafone_cash",
+        paymentMethod: "vodafone_cash",
         receiptImageUrl: receiptImageUrl || "",
       };
       const orderHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
@@ -686,7 +534,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           originalPrice: courseBasePrice,
           discountAmount: currentDiscountAmount,
           finalAmount: finalPayableAmount,
-          paymentMethod: isInstaPay ? "instapay" : "vodafone_cash",
+          paymentMethod: "vodafone_cash",
           status: "Pending",
           createdAt: new Date().toISOString(),
         };
@@ -698,11 +546,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           );
         } catch {}
         setActivePendingOrder(pendingOrder);
-        setWalletSuccess(
-          isInstaPay
-            ? "تم تسجيل طلب التحويل عبر إنستا باي بنجاح! سيتم مراجعته وتفعيل الكورس فور التأكيد من الإدارة."
-            : "تم إرسال طلب التحويل بنجاح! سيتم مراجعة الإيصال وتفعيل الكورس في حسابك فور التأكيد."
-        );
+        setWalletSuccess("تم إرسال طلب التحويل بنجاح! سيتم مراجعة الإيصال وتفعيل الكورس في حسابك فور التأكيد.");
         return;
       }
 
@@ -729,9 +573,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       // Order created in Pending state waiting for verification
       setActivePendingOrder(data.order);
       setWalletSuccess(
-        isInstaPay
-          ? 'تم تسجيل طلب التحويل عبر إنستا باي في قاعدة البيانات بنجاح! جاري المطابقة وتفعيل الكورس تلقائياً...'
-          : 'تم إرسال طلبك بنجاح! في انتظار رسالة التأكيد عبر فودافون كاش ليتم التفعيل تلقائياً خلال لحظات...'
+        'تم إرسال طلبك بنجاح! في انتظار مراجعة إيصال التحويل عبر فودافون كاش ليتم التفعيل فوراً...'
       );
     } catch (err: any) {
       console.error('Wallet order error:', err);
@@ -1501,8 +1343,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               </button>
             </div>
           ) : (
-            /* Unified 4-Button Course Subscription Card with Top Discount Code & Database Protection */
-            <div id="wallet-checkout" className="max-w-2xl mx-auto rounded-3xl bg-slate-900 text-white p-5 sm:p-8 shadow-2xl space-y-6 border border-slate-800 scroll-mt-24">
+            /* Unified Course Subscription Card (Vodafone Cash & Course Cards) with Top Discount Code */
+            <div id="course-checkout" className="max-w-2xl mx-auto rounded-3xl bg-slate-900 text-white p-5 sm:p-8 shadow-2xl space-y-6 border border-slate-800 scroll-mt-24">
               {/* 1. TOP SECTION: DISCOUNT CODE INPUT & LIVE PAYABLE AMOUNT */}
               <div className="p-4 sm:p-5 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
@@ -1705,42 +1547,30 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
               {/* 3. ACTIVE PAYMENT METHOD PANEL */}
               <div ref={activePaymentPanelRef} className="pt-1">
-                {/* PANEL A & B: INSTAPAY OR VODAFONE CASH */}
-                {(selectedPaymentTab === 'instapay' || selectedPaymentTab === 'vodafone_cash') && (
+                {/* PANEL A: VODAFONE CASH MANUAL TRANSFER */}
+                {selectedPaymentTab === 'vodafone_cash' && (
                   <div className="p-4 sm:p-6 rounded-2xl bg-slate-950 border border-slate-800 space-y-4 animate-fadeIn">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
                       <div className="flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full animate-pulse ${
-                          selectedPaymentTab === 'instapay' ? 'bg-purple-400' : 'bg-red-500'
-                        }`} />
+                        <span className="w-2.5 h-2.5 rounded-full animate-pulse bg-red-500" />
                         <span className="text-xs sm:text-sm font-black text-white">
-                          {selectedPaymentTab === 'instapay'
-                            ? `الدفع عبر إنستا باي (InstaPay) — المبلغ المطلوب: ${finalPayableAmount} ج.م`
-                            : `الدفع عبر فودافون كاش (Vodafone Cash) — المبلغ المطلوب: ${finalPayableAmount} ج.م`}
+                          الدفع والتحويل عبر فودافون كاش (Vodafone Cash) — المبلغ المطلوب: {finalPayableAmount} ج.م
                         </span>
                       </div>
-                      <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md font-mono border ${
-                        selectedPaymentTab === 'instapay'
-                          ? 'bg-purple-950/80 text-purple-300 border-purple-700/60'
-                          : 'bg-red-950/80 text-red-400 border-red-800/60'
-                      }`}>
-                        {selectedPaymentTab === 'instapay' ? 'InstaPay' : 'Vodafone Cash'}
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md font-mono border bg-red-950/80 text-red-400 border-red-800/60">
+                        Vodafone Cash
                       </span>
                     </div>
 
                     {/* Recipient Number Box */}
                     <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <div className={`w-9 h-9 rounded-lg text-white flex items-center justify-center font-black shrink-0 shadow-md ${
-                          selectedPaymentTab === 'instapay' ? 'bg-purple-600' : 'bg-red-600'
-                        }`}>
-                          {selectedPaymentTab === 'instapay' ? <CreditCard className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
+                        <div className="w-9 h-9 rounded-lg text-white flex items-center justify-center font-black shrink-0 shadow-md bg-red-600">
+                          <Smartphone className="w-5 h-5" />
                         </div>
                         <div>
                           <span className="text-[10px] text-slate-400 block font-medium">
-                            {selectedPaymentTab === 'instapay'
-                              ? 'رقم / حساب إنستا باي الرسمي لاستلام الاشتراك:'
-                              : 'رقم محفظة فودافون كاش لاستلام الاشتراك:'}
+                            رقم فودافون كاش المعتمد لاستلام التحويل:
                           </span>
                           <span className="text-base sm:text-lg font-black font-mono text-white tracking-wider select-all">
                             {effectiveReceivingWallet}
@@ -1790,7 +1620,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             📱 مسح باركود الدفع السريع (QR Code)
                           </h5>
                           <p className="text-[11px] text-slate-300 leading-relaxed">
-                            يمكنك فتح تطبيق {selectedPaymentTab === 'instapay' ? 'إنستا باي' : 'فودافون كاش'} ومسح الباركود لتحويل قيمة الاشتراك (<b>{finalPayableAmount} ج.م</b>) مباشرةً.
+                            يمكنك فتح تطبيق فودافون كاش ومسح الباركود لتحويل قيمة الاشتراك (<b>{finalPayableAmount} ج.م</b>) مباشرةً.
                           </p>
                           <button
                             type="button"
@@ -1808,11 +1638,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     <div className="space-y-3">
                       <div className="space-y-1.5">
                         <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                          <span>
-                            {selectedPaymentTab === 'instapay'
-                              ? 'رقم الهاتف أو عنوان إنستا باي الذي حولت منه:'
-                              : 'رقم محفظة فودافون كاش التي قمت بالتحويل منها:'}
-                          </span>
+                          <span>رقم فودافون كاش الذي قمت بالتحويل منه:</span>
                           <span className="text-rose-400 font-black">*</span>
                         </label>
                         <input
@@ -1820,7 +1646,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           dir="ltr"
                           value={senderWalletPhone}
                           onChange={(e) => setSenderWalletPhone(e.target.value)}
-                          placeholder={selectedPaymentTab === 'instapay' ? 'مثال: 01012345678 أو username@instapay' : 'مثال: 01012345678'}
+                          placeholder="مثال: 01012345678"
                           className="w-full px-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-sm font-bold font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-400 text-right"
                         />
                       </div>
@@ -1848,7 +1674,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           <span>
                             {receiptImageUrl
                               ? 'تم إرفاق صورة إيصال الدفع بنجاح ✓ (اضغط لتغييرها)'
-                              : 'اضغط هنا لرفع صورة إيصال التحويل (إنستا باي / فودافون كاش)'}
+                              : 'اضغط هنا لرفع صورة إيصال التحويل (فودافون كاش)'}
                           </span>
                           <input
                             type="file"
@@ -1895,7 +1721,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         <div className="flex items-center justify-between text-xs font-black text-amber-300">
                           <span className="flex items-center gap-2">
                             <Radio className="w-4 h-4 text-amber-400 animate-spin" />
-                            <span>جاري التحقق من التحويل في قاعدة البيانات وتفعيل الكورس...</span>
+                            <span>جاري التحقق من التحويل وتفعيل الكورس...</span>
                           </span>
                           <span className="font-mono text-[10px] bg-amber-500/20 px-2 py-0.5 rounded">
                             #{activePendingOrder.id}
@@ -1908,24 +1734,18 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       type="button"
                       onClick={handleWalletCheckout}
                       disabled={walletLoading}
-                      className={`w-full py-4 rounded-2xl font-black text-sm shadow-xl transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 active:scale-98 ${
-                        selectedPaymentTab === 'instapay'
-                          ? 'bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-500 hover:from-purple-400 hover:to-indigo-400 text-white shadow-purple-500/20'
-                          : 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-amber-500/20'
-                      }`}
+                      className="w-full py-4 rounded-2xl font-black text-sm shadow-xl transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 active:scale-98 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-amber-500/20"
                     >
                       {walletLoading ? (
                         <>
                           <Loader2 className="w-5 h-5 animate-spin" />
-                          <span>جاري التحقق وتوثيق الاشتراك في قاعدة البيانات...</span>
+                          <span>جاري تسجيل وتوثيق طلب الاشتراك...</span>
                         </>
                       ) : (
                         <>
                           <Zap className="w-5 h-5" />
                           <span>
-                            {selectedPaymentTab === 'instapay'
-                              ? `تأكيد تحويل إنستا باي (${finalPayableAmount} ج.م) وتفعيل الكورس 🚀`
-                              : `تأكيد تحويل فودافون كاش (${finalPayableAmount} ج.م) وتفعيل الكورس 🚀`}
+                            تأكيد تحويل فودافون كاش ({finalPayableAmount} ج.م) وتفعيل الكورس 🚀
                           </span>
                         </>
                       )}

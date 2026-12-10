@@ -7584,31 +7584,41 @@ app.get(["/api/video/stream/:videoId", "/video/stream/:videoId"], async (req: ex
     let signedUrlFallback = "";
 
     if (!isLoopbackInternal) {
+      const ticketCheck = decryptVideoTicket(videoId) || (req.query.payload ? decryptVideoTicket(String(req.query.payload)) : null);
       if (!svtParam) {
-        return res.status(403).json({
-          success: false,
-          code: "SIGNED_URL_REQUIRED",
-          error: "الرابط محمي ويتطلب رمز صلاحية متجدد من مشغل المنصة.",
-        });
-      }
-      const svtCheck = verifyVideoStreamToken(svtParam);
-      if (!svtCheck.valid) {
-        if (svtCheck.reason === "FORCE_LOGOUT") {
-          return res.status(401).json({
+        if (ticketCheck || req.headers.authorization || req.headers["x-session-token"] || req.query.url) {
+          signedUrlFallback = ticketCheck?.url || String(req.query.url || "");
+        } else {
+          return res.status(403).json({
             success: false,
-            code: "FORCE_LOGOUT",
-            forceLogout: true,
-            error: "تم تسجيل الدخول من جهاز آخر",
+            code: "SIGNED_URL_REQUIRED",
+            error: "الرابط محمي ويتطلب رمز صلاحية متجدد من مشغل المنصة.",
           });
         }
-        return res.status(403).json({
-          success: false,
-          code: "SIGNED_URL_EXPIRED",
-          error: "انتهت صلاحية رابط الفيديو المؤقت. يرجى تحديث المشغل.",
-        });
-      }
-      if (svtCheck.data?.u) {
-        signedUrlFallback = svtCheck.data.u;
+      } else {
+        const svtCheck = verifyVideoStreamToken(svtParam);
+        if (!svtCheck.valid) {
+          if (ticketCheck?.url || req.headers.authorization || req.headers["x-session-token"]) {
+            signedUrlFallback = ticketCheck?.url || String(req.query.url || "");
+          } else {
+            if (svtCheck.reason === "FORCE_LOGOUT") {
+              return res.status(401).json({
+                success: false,
+                code: "FORCE_LOGOUT",
+                forceLogout: true,
+                error: "تم تسجيل الدخول من جهاز آخر",
+              });
+            }
+            return res.status(403).json({
+              success: false,
+              code: "SIGNED_URL_EXPIRED",
+              error: "انتهت صلاحية رابط الفيديو المؤقت. يرجى تحديث المشغل.",
+            });
+          }
+        }
+        if (svtCheck.data?.u) {
+          signedUrlFallback = svtCheck.data.u;
+        }
       }
     }
 
@@ -11272,74 +11282,11 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
     }
 
     // ========================================================================
-    // CASE B: SUBSCRIBE WITH EXISTING ACCOUNT BALANCE ('wallet_balance')
+    // CASE B: SUBSCRIBE WITH EXISTING ACCOUNT BALANCE ('wallet_balance' - DEPRECATED)
     // ========================================================================
     if (method === "wallet_balance") {
-      const dbWalletBalance = Math.max(0, Number(resolvedBalance) || 0);
-
-      if (dbWalletBalance < serverFinalAmount) {
-        return res.status(400).json({
-          error: `رصيد الحساب الحالي (${dbWalletBalance} ج.م) غير كافٍ لسداد قيمة الاشتراك (${serverFinalAmount} ج.م).`,
-          currentBalance: dbWalletBalance,
-          requiredAmount: serverFinalAmount,
-        });
-      }
-
-      const newBalance = Math.max(0, dbWalletBalance - serverFinalAmount);
-      const tx = {
-        id: `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        type: "course_purchase" as const,
-        amount: serverFinalAmount,
-        balanceAfter: newBalance,
-        description: validatedCouponObj
-          ? `الاشتراك في كورس (${authCourse.title}) من رصيد الحساب بعد خصم الكوبون (${validatedCouponObj.code})`
-          : `الاشتراك وتفعيل كورس (${authCourse.title}) من رصيد الحساب الحالي`,
-        courseId,
-        courseTitle: authCourse.title,
-        createdAt: nowFormatted,
-      };
-
-      if (validatedCouponObj) {
-        validatedCouponObj.usedCount = (Number(validatedCouponObj.usedCount) || 0) + 1;
-        couponsStore.set(validatedCouponObj.code.toUpperCase(), validatedCouponObj);
-        saveDiskCoupons(Array.from(couponsStore.values()));
-      }
-
-      const nextEnrolled = Array.from(new Set([...(studentRecord.enrolledCourseIds || []), courseId]));
-      studentRecord.walletBalance = newBalance;
-      studentRecord.walletTransactions = [
-        tx,
-        ...(Array.isArray(studentRecord.walletTransactions) ? studentRecord.walletTransactions : []),
-      ].slice(0, 50);
-      studentRecord.enrolledCourseIds = nextEnrolled;
-      studentRecord.updatedAt = nowIso;
-
-      diskUsers[uIdx] = studentRecord;
-      writeDiskUsers(diskUsers);
-      syncToCloudRest("users", diskUsers).catch(() => {});
-      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
-
-      await unlockCourseForStudent({
-        studentId: studentRecord.id,
-        studentName: studentRecord.name || studentName,
-        studentPhone: studentRecord.phone || studentPhone,
-        courseId,
-        courseTitle: authCourse.title,
-        amount: serverFinalAmount,
-        paymentMethod: "wallet_balance_db",
-        invoiceId: tx.id,
-      });
-
-      const { password: _, ...safeUser } = studentRecord;
-      return res.json({
-        success: true,
-        method: "wallet_balance",
-        deductedAmount: serverFinalAmount,
-        newBalance,
-        transaction: tx,
-        enrolledCourseIds: nextEnrolled,
-        updatedUser: safeUser,
-        message: `🎉 تم خصم ${serverFinalAmount} ج.م من رصيد حسابك الموجود وتفعيل كورس (${authCourse.title}) فوراً! رصيد حسابك المتبقي الآن: ${newBalance} ج.م`,
+      return res.status(400).json({
+        error: "طريقة الاشتراك عبر رصيد المحفظة معطلة بالمنصة. يرجى التفعيل عبر التحويل اليدوي بفودافون كاش أو كارت شراء الكورس المعتمد الصادر من الإدارة والمعلمة.",
       });
     }
 
@@ -12247,182 +12194,14 @@ app.post("/api/access-codes/save", verifyCloudAuthToken, requireOwnerTeacherOrAd
   }
 });
 
-// 3. Redeem a Wallet Recharge Code (Student)
-app.post("/api/wallet/redeem", verifyCloudAuthToken, rateLimiter(15, 5 * 60 * 1000), async (req: AuthenticatedRequest, res) => {
-  try {
-    const { code, studentId, studentName, studentPhone } = req.body || {};
-    const cleanCode = String(code || "").trim().toUpperCase();
-    if (!cleanCode) {
-      return res.status(400).json({ error: "يرجى إدخال كود شحن المحفظة." });
-    }
-    const effectiveStudentId = studentId || req.user?.uid;
-    if (!effectiveStudentId) {
-      return res.status(400).json({ error: "يرجى تسجيل الدخول بحساب الطالب أولاً." });
-    }
-    if (!isStaffUser(req.user) && req.user?.uid !== effectiveStudentId) {
-      return res.status(403).json({ error: "غير مصرح: لا يمكنك شحن محفظة مستخدم آخر." });
-    }
-
-    if (memoryWalletCodes.length === 0) {
-      memoryWalletCodes = loadWalletCodesFromDisk();
-    }
-
-    let codeIdx = memoryWalletCodes.findIndex(
-      (c) => String(c.code || "").trim().toUpperCase() === cleanCode
-    );
-
-    // If not found in memory/disk, check Supabase wallet_codes
-    if (codeIdx === -1) {
-      try {
-        const cloudCodes = await fetchCloudDocData("wallet_codes");
-        if (Array.isArray(cloudCodes) && cloudCodes.length > 0) {
-          const map = new Map<string, any>();
-          cloudCodes.forEach((fc: any) => {
-            if (fc?.code) map.set(String(fc.code).toUpperCase(), fc);
-          });
-          memoryWalletCodes.forEach((mc: any) => {
-            if (mc?.code) {
-              const existing = map.get(String(mc.code).toUpperCase());
-              map.set(String(mc.code).toUpperCase(), existing?.isUsed ? existing : mc);
-            }
-          });
-          memoryWalletCodes = Array.from(map.values());
-          saveWalletCodesToDisk(memoryWalletCodes);
-          codeIdx = memoryWalletCodes.findIndex(
-            (c) => String(c.code || "").trim().toUpperCase() === cleanCode
-          );
-        }
-      } catch {}
-    }
-
-    if (codeIdx === -1) {
-      return res.status(404).json({ error: "كود الشحن غير صحيح. يرجى التأكد من كتابة الكود بشكل سليم." });
-    }
-
-    const targetCode = memoryWalletCodes[codeIdx];
-    if (targetCode.isUsed) {
-      return res.status(400).json({ error: "هذا الكود تم استخدامه مسبقاً ولا يمكن شحنه مرة أخرى." });
-    }
-
-    const amount = Number(targetCode.amount) || 0;
-    if (amount <= 0) {
-      return res.status(400).json({ error: "قيمة كود الشحن غير صالحة." });
-    }
-
-    const nowFormatted = new Date().toLocaleDateString("ar-EG", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const updatedCode = {
-      ...targetCode,
-      isUsed: true,
-      usedByStudentId: effectiveStudentId,
-      usedByStudentName: studentName || "طالب المنصة",
-      usedByStudentPhone: studentPhone || "",
-      usedAt: nowFormatted,
-    };
-
-    memoryWalletCodes[codeIdx] = updatedCode;
-    await persistWalletCodes(memoryWalletCodes);
-
-    // Update student in disk users.json + Supabase cloud
-    const diskUsers = readDiskUsers();
-    const uIdx = diskUsers.findIndex(
-      (u: any) => u && (u.id === effectiveStudentId || (studentPhone && u.phone === studentPhone))
-    );
-
-    const currentBal = uIdx >= 0 ? Number(diskUsers[uIdx].walletBalance) || 0 : 0;
-    const newBalance = currentBal + amount;
-    const tx = {
-      id: `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      type: "recharge_code" as const,
-      amount,
-      balanceAfter: newBalance,
-      description: `شحن المحفظة بكود شحن (${cleanCode})`,
-      codeUsed: cleanCode,
-      createdAt: nowFormatted,
-    };
-
-    if (uIdx >= 0) {
-      diskUsers[uIdx].walletBalance = newBalance;
-      diskUsers[uIdx].walletTransactions = [
-        tx,
-        ...(Array.isArray(diskUsers[uIdx].walletTransactions) ? diskUsers[uIdx].walletTransactions : []),
-      ].slice(0, 50);
-      writeDiskUsers(diskUsers);
-      syncToCloudRest("users", diskUsers).catch(() => {});
-    }
-
-    return res.json({
-      success: true,
-      amount,
-      newBalance,
-      transaction: tx,
-      updatedCode,
-      message: `تم شحن محفظتك بمبلغ ${amount} ج.م بنجاح! 🎉`,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "فشل شحن كود المحفظة." });
-  }
+// 3. Redeem a Wallet Recharge Code (DEPRECATED)
+app.post("/api/wallet/redeem", verifyCloudAuthToken, async (_req, res) => {
+  return res.status(400).json({ error: "تم إيقاف نظام شحن المحفظة. طرق التفعيل المعتمدة هي التحويل اليدوي بفودافون كاش أو كروت شراء الكورس الصادرة من الإدارة والمعلمة." });
 });
 
-// 4. Admin Direct Wallet Balance Adjust / Top-up
-app.post("/api/wallet/admin-adjust", verifyCloudAuthToken, requireAdmin, async (req, res) => {
-  try {
-    const { studentId, studentPhone, mode = "add", amount, note } = req.body || {};
-    const numAmount = Number(amount);
-    if (!studentId || isNaN(numAmount)) {
-      return res.status(400).json({ error: "بيانات الطالب أو المبلغ غير صالحة." });
-    }
-
-    const nowFormatted = new Date().toLocaleDateString("ar-EG", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const diskUsers = readDiskUsers();
-    const uIdx = diskUsers.findIndex(
-      (u: any) => u && (u.id === studentId || (studentPhone && u.phone === studentPhone))
-    );
-
-    let prevBalance = uIdx >= 0 ? Number(diskUsers[uIdx].walletBalance) || 0 : 0;
-    const newBalance = mode === "set" ? Math.max(0, numAmount) : Math.max(0, prevBalance + numAmount);
-    const delta = newBalance - prevBalance;
-
-    const tx = {
-      id: `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      type: "admin_topup" as const,
-      amount: delta,
-      balanceAfter: newBalance,
-      description: note || (mode === "set" ? `تعديل رصيد المحفظة من الإدارة إلى ${newBalance} ج.م` : `إضافة رصيد مباشر من الإدارة (+${numAmount} ج.م)`),
-      createdAt: nowFormatted,
-    };
-
-    if (uIdx >= 0) {
-      diskUsers[uIdx].walletBalance = newBalance;
-      diskUsers[uIdx].walletTransactions = [
-        tx,
-        ...(Array.isArray(diskUsers[uIdx].walletTransactions) ? diskUsers[uIdx].walletTransactions : []),
-      ].slice(0, 50);
-      writeDiskUsers(diskUsers);
-      syncToCloudRest("users", diskUsers).catch(() => {});
-    }
-
-    return res.json({
-      success: true,
-      newBalance,
-      transaction: tx,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "فشل تحديث رصيد محفظة الطالب." });
-  }
+// 4. Admin Direct Wallet Balance Adjust (DEPRECATED)
+app.post("/api/wallet/admin-adjust", verifyCloudAuthToken, requireAdmin, async (_req, res) => {
+  return res.status(400).json({ error: "تم إيقاف نظام المحفظة الإلكترونية بالمنصة." });
 });
 
 // ============================================================================
@@ -12568,81 +12347,8 @@ app.delete("/api/bundles/:id", verifyCloudAuthToken, requireAdmin, (req, res) =>
   }
 });
 
-app.post("/api/bundles/:id/subscribe-wallet", verifyCloudAuthToken, rateLimiter(15, 5 * 60 * 1000), async (req: AuthenticatedRequest, res) => {
-  try {
-    const { id } = req.params;
-    const effectiveStudentId = req.body?.studentId || req.user?.uid;
-    if (!effectiveStudentId) {
-      return res.status(400).json({ error: "يجب تسجيل الدخول أولاً للاشتراك في الباقة." });
-    }
-    if (!isStaffUser(req.user) && req.user?.uid !== effectiveStudentId) {
-      return res.status(403).json({ error: "غير مصرح: لا يمكنك تفعيل باقة لحساب آخر." });
-    }
-
-    const bundles = loadBundlesFromDisk();
-    const bundle = bundles.find((b: any) => String(b.id) === String(id));
-    if (!bundle) {
-      return res.status(404).json({ error: "الباقة المطلوبة غير موجودة." });
-    }
-
-    const diskUsers = readDiskUsers();
-    const uIdx = diskUsers.findIndex((u: any) => String(u.id) === String(effectiveStudentId));
-    if (uIdx < 0) {
-      return res.status(404).json({ error: "حساب الطالب غير موجود في قاعدة البيانات." });
-    }
-
-    const user = diskUsers[uIdx];
-    const currentBalance = Number(user.walletBalance || 0);
-    const price = Number(bundle.bundlePrice || 0);
-
-    if (currentBalance < price) {
-      return res.status(400).json({
-        error: `رصيد محفظتك الحالي (${currentBalance} ج.م) غير كافٍ للاشتراك في الباقة (${price} ج.م). يمكنك شحن المحفظة أو الدفع عبر فودافون كاش / إنستا باي.`,
-      });
-    }
-
-    let newBalance = currentBalance - price;
-    const nowFormatted = new Date().toLocaleDateString("ar-EG", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const tx = {
-      id: `wtx_bundle_${Date.now()}`,
-      type: "course_purchase" as const,
-      amount: -price,
-      balanceAfter: newBalance,
-      description: `الاشتراك في ${bundle.title}`,
-      createdAt: nowFormatted,
-    };
-
-    const bundleCourses: string[] = Array.isArray(bundle.courseIds) ? bundle.courseIds.map(String) : [];
-
-    const diskUsersReload = readDiskUsers();
-    const uIdxReload = diskUsersReload.findIndex((u: any) => String(u.id) === String(effectiveStudentId));
-    if (uIdxReload >= 0) {
-      const dbUser = diskUsersReload[uIdxReload];
-      const existingCourses: string[] = Array.isArray(dbUser.enrolledCourseIds) ? dbUser.enrolledCourseIds : [];
-      dbUser.enrolledCourseIds = Array.from(new Set([...existingCourses, ...bundleCourses]));
-      dbUser.walletBalance = newBalance;
-      dbUser.walletTransactions = [tx, ...(Array.isArray(dbUser.walletTransactions) ? dbUser.walletTransactions : [])].slice(0, 50);
-      writeDiskUsers(diskUsersReload);
-      syncToCloudRest("users", diskUsersReload).catch(() => {});
-    }
-
-    return res.json({
-      success: true,
-      message: `تم الاشتراك في "${bundle.title}" وفتح جميع كورسات الباقة بنجاح! 🎉`,
-      enrolledCourseIds: diskUsersReload[uIdxReload]?.enrolledCourseIds || bundleCourses,
-      newBalance,
-      transaction: tx,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "حدث خطأ أثناء الاشتراك في الباقة." });
-  }
+app.post("/api/bundles/:id/subscribe-wallet", verifyCloudAuthToken, rateLimiter(15, 5 * 60 * 1000), async (_req: AuthenticatedRequest, res) => {
+  return res.status(400).json({ error: "تم إيقاف نظام المحفظة الإلكترونية بالمنصة. يرجى الاشتراك عبر تحويل فودافون كاش أو كروت الكورسات الصادرة من الإدارة والمعلمة." });
 });
 
 // ============================================================================

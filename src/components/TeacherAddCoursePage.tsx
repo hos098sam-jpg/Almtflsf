@@ -364,7 +364,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 space-y-4">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-black text-indigo-950 dark:text-indigo-200">
-                💳 بيانات استلام الاشتراكات لهذا الكورس (رقم المحفظة أو باركود QR Code)
+                📱 بيانات استلام تحويلات فودافون كاش لهذا الكورس (رقم الهاتف أو باركود QR Code)
               </h4>
               <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-800 px-2.5 py-0.5 rounded-full border border-indigo-100">
                 اختياري - يظهر للطالب عند الاشتراك
@@ -374,7 +374,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-black text-slate-800 dark:text-slate-200 block">
-                  رقم استلام الاشتراكات (فودافون كاش / محفظة إلكترونية / إنستا باي)
+                  رقم استلام تحويلات فودافون كاش
                 </label>
                 <input
                   type="tel"
@@ -385,13 +385,13 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   className="w-full p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-black font-mono text-left"
                 />
                 <p className="text-[10px] text-slate-500">
-                  في حال تركه فارغاً سيظهر رقم المحفظة الافتراضي للمنصة تلقائياً.
+                  في حال تركه فارغاً سيظهر رقم فودافون كاش الافتراضي للمنصة تلقائياً (01040672314).
                 </p>
               </div>
 
               <div className="space-y-1.5">
                 <label className="text-xs font-black text-slate-800 dark:text-slate-200 block">
-                  صورة باركود المحفظة (QR Code) للمسح السريع
+                  صورة باركود فودافون كاش (QR Code) للمسح السريع
                 </label>
                 <div className="flex items-center gap-3">
                   {coursePaymentQrCode ? (
@@ -419,7 +419,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                       className="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-white file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
                     />
                     <p className="text-[10px] text-slate-500 mt-1">
-                      ارفع صورة الباركود (QR) الخاص بمحفظتك أو إنستا باي ليقوم الطالب بمسحه مباشرة.
+                      ارفع صورة باركود (QR) فودافون كاش ليقوم الطالب بمسحه مباشرة عند التحويل اليدوي.
                     </p>
                   </div>
                 </div>

@@ -83,8 +83,7 @@ import {
   ExamQuestion,
   SchoolYearGrade,
   StudentExamSubmission,
-  PlatformNotification,
-  WalletTransaction
+  PlatformNotification
 } from '../types';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
@@ -549,10 +548,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   ]);
 
-  // --- Student Direct Wallet Top-Up State ---
-  const [directTopUpAmount, setDirectTopUpAmount] = useState<number>(100);
-  const [directTopUpMode, setDirectTopUpMode] = useState<'add' | 'set'>('add');
-
   // --- Submissions (used for student analytics & parent reports) ---
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>([]);
 
@@ -829,76 +824,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     saveCourses(updated);
     setIsEditCourseModalOpen(false);
     showFeedback('تم حفظ وتحديث بيانات الكورس بنجاح ✅');
-  };
-
-  // --- Student Direct Balance Handler ---
-  const handleDirectAdjustStudentWallet = async (
-    student: User,
-    amountValue: number,
-    mode: 'add' | 'set' = 'add'
-  ) => {
-    const numAmount = Number(amountValue);
-    if (isNaN(numAmount) || (mode === 'add' && numAmount === 0) || (mode === 'set' && numAmount < 0)) {
-      showFeedback('يرجى إدخال قيمة رصيد صحيحة.', 'error');
-      return;
-    }
-
-    const prevBalance = Number(student.walletBalance) || 0;
-    const newBalance = mode === 'set' ? Math.max(0, numAmount) : Math.max(0, prevBalance + numAmount);
-    const delta = newBalance - prevBalance;
-    const nowFormatted = new Date().toLocaleDateString('ar-EG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    const tx: WalletTransaction = {
-      id: `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      type: 'admin_topup',
-      amount: delta,
-      balanceAfter: newBalance,
-      description:
-        mode === 'set'
-          ? `تعديل رصيد المحفظة من الإدارة إلى ${newBalance} ج.م`
-          : `شحن رصيد مباشر من الإدارة (+${numAmount} ج.م)`,
-      createdAt: nowFormatted,
-    };
-
-    const updatedStudent: User = {
-      ...student,
-      walletBalance: newBalance,
-      walletTransactions: [tx, ...(student.walletTransactions || [])].slice(0, 50),
-    };
-
-    const updatedList = students.map((s) => (s.id === student.id ? updatedStudent : s));
-    onUpdateStudents(updatedList);
-    if (selectedStudentForModal && selectedStudentForModal.id === student.id) {
-      setSelectedStudentForModal(updatedStudent);
-    }
-
-    saveUsers(updatedList);
-    await saveSingleUserToServer(updatedStudent);
-
-    getClientAuthHeaders({ 'Content-Type': 'application/json' })
-      .then((headers) =>
-        fetch('/api/wallet/admin-adjust', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            studentId: student.id,
-            studentPhone: student.phone,
-            mode,
-            amount: numAmount,
-          }),
-        })
-      )
-      .catch(() => {});
-
-    showFeedback(
-      `تم تحديث رصيد محفظة الطالب (${student.name}) ليصبح ${newBalance} ج.م بنجاح! 💰✅`
-    );
   };
 
   // --- Student Actions ---
@@ -2185,114 +2110,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     );
                   })()}
 
-                  {/* Student Electronic Wallet Direct Management Section */}
-                  <div className="sm:col-span-2 p-4 rounded-2xl bg-gradient-to-l from-amber-50 via-yellow-50/70 to-white border-2 border-amber-200 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-                          <CreditCard className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-xs sm:text-sm font-black text-slate-900">
-                            محفظة الطالب الإلكترونية بالمنصة 💰
-                          </h4>
-                          <p className="text-[11px] text-slate-500 font-bold">
-                            إضافة رصيد مباشر لحساب الطالب أو تعديل الرصيد الحالي لشراء وتفعيل الكورسات فوراً
-                          </p>
-                        </div>
-                      </div>
-                      <div className="px-4 py-2 rounded-2xl bg-white border-2 border-amber-300 text-center shadow-2xs">
-                        <span className="text-[10px] text-slate-500 font-bold block">الرصيد الحالي بالمحفظة</span>
-                        <span className="text-lg font-black text-amber-700 font-mono">
-                          {selectedStudentForModal.walletBalance || 0} ج.م
-                        </span>
-                      </div>
-                    </div>
 
-                    {/* Quick Top-Up Buttons */}
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-black text-slate-700 ml-1">شحن سريع بضغطة واحدة:</span>
-                      {[50, 100, 150, 200, 300, 500].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => handleDirectAdjustStudentWallet(selectedStudentForModal, preset, 'add')}
-                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-500 text-amber-900 hover:text-white border border-amber-300 font-black text-xs transition-all cursor-pointer shadow-2xs"
-                        >
-                          +{preset} ج.م
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Custom Amount & Mode Form */}
-                    <div className="pt-2 border-t border-amber-200/60 flex flex-col sm:flex-row items-center gap-2">
-                      <select
-                        value={directTopUpMode}
-                        onChange={(e) => setDirectTopUpMode(e.target.value as 'add' | 'set')}
-                        className="w-full sm:w-auto px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-black text-slate-800"
-                      >
-                        <option value="add">➕ إضافة مبلغ على الرصيد الحالي</option>
-                        <option value="set">✏️ تحديد الرصيد النهائي مباشرة</option>
-                      </select>
-                      <div className="relative flex-1 w-full">
-                        <input
-                          type="number"
-                          min="0"
-                          value={directTopUpAmount}
-                          onChange={(e) => setDirectTopUpAmount(Number(e.target.value))}
-                          placeholder="أدخل المبلغ بالجنيه..."
-                          className="w-full px-3 py-2 pl-12 rounded-xl bg-white border border-amber-300 text-xs font-black font-mono text-slate-900"
-                        />
-                        <span className="absolute left-3 top-2 text-[11px] font-black text-amber-700">ج.م</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDirectAdjustStudentWallet(
-                            selectedStudentForModal,
-                            directTopUpAmount,
-                            directTopUpMode
-                          )
-                        }
-                        className="w-full sm:w-auto px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>
-                          {directTopUpMode === 'set' ? 'تثبيت الرصيد الجديد' : 'إضافة الرصيد فوراً 💰'}
-                        </span>
-                      </button>
-                    </div>
-
-                    {/* Recent Wallet Transactions */}
-                    {Array.isArray(selectedStudentForModal.walletTransactions) &&
-                      selectedStudentForModal.walletTransactions.length > 0 && (
-                        <div className="pt-2 border-t border-amber-200/60 space-y-1">
-                          <span className="text-[10px] font-black text-slate-600 block">
-                            آخر معاملات المحفظة للطالب:
-                          </span>
-                          <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
-                            {selectedStudentForModal.walletTransactions.slice(0, 5).map((tx) => (
-                              <div
-                                key={tx.id}
-                                className="flex items-center justify-between text-[11px] bg-white/80 px-2.5 py-1 rounded-lg border border-amber-100"
-                              >
-                                <span className="font-bold text-slate-700">{tx.description}</span>
-                                <div className="flex items-center gap-2 font-mono">
-                                  <span
-                                    className={`font-black ${
-                                      tx.type === 'course_purchase' ? 'text-rose-600' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {tx.type === 'course_purchase' ? `-${tx.amount}` : `+${tx.amount}`} ج.م
-                                  </span>
-                                  <span className="text-[10px] text-slate-400">{tx.createdAt}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                  </div>
 
                   {/* Student Enrolled Courses Section */}
                   <div className="sm:col-span-2 pt-4 border-t border-slate-100 space-y-3">
@@ -3064,16 +2882,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Payment Phone & Wallet QR Barcode for New Course */}
+                  {/* Payment Phone & Vodafone Cash QR Barcode for New Course */}
                   <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
                     <h4 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
                       <CreditCard className="w-4 h-4 text-indigo-600" />
-                      <span>بيانات استلام الاشتراكات لهذا الكورس (رقم المحفظة أو باركود QR Code):</span>
+                      <span>بيانات استلام تحويلات فودافون كاش لهذا الكورس (رقم الهاتف أو باركود QR Code):</span>
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          رقم استلام الاشتراكات (فودافون كاش / محفظة الكورس):
+                          رقم استلام تحويلات فودافون كاش للكورس:
                         </label>
                         <input
                           type="tel"
@@ -3086,7 +2904,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          صورة باركود المحفظة (QR Code):
+                          صورة باركود فودافون كاش (QR Code):
                         </label>
                         <div className="flex items-center gap-2">
                           {newCoursePaymentQrCode && (
@@ -3303,16 +3121,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Payment Phone & Wallet QR Barcode for Edit Course */}
+                  {/* Payment Phone & Vodafone Cash QR Barcode for Edit Course */}
                   <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
                     <h4 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
                       <CreditCard className="w-4 h-4 text-indigo-600" />
-                      <span>بيانات استلام الاشتراكات لهذا الكورس (رقم المحفظة أو باركود QR Code):</span>
+                      <span>بيانات استلام الاشتراكات لهذا الكورس (رقم تحويل فودافون كاش أو باركود QR Code):</span>
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          رقم استلام الاشتراكات (فودافون كاش / محفظة الكورس):
+                          رقم استلام الاشتراكات (تحويل فودافون كاش للكورس):
                         </label>
                         <input
                           type="tel"
@@ -3325,7 +3143,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          صورة باركود المحفظة (QR Code):
+                          صورة باركود فودافون كاش (QR Code):
                         </label>
                         <div className="flex items-center gap-2">
                           {editCoursePaymentQrCode && (
@@ -3350,7 +3168,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onChange={(e) =>
                                 handleImageUpload(e, (base64) => {
                                   setEditCoursePaymentQrCode(base64);
-                                  showFeedback('تم رفع صورة باركود المحفظة بنجاح QR ✅');
+                                  showFeedback('تم رفع صورة باركود فودافون كاش بنجاح QR ✅');
                                 })
                               }
                             />

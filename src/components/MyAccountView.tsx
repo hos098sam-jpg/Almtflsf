@@ -65,7 +65,7 @@ import {
   Cell,
 } from '../utils/rechartsShim';
 import { User, Course, AppView, PlatformSettings, SchoolYearGrade, CourseType } from '../types';
-import { getSavedSubmissions, getSavedUsers, saveUsers, saveCurrentUser, saveCourses, deleteCourseFromServer, redeemStudentWalletCode } from '../data/initialData';
+import { getSavedSubmissions, getSavedUsers, saveUsers, saveCurrentUser, saveCourses, deleteCourseFromServer } from '../data/initialData';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 
 // Custom Interactive Tooltip for Recharts Progression Chart
@@ -157,52 +157,6 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
   const [isVerifySubmitting, setIsVerifySubmitting] = useState(false);
-
-  // Student Wallet Recharge States
-  const [walletCodeInput, setWalletCodeInput] = useState('');
-  const [isRedeemingWallet, setIsRedeemingWallet] = useState(false);
-  const [walletFeedback, setWalletFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  const [localWalletBalance, setLocalWalletBalance] = useState<number>(currentUser?.walletBalance || 0);
-  const [localWalletTxs, setLocalWalletTxs] = useState(currentUser?.walletTransactions || []);
-
-  React.useEffect(() => {
-    setLocalWalletBalance(currentUser?.walletBalance || 0);
-    setLocalWalletTxs(currentUser?.walletTransactions || []);
-  }, [currentUser?.walletBalance, currentUser?.walletTransactions]);
-
-  const handleRedeemWalletCodeInAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    if (!walletCodeInput.trim()) {
-      setWalletFeedback({ text: 'يرجى إدخال كود شحن المحفظة.', type: 'error' });
-      return;
-    }
-    setIsRedeemingWallet(true);
-    setWalletFeedback(null);
-    try {
-      const res = await redeemStudentWalletCode(walletCodeInput, {
-        ...currentUser,
-        walletBalance: localWalletBalance,
-        walletTransactions: localWalletTxs,
-      });
-      if (res.success && res.updatedUser) {
-        setWalletCodeInput('');
-        setLocalWalletBalance(res.updatedUser.walletBalance || 0);
-        setLocalWalletTxs(res.updatedUser.walletTransactions || []);
-        setWalletFeedback({
-          text: res.message || `تم شحن محفظتك بمبلغ ${res.amount} ج.م بنجاح! 🎉`,
-          type: 'success',
-        });
-        if (onUpdateUser) onUpdateUser(res.updatedUser);
-      } else {
-        setWalletFeedback({ text: res.error || 'كود الشحن غير صحيح أو تم استخدامه.', type: 'error' });
-      }
-    } catch {
-      setWalletFeedback({ text: 'حدث خطأ أثناء شحن الكود.', type: 'error' });
-    } finally {
-      setIsRedeemingWallet(false);
-    }
-  };
 
   // Cooldown timer effect
   React.useEffect(() => {
@@ -797,87 +751,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             </div>
           </div>
 
-          {/* Student Electronic Wallet & Recharge Code Card */}
-          <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-l from-amber-50 via-yellow-50/60 to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border-2 border-amber-200 dark:border-amber-500/40 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                  <Wallet className="w-6 h-6" />
-                </div>
-                <div>
-                  <h4 className="font-black text-base text-slate-900 dark:text-white">
-                    محفظتي الإلكترونية بالمنصة 💰
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 font-bold">
-                    اشحن رصيدك بكود شحن من الإدارة أو اطلب شحن حسابك مباشرة من الإدارة لشراء أي كورس فوراً
-                  </p>
-                </div>
-              </div>
 
-              <div className="px-5 py-2.5 rounded-2xl bg-white dark:bg-slate-950 border-2 border-amber-300 dark:border-amber-500/50 text-center shrink-0">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-bold block">رصيد محفظتك الحالي</span>
-                <span className="text-xl sm:text-2xl font-black font-mono text-amber-600 dark:text-amber-400">
-                  {localWalletBalance} ج.م
-                </span>
-              </div>
-            </div>
-
-            <form onSubmit={handleRedeemWalletCodeInAccount} className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                dir="ltr"
-                value={walletCodeInput}
-                onChange={(e) => setWalletCodeInput(e.target.value.toUpperCase())}
-                placeholder="أدخل كود شحن المحفظة هنا (مثال: WLT-100-...)"
-                className="flex-1 px-4 py-3 rounded-2xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs sm:text-sm font-black font-mono tracking-wider text-right focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-              />
-              <button
-                type="submit"
-                disabled={isRedeemingWallet}
-                className="px-6 py-3 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs sm:text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer shrink-0"
-              >
-                {isRedeemingWallet ? <Loader2 className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
-                <span>شحن المحفظة بالكود ⚡</span>
-              </button>
-            </form>
-
-            {walletFeedback && (
-              <div
-                className={`p-3 rounded-2xl text-xs font-black border ${
-                  walletFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300'
-                    : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300'
-                }`}
-              >
-                {walletFeedback.text}
-              </div>
-            )}
-
-            {localWalletTxs.length > 0 && (
-              <div className="pt-2 border-t border-amber-200/60 dark:border-slate-800 space-y-1.5">
-                <span className="text-[11px] font-black text-slate-700 dark:text-slate-300 block">
-                  سجل معاملات محفظتك:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {localWalletTxs.slice(0, 6).map((tx) => (
-                    <div
-                      key={tx.id}
-                      className="flex items-center justify-between text-xs bg-white/90 dark:bg-slate-950/70 px-3 py-2 rounded-xl border border-amber-100 dark:border-slate-800"
-                    >
-                      <span className="font-bold text-slate-700 dark:text-slate-200 truncate">{tx.description}</span>
-                      <span
-                        className={`font-mono font-black shrink-0 mr-2 ${
-                          tx.type === 'course_purchase' ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        {tx.type === 'course_purchase' ? `-${tx.amount}` : `+${tx.amount}`} ج.م
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
 
           {/* ===================================================================== */}
           {/* RECHARTS STATISTICAL DASHBOARD (لوحة الإحصائيات والرسوم البيانية) */}

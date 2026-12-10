@@ -1167,7 +1167,7 @@ export default function App() {
     setCurrentView('course_detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setTimeout(() => {
-      const el = document.getElementById('wallet-checkout') || document.getElementById('free-course-checkout');
+      const el = document.getElementById('course-checkout') || document.getElementById('wallet-checkout') || document.getElementById('free-course-checkout');
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -1544,7 +1544,7 @@ export default function App() {
         setCurrentView('course_detail');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         setTimeout(() => {
-          const el = document.getElementById('wallet-checkout') || document.getElementById('free-course-checkout');
+          const el = document.getElementById('course-checkout') || document.getElementById('wallet-checkout') || document.getElementById('free-course-checkout');
           if (el) {
             el.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }

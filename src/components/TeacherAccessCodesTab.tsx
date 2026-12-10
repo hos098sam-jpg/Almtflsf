@@ -16,14 +16,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Course, CourseAccessCode, WalletRechargeCode } from '../types';
+import type { Course, CourseAccessCode } from '../types';
 import {
   fetchAccessCodesFromServer,
-  fetchWalletCodesFromServer,
   getSavedAccessCodes,
-  getSavedWalletCodes,
   saveAccessCodes,
-  saveWalletCodes,
 } from '../data/initialData';
 import { SubscriptionCard } from './SubscriptionCard';
 

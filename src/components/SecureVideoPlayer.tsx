@@ -2207,7 +2207,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       } catch {
         // fallback if network hiccups
       }
-      return { url: targetRawUrl, forceLogout: false };
+      const sep = targetRawUrl.includes('?') ? '&' : '?';
+      return { url: `${targetRawUrl}${sep}internal=1`, forceLogout: false };
     };
 
     let muxTargetSource = activePlayableSource;
@@ -2787,6 +2788,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     const fallbackReadyTimer = setTimeout(() => {
       setLoading(false);
     }, 1200);
+
+    const safetyLoadTimer = setTimeout(() => {
+      setLoading(false);
+    }, 2500);
 
     let hasAutoStarted = false;
     let streamtapeRetried = false;
