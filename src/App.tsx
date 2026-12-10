@@ -545,7 +545,10 @@ export default function App() {
 
     console.warn('🚨 [Single-Device Guard] تم تسجيل الدخول من جهاز آخر — طرد الجلسة القديمة فوراً...');
     setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
-    performLogout('login');
+    // This browser was evicted by a newer login. Clean up locally only;
+    // calling the authoritative logout endpoint here would clear the new
+    // device's active session as well.
+    performLogout('login', { remoteCleanup: false });
   };
 
   const triggerConcurrentLogoutRef = useRef(triggerConcurrentDeviceLogout);
@@ -1653,13 +1656,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const performLogout = async (redirectView: AppView = 'home') => {
+  const performLogout = async (
+    redirectView: AppView = 'home',
+    options: { remoteCleanup?: boolean } = {}
+  ) => {
     isLoggingOutRef.current = true;
     const activeUser = currentUserRef.current || getCurrentUser();
     currentUserRef.current = null;
+    const shouldRemoteCleanup = options.remoteCleanup !== false;
 
     // Logout is local-first: never block the UI on remote cleanup requests.
-    if (activeUser?.id) {
+    if (activeUser?.id && shouldRemoteCleanup) {
       void (async () => {
         try {
           const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
