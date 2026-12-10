@@ -75,7 +75,7 @@ export interface User {
     ipAddress?: string;
     isChange?: boolean;
     type?: string;
-  }>; // سجل تغيير الأجهزة (بحد أقصى مرتان شهرياً)
+  }>; // سجل تغييرات الأجهزة لأغراض العرض الإداري فقط
   isOnline?: boolean;
   lastLoginAt?: string;
   lastActiveAt?: string;

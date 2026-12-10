@@ -1968,10 +1968,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             c.type === 'device_change' ||
                             (idx > 0 && (!c.fromDeviceId || c.fromDeviceId !== c.deviceId));
                       if (!isActualChange) return false;
-                      const ts = new Date(c.changedAt).getTime();
-                      return !Number.isNaN(ts) && Date.now() - ts < 30 * 24 * 60 * 60 * 1000;
+                      return true;
                     });
-                    const isMaxed = changes.length >= 2;
                     const isConfirmingReset =
                       pendingSecurityConfirm?.studentId === secStudent.id &&
                       pendingSecurityConfirm?.action === 'reset_device';
@@ -2013,16 +2011,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           <div className="p-2.5 rounded-xl bg-white border border-slate-100">
-                            <span className="text-slate-400 block text-[10px] font-bold">مرات تغيير الجهاز (آخر 30 يوماً):</span>
+                            <span className="text-slate-400 block text-[10px] font-bold">سجل تغيير الجهاز:</span>
                             <div className="flex items-center justify-between">
-                              <span className={`font-mono font-black text-xs ${isMaxed ? 'text-rose-600' : 'text-slate-900'}`}>
-                                {changes.length} من 2 مرات مسموحة
+                              <span className="font-mono font-black text-xs text-slate-900">
+                                {changes.length} تغيير مسجل
                               </span>
-                              {isMaxed && (
-                                <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">
-                                  تم استنفاذ الحد 🔒
-                                </span>
-                              )}
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                جلسة واحدة نشطة
+                              </span>
                             </div>
                           </div>
                         </div>

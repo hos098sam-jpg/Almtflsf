@@ -1487,7 +1487,7 @@ export default function App() {
       if (regRes && !regRes.ok && regRes.status === 403) {
         const regErr = await regRes.json().catch(() => ({}));
         setSessionConflictNotice(
-          regErr.error || 'عذراً، لقد استنفذت الحد المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب).'
+          regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
         );
         performLogout('login');
         return;

@@ -253,7 +253,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           }
         } else if (sRes && sRes.status === 403) {
           const errData = await sRes.json().catch(() => ({}));
-          setError(errData?.error || 'عذراً، لقد استنفذت الحد المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب).');
+          setError(errData?.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.');
           return;
         } else if (sRes && (sRes.status === 401 || sRes.status === 404)) {
           const errData = await sRes.json().catch(() => ({}));

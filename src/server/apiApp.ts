@@ -1656,7 +1656,9 @@ export function evaluateStudentDeviceBinding(
   incomingDeviceId?: string,
   incomingDeviceName?: string
 ): DeviceBindingEvaluation {
-  // Teachers and platform administrators are exempt from student device limits
+  // Teachers and platform administrators do not need device metadata.
+  // Students may sign in from any number of devices; the authoritative
+  // session token below still guarantees that only the newest session stays active.
   if (user.role && user.role !== 'student') {
     return {
       allowed: true,
@@ -1680,7 +1682,6 @@ export function evaluateStudentDeviceBinding(
   }
 
   const currentDeviceId = user.currentDeviceId || '';
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -1695,18 +1696,15 @@ export function evaluateStudentDeviceBinding(
     type?: string;
   }> = Array.isArray(user.deviceChangesHistory) ? [...user.deviceChangesHistory] : [];
 
-  // Filter actual device changes within the last 30 days
-  // An entry is an actual change if:
-  // 1) explicitly marked isChange === true or type === 'device_change'
-  // 2) OR it's not the initial entry and switched between different devices
+  // Count recorded changes for administrative visibility only. This count is
+  // not a login gate and is intentionally not limited by a time window.
   const recentChanges = history.filter((c, idx) => {
     const isActualChange =
       c.isChange === true ||
       c.type === 'device_change' ||
       (idx > 0 && c.fromDeviceId && c.fromDeviceId !== c.deviceId);
     if (!isActualChange) return false;
-    const changeTs = new Date(c.changedAt).getTime();
-    return !isNaN(changeTs) && now - changeTs < THIRTY_DAYS_MS;
+    return true;
   });
 
   // Case 1: First login ever / No device registered yet
@@ -1731,7 +1729,7 @@ export function evaluateStudentDeviceBinding(
       isNewDevice: true,
       changesCount: 0,
       updatedUser,
-      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز رئيسي معتمد. متاح لك تغييره مرتان شهرياً عند الحاجة.`,
+      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز نشط. عند تسجيل الدخول من جهاز آخر سيتم إنهاء الجلسة السابقة تلقائياً.`,
     };
   }
 
@@ -1749,25 +1747,8 @@ export function evaluateStudentDeviceBinding(
     };
   }
 
-  // Case 3: Different / New Device!
-  // Check if limit of 2 changes in the last 30 days is exceeded
-  if (recentChanges.length >= 2) {
-    recentChanges.sort((a, b) => new Date(a.changedAt).getTime() - new Date(b.changedAt).getTime());
-    const oldestChangeTs = new Date(recentChanges[0].changedAt).getTime();
-    const unlockTs = oldestChangeTs + THIRTY_DAYS_MS;
-    const daysRemaining = Math.max(1, Math.ceil((unlockTs - now) / (24 * 60 * 60 * 1000)));
-
-    return {
-      allowed: false,
-      isNewDevice: true,
-      changesCount: recentChanges.length,
-      daysRemaining,
-      errorMessage: `عذراً، لا يمكن تسجيل الدخول من هذا الجهاز. لقد استنفذت الحد الأقصى المسموح به لتغيير الجهاز (مرتان شهرياً كحد أقصى لمنع مشاركة الحساب). هذا الحساب مقترن حالياً بجهاز (${user.currentDeviceName || 'جهازك المسجل'}). يرجى تسجيل الدخول من جهازك المعتمد أو مراجعة إدارة المنصة (متبقي ${daysRemaining} يوم لإتاحة ربط جهاز جديد).`,
-      updatedUser: user,
-    };
-  }
-
-  // Allowed to change device! (Within 2 changes/month)
+  // Case 3: Different / New Device. Replace the active device metadata and
+  // let registerAuthoritativeUserSession invalidate the previous session.
   const newHistory = [
     ...history,
     {
@@ -1789,14 +1770,13 @@ export function evaluateStudentDeviceBinding(
   };
 
   const newChangesCount = recentChanges.length + 1;
-  const remainingChanges = 2 - newChangesCount;
 
   return {
     allowed: true,
     isNewDevice: true,
     changesCount: newChangesCount,
     updatedUser,
-    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء أي جلسات سابقة فوراً لحماية حسابك. لقد استهلكت (${newChangesCount}/2) من مرات تغيير الجهاز المسموح بها شهرياً (متبقي ${remainingChanges} مرة).`,
+    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء الجلسة السابقة فوراً. يمكنك الانتقال بين أجهزتك دون حد شهري، مع بقاء جلسة واحدة نشطة فقط.`,
   };
 }
 
@@ -13914,5 +13894,4 @@ registerLiveStudioRoutes(app, {
   findUserByPhoneOrEmail,
   matchesPhone,
 });
-
 
