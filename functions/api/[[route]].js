@@ -926,8 +926,9 @@ export const onRequest = async (context) => {
       const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
 
-      const signingKey = await loadMuxSigningKey().catch(() => null);
-      const playbackPolicy = signingKey ? ['signed'] : ['public'];
+      // This deployment uses public Mux playback so uploads work without
+      // requiring signing-key configuration on the free Mux plan.
+      const playbackPolicy = ['public'];
       const payloadBody = JSON.stringify({
         cors_origin: new URL(request.url).origin,
         new_asset_settings: {
@@ -1000,15 +1001,12 @@ export const onRequest = async (context) => {
       const { res: assetResponse } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId));
       const assetPayload = await assetResponse.json();
       const asset = assetPayload?.data;
-      const signingKey = await loadMuxSigningKey().catch(() => null);
-      let playbackId = signingKey
-        ? (asset?.playback_ids?.find(p => p.policy === 'signed')?.id || asset?.playback_ids?.find(p => p.policy === 'public')?.id || null)
-        : (asset?.playback_ids?.find(p => p.policy === 'public')?.id || null);
+      let playbackId = asset?.playback_ids?.find(p => p.policy === 'public')?.id || null;
       if (asset?.status === 'ready' && !playbackId) {
         const { res: addPlayback } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(assetId) + '/playback-ids', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ policy: signingKey ? 'signed' : 'public' }),
+          body: JSON.stringify({ policy: 'public' }),
         });
         const addPayload = await addPlayback.json().catch(() => ({}));
         if (addPlayback.ok) playbackId = addPayload?.data?.id || null;
@@ -1021,7 +1019,7 @@ export const onRequest = async (context) => {
         playbackId,
         playbackUrl: playbackId ? 'https://stream.mux.com/' + playbackId + '.m3u8' : null,
         duration: asset?.duration || null,
-        playbackPolicy: signingKey ? 'signed' : 'public',
+        playbackPolicy: 'public',
       });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر قراءة حالة الفيديو.' }, 500);
