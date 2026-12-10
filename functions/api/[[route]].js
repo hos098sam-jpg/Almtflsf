@@ -1107,9 +1107,24 @@ export const onRequest = async (context) => {
   if (muxPath === '/api/mux/playback-token' && request.method === 'GET') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const playbackId = url.searchParams.get('playbackId') || '';
+    let playbackId = url.searchParams.get('playbackId') || '';
     const courseId = url.searchParams.get('courseId') || '';
     if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
+    // Some legacy lessons saved the Mux Asset ID where the Playback ID was
+    // expected. Resolve it server-side as well, so playback does not depend
+    // on the browser having a complete copy of the lesson metadata.
+    if (playbackId.length >= 30) {
+      try {
+        const { res: assetResponse } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(playbackId));
+        const assetPayload = await assetResponse.json().catch(() => ({}));
+        const assetPlaybackIds = assetPayload?.data?.playback_ids || [];
+        const resolvedId =
+          assetPlaybackIds.find(p => p.policy === 'signed')?.id ||
+          assetPlaybackIds.find(p => p.policy === 'public')?.id ||
+          assetPlaybackIds[0]?.id || '';
+        if (assetResponse.ok && resolvedId) playbackId = String(resolvedId).trim();
+      } catch {}
+    }
     const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
     if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
     const courseData = courseRes.data.catalog_data || {};
