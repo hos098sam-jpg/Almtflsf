@@ -520,7 +520,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     (video as any)?.sourceType === 'agora' || effectiveRawUrl.startsWith('agora://') || rawAgoraChannel
   );
   const urlMuxPlaybackId = effectiveRawUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i)?.[1] || '';
-  const muxPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || '').trim();
+  const muxAssetId = String((video as any)?.muxAssetId || '').trim();
+  // Keep legacy records with only an Asset ID on the Mux/HLS path so the
+  // resolver can exchange it for the actual Playback ID before loading.
+  const muxPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || muxAssetId || '').trim();
   const isMuxVideo = !isAgoraLive && ((video as any)?.sourceType === 'mux' || Boolean(muxPlaybackId));
   const ytId = extractYouTubeId(effectiveRawUrl) || decryptedYouTubeId;
   const gDriveId = extractGoogleDriveId(effectiveRawUrl);
