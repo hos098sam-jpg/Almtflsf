@@ -2172,23 +2172,36 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       try {
         const isAuth = Boolean(currentUser?.id);
         const endpoint = isAuth ? '/api/video/sign-url' : '/api/video/guest-sign';
-        const headers = isAuth
+        let headers = isAuth
           ? await getClientAuthHeaders({ 'Content-Type': 'application/json' })
           : { 'Content-Type': 'application/json' };
+        // The player can mount a few milliseconds before Supabase/server auth
+        // finishes restoring the session. Wait briefly instead of showing a
+        // false "retry" error on the first click.
+        if (isAuth && !headers.Authorization) {
+          for (let attempt = 0; attempt < 5 && !headers.Authorization; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          }
+        }
         const extractedHlsId = targetRawUrl.match(/\/api\/github-hls\/([^/?#]+)/)?.[1];
-        const signRes = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            rawUrl: targetRawUrl,
-            videoId: extractedHlsId || video?.id || videoId,
-            sourceType: targetRawUrl.includes('/api/github-hls/')
-              ? 'github-hls'
-              : isVcdn
-              ? 'vcdn'
-              : 'direct',
-          }),
+        const signBody = JSON.stringify({
+          rawUrl: targetRawUrl,
+          videoId: extractedHlsId || video?.id || videoId,
+          courseId: (video as any)?.courseId || undefined,
+          sourceType: targetRawUrl.includes('/api/github-hls/')
+            ? 'github-hls'
+            : isVcdn
+            ? 'vcdn'
+            : 'direct',
         });
+        let signRes = await fetch(endpoint, { method: 'POST', headers, body: signBody });
+        // Retry transient auth/network races silently before falling back.
+        if (!signRes.ok && isAuth) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          signRes = await fetch(endpoint, { method: 'POST', headers, body: signBody }).catch(() => signRes);
+        }
         if (signRes.status === 401) {
           return { url: '', forceLogout: true };
         }

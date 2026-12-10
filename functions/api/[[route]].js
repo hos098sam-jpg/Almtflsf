@@ -522,17 +522,30 @@ export const onRequest = async (context) => {
   const url = new URL(request.url);
   const path = url.pathname;
 
+  const requestOrigin = request.headers.get('Origin') || '';
+  const configuredOrigins = String(env?.ALLOWED_ORIGINS || env?.PLATFORM_ORIGIN || '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  const allowedOrigin = configuredOrigins.includes(requestOrigin) ? requestOrigin : '';
   const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
+    ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Credentials': 'true' } : {}),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-session-token, x-device-fingerprint, x-session-id',
+    Vary: 'Origin',
   };
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const sbUrl = env?.SUPABASE_URL || env?.VITE_SUPABASE_URL || 'https://prckorehkbcaxqaabbfx.supabase.co';
+  const sbUrl = env?.SUPABASE_URL || env?.VITE_SUPABASE_URL || '';
+  if (!sbUrl) {
+    return new Response(JSON.stringify({ error: 'SUPABASE_URL is not configured.' }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
   const sbAnonKey = env?.SUPABASE_ANON_KEY || env?.VITE_SUPABASE_ANON_KEY || env?.SUPABASE_PUBLISHABLE_KEY || '';
   const sbServiceKey = env?.SUPABASE_SERVICE_ROLE_KEY || '';
 

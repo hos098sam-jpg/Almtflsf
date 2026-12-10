@@ -1345,7 +1345,9 @@ export default function App() {
     void verifyActiveSession();
     void sendHeartbeat(true);
 
-    const checkSessionInterval = setInterval(verifyActiveSession, 15000);
+    // Realtime is the primary eviction path. Keep a short fallback poll so a
+    // Pages/preview deployment without WebSocket support still evicts quickly.
+    const checkSessionInterval = setInterval(verifyActiveSession, 5000);
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void sendHeartbeat(true);
@@ -1656,28 +1658,31 @@ export default function App() {
     const activeUser = currentUserRef.current || getCurrentUser();
     currentUserRef.current = null;
 
+    // Logout is local-first: never block the UI on remote cleanup requests.
     if (activeUser?.id) {
-      try {
-        const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({ userId: activeUser.id, phone: activeUser.phone, email: activeUser.email }),
-        }).catch(() => {});
-
-        if (isSupabaseConfigured()) {
-          const nowIso = new Date().toISOString();
-          await saveSingleUserToSupabase({
-            ...activeUser,
-            isOnline: false,
-            activeSessionId: '',
-            current_session_token: '',
-            lastSeenAt: nowIso,
-            lastLogoutAt: nowIso,
-            updatedAt: nowIso,
+      void (async () => {
+        try {
+          const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ userId: activeUser.id, phone: activeUser.phone, email: activeUser.email }),
           }).catch(() => {});
-        }
-      } catch {}
+
+          if (isSupabaseConfigured()) {
+            const nowIso = new Date().toISOString();
+            await saveSingleUserToSupabase({
+              ...activeUser,
+              isOnline: false,
+              activeSessionId: '',
+              current_session_token: '',
+              lastSeenAt: nowIso,
+              lastLogoutAt: nowIso,
+              updatedAt: nowIso,
+            }).catch(() => {});
+          }
+        } catch {}
+      })();
     }
 
     clearServerAuthToken();
@@ -1696,15 +1701,12 @@ export default function App() {
     setActiveCourseMedia(null);
     setCurrentView(redirectView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    try {
-      await Promise.all([logoutUser(), supabaseSignOut()]);
-    } catch (e) {
-      console.error('Logout error:', e);
-    } finally {
-      setTimeout(() => {
-        isLoggingOutRef.current = false;
-      }, 600);
-    }
+    void Promise.all([logoutUser(), supabaseSignOut()]).catch((e) => {
+      console.error('Logout cleanup error:', e);
+    });
+    setTimeout(() => {
+      isLoggingOutRef.current = false;
+    }, 600);
   };
 
   const handleLogout = () => {

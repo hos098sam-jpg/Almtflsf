@@ -209,19 +209,12 @@ export function getVcdnConfig(): VcdnConfig {
     }
   } catch {}
 
-  const defaultApiKey = 'U0z0j2c8kHAkVNns3EbwyYCbvALOYt64c9ygFnaJz9UT3L5cjY+NwIPEf/+CwYHnu0660ahtCkP';
-  const defaultLibraryId = '69877ba9-cdb6-417e-8b7d-9ae8b0ddec99';
-  const defaultBaseUrl = `https://video.bunnycdn.com/library/${defaultLibraryId}`;
-
-  const apiKey = (
-    fileKey ||
-    process.env.VCDN_API_KEY ||
-    defaultApiKey
-  ).trim();
-
-  const rawBase = (fileBaseUrl || defaultBaseUrl).trim().replace(/\/+$/, '');
-  const baseUrl = (rawBase.includes('facebook.com') || rawBase === 'https://vcdn.io' || rawBase === 'https://dashboard.avcaption.com')
-    ? defaultBaseUrl
+  // Provider credentials and account identifiers must be supplied at runtime.
+  // Keep the server fail-closed when deployment configuration is missing.
+  const apiKey = (process.env.VCDN_API_KEY || fileKey || '').trim();
+  const rawBase = (process.env.VCDN_API_BASE_URL || fileBaseUrl || '').trim().replace(/\/+$/, '');
+  const baseUrl = rawBase.includes('facebook.com') || rawBase === 'https://vcdn.io' || rawBase === 'https://dashboard.avcaption.com'
+    ? ''
     : rawBase;
 
   return {
@@ -260,7 +253,7 @@ export function updateVcdnConfig(newApiKey: string, newBaseUrl?: string): { succ
 
 export function isVcdnConfigured(): boolean {
   const config = getVcdnConfig();
-  return Boolean(config.apiKey && config.apiKey.length > 5);
+  return Boolean(config.apiKey && config.baseUrl && config.apiKey.length > 5);
 }
 
 function getVcdnHeaders() {
