@@ -56,7 +56,9 @@ function writeDiskLiveSessions(list: any[]) {
   } catch {}
 }
 
-export async function loadAllLiveSessions(deps: Pick<LiveRoomDeps, 'fetchCloudDocData'>): Promise<any[]> {
+export async function loadAllLiveSessions(
+  deps: Pick<LiveRoomDeps, 'fetchCloudDocData'> & Partial<Pick<LiveRoomDeps, 'syncToCloudRest'>>
+): Promise<any[]> {
   const disk = readDiskLiveSessions();
   try {
     const cloud = await deps.fetchCloudDocData('live_sessions');
@@ -66,16 +68,17 @@ export async function loadAllLiveSessions(deps: Pick<LiveRoomDeps, 'fetchCloudDo
         if (s?.id) mergedMap.set(String(s.id), s);
       }
       for (const s of cloud) {
-        if (s?.id) {
-          const prev = mergedMap.get(String(s.id));
-          const prevTime = prev?.updatedAt ? Date.parse(prev.updatedAt) : 0;
-          const nextTime = s?.updatedAt ? Date.parse(s.updatedAt) : 0;
-          if (!prev || nextTime >= prevTime) mergedMap.set(String(s.id), s);
-        }
+        if (s?.id) mergedMap.set(String(s.id), s);
       }
       const merged = Array.from(mergedMap.values()).sort(
         (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
       );
+      const cloudIds = new Set(cloud.filter((s: any) => s?.id).map((s: any) => String(s.id)));
+      const hasDiskOnlySessions = disk.some((s) => s?.id && !cloudIds.has(String(s.id)));
+      if (hasDiskOnlySessions && deps.syncToCloudRest) {
+        const migrated = await deps.syncToCloudRest('live_sessions', merged).catch(() => false);
+        if (!migrated) console.warn('Live sessions remain local-only: could not migrate them to Supabase.');
+      }
       inMemorySessionsCache = merged;
       return merged;
     }
@@ -87,8 +90,11 @@ async function saveAllLiveSessions(
   deps: Pick<LiveRoomDeps, 'syncToCloudRest'>,
   list: any[]
 ): Promise<void> {
+  const synced = await deps.syncToCloudRest('live_sessions', list).catch(() => false);
+  if (!synced) {
+    throw new Error('تعذر حفظ الحصص على السحابة. تحقق من اتصال قاعدة البيانات وإعدادات Supabase ثم أعد المحاولة.');
+  }
   writeDiskLiveSessions(list);
-  await deps.syncToCloudRest('live_sessions', list).catch(() => {});
 }
 
 export function sanitizeSessionForCaller(session: any, userId: string, isStaff: boolean) {
