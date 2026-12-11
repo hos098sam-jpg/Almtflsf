@@ -3,7 +3,7 @@
  * Directly uploads videos from browser to dashboard.mux.com with zero client tokens or secrets.
  * Mux credentials remain 100% secure on the server.
  */
-import { getClientAuthHeaders } from './authToken';
+import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from './authToken';
 
 export interface MuxUploadProgress {
   percentage: number;
@@ -47,8 +47,8 @@ export async function uploadVideoDirectlyToMux(
   });
 
   // 1. Request presigned upload URL from server
-  const initHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-  const initRes = await fetch('/api/mux/upload/init', {
+  let initHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+  let initRes = await fetch('/api/mux/upload/init', {
     method: 'POST',
     headers: initHeaders,
     body: JSON.stringify({
@@ -59,6 +59,28 @@ export async function uploadVideoDirectlyToMux(
     }),
     signal,
   });
+
+  if (initRes.status === 401) {
+    const currentBearer = String(initHeaders.Authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const refreshedToken = await getClientAuthToken(true).catch(() => null);
+    const nextToken = refreshedToken && refreshedToken !== currentBearer
+      ? refreshedToken
+      : await getFallbackAlternateToken(currentBearer).catch(() => null);
+    if (nextToken) {
+      initHeaders = { ...initHeaders, Authorization: `Bearer ${nextToken}` };
+      initRes = await fetch('/api/mux/upload/init', {
+        method: 'POST',
+        headers: initHeaders,
+        body: JSON.stringify({
+          title: videoTitle || file.name.replace(/\.[^/.]+$/, ''),
+          courseId,
+          fileName: file.name,
+          fileSize: totalBytes,
+        }),
+        signal,
+      });
+    }
+  }
 
   const initData = await initRes.json().catch(() => ({}));
   if (!initRes.ok || !initData?.success || !initData?.uploadUrl) {
@@ -129,11 +151,25 @@ export async function uploadVideoDirectlyToMux(
     if (signal?.aborted) throw new Error('تم إلغاء العملية.');
     await new Promise((r) => setTimeout(r, 2000));
 
-    const statusHeaders = await getClientAuthHeaders();
-    const statusRes = await fetch(`/api/mux/upload/${encodeURIComponent(uploadId)}/status?courseId=${encodeURIComponent(courseId)}`, {
+    let statusHeaders = await getClientAuthHeaders();
+    let statusRes = await fetch(`/api/mux/upload/${encodeURIComponent(uploadId)}/status?courseId=${encodeURIComponent(courseId)}`, {
       headers: statusHeaders,
       signal,
     });
+    if (statusRes.status === 401) {
+      const currentBearer = String(statusHeaders.Authorization || '').replace(/^Bearer\s+/i, '').trim();
+      const refreshedToken = await getClientAuthToken(true).catch(() => null);
+      const nextToken = refreshedToken && refreshedToken !== currentBearer
+        ? refreshedToken
+        : await getFallbackAlternateToken(currentBearer).catch(() => null);
+      if (nextToken) {
+        statusHeaders = { ...statusHeaders, Authorization: `Bearer ${nextToken}` };
+        statusRes = await fetch(`/api/mux/upload/${encodeURIComponent(uploadId)}/status?courseId=${encodeURIComponent(courseId)}`, {
+          headers: statusHeaders,
+          signal,
+        });
+      }
+    }
 
     const statusData = await statusRes.json().catch(() => ({}));
     if (statusData?.success) {

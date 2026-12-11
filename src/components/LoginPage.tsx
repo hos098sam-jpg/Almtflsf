@@ -236,14 +236,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             if (isSupabaseConfigured()) {
               void (async () => {
                 try {
-                  const sbSync = await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass);
-                  if (sbSync?.error || !sbSync?.user) {
-                    const client = getSupabaseClient();
-                    const { data } = (await client?.auth.getSession()) || {};
-                    if (data?.session) {
-                      await client?.auth.signOut().catch(() => {});
-                    }
-                  }
+                  await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass).catch(() => null);
                 } catch {}
               })();
             }

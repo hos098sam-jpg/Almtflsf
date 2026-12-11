@@ -429,16 +429,25 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
     if (!authUser) return null;
 
     const email = (authUser.email || '').trim().toLowerCase();
-    const orConditions = [`auth_uid.eq.${authUser.id}`];
+    const rawMetaPhone = String((authUser.user_metadata as any)?.phone || (authUser as any).phone || '').replace(/\D/g, '');
+    const derivedDigits = email.endsWith('@al-motafalsifa.edu') ? email.split('@')[0].replace(/\D/g, '') : '';
+    const phoneDigits = rawMetaPhone || derivedDigits;
+    const orConditions = [`auth_uid.eq.${authUser.id}`, `id.eq."${authUser.id}"`];
     if (email && !/[(),\\"]/.test(email)) {
       orConditions.push(`email.eq."${email}"`);
+    }
+    if (phoneDigits.length >= 10) {
+      orConditions.push(`phone.eq."${phoneDigits}"`);
+      if (phoneDigits.startsWith('20') && phoneDigits.length >= 12) {
+        orConditions.push(`phone.eq."0${phoneDigits.slice(2)}"`);
+      }
     }
 
     const { data: rows, error } = await client
       .from('platform_users')
       .select('*')
       .or(orConditions.join(','))
-      .limit(2);
+      .limit(5);
 
     if (!error && Array.isArray(rows) && rows.length > 0) {
       const byUid = rows.find((r) => r.auth_uid === authUser!.id);

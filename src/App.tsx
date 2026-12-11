@@ -67,7 +67,7 @@ import {
   PlatformThemeConfig,
 } from './utils/themeEngine';
 import { getDeviceInfoPayload, getStableBrowserFingerprint } from './utils/deviceFingerprint';
-import { clearServerAuthToken, getClientAuthHeaders, getSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
+import { clearServerAuthToken, getClientAuthHeaders, getClientAuthToken, getSavedServerAuthToken, getSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
 import { connectRealtimeSessionWatcher, installSessionFetchInterceptor } from './utils/sessionGuard';
 import {
   getSavedPlatformSettings,
@@ -544,13 +544,12 @@ export default function App() {
     // Enforce strictly on student accounts
     if (!activeMe || activeMe.role !== 'student') return;
 
-    // Match dEB's session-establishment guard: immediately after a new login,
-    // stale realtime/API responses from the previous device must not eject the
-    // new browser. The regular session check will run again after this window.
+    // Brief grace window immediately after login so in-flight pre-login requests
+    // don't race against the brand-new session establishment.
     try {
       const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-      if (loginTs && Date.now() - loginTs < 15000) {
-        console.warn('[Single-Device Guard] Ignoring stale eviction during new-session establishment.');
+      if (loginTs && Date.now() - loginTs < 2500) {
+        console.warn('[Single-Session Guard] Ignoring stale eviction during new-session establishment.');
         return;
       }
     } catch {}
@@ -558,9 +557,6 @@ export default function App() {
     if (concurrentLogoutCheckInFlightRef.current) return;
     concurrentLogoutCheckInFlightRef.current = true;
 
-    // A force_logout event can be delayed in transit. Confirm the authoritative
-    // token before evicting this browser; otherwise a delayed event can eject
-    // the newly-established device itself.
     void (async () => {
       try {
         const localSessionId =
@@ -572,39 +568,63 @@ export default function App() {
         if (!authHeaders.Authorization || !localSessionId) return;
 
         const fp = getStableBrowserFingerprint();
-        const verifyRes = await fetch(
-          `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`,
-          { headers: authHeaders }
-        ).catch(() => null);
+        const checkUrl = `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`;
+        let verifyRes = await fetch(checkUrl, { headers: authHeaders }).catch(() => null);
 
         if (!verifyRes) return;
 
-        const verifyData = await verifyRes.json().catch(() => null);
+        let verifyData = await verifyRes.json().catch(() => null);
         if (verifyRes.ok) {
           const authoritativeToken = verifyData?.current_session_token || verifyData?.activeSessionId || '';
           if (authoritativeToken && authoritativeToken === localSessionId && !verifyData?.sessionKilled) {
-            console.warn('[Single-Device Guard] Ignoring stale eviction: this browser owns the active session.');
             return;
           }
-          // A successful but incomplete response is not proof that this device
-          // was evicted. Let the normal periodic check try again later.
-          return;
+          if (!authoritativeToken && !verifyData?.sessionKilled) {
+            return;
+          }
         }
 
-        const confirmedEviction =
+        let confirmedEviction =
           verifyRes.status === 401 &&
           Boolean(
             verifyData?.forceLogout ||
               verifyData?.sessionKilled ||
               verifyData?.code === 'FORCE_LOGOUT'
           );
+
+        // On Cloudflare Pages, signing in on Phone #2 also revokes Phone #1's Supabase JWT via scope=others,
+        // causing verifyAuthUser to return 401 before reaching check-session. Attempt a forced refresh once;
+        // if refresh fails or retry still returns 401, treat it as a confirmed session eviction.
+        if (verifyRes.status === 401 && !confirmedEviction) {
+          const refreshedTok = await getClientAuthToken(true).catch(() => null);
+          if (!refreshedTok) {
+            confirmedEviction = true;
+          } else {
+            verifyRes = await fetch(checkUrl, {
+              headers: {
+                ...authHeaders,
+                Authorization: `Bearer ${refreshedTok}`,
+              },
+            }).catch(() => null);
+            if (verifyRes && verifyRes.ok) {
+              const retryData = await verifyRes.json().catch(() => null);
+              const authTok = retryData?.current_session_token || retryData?.activeSessionId || '';
+              if (authTok && authTok === localSessionId && !retryData?.sessionKilled) {
+                return;
+              }
+              if (retryData?.sessionKilled || (authTok && authTok !== localSessionId)) {
+                confirmedEviction = true;
+              }
+            } else if (verifyRes && verifyRes.status === 401) {
+              confirmedEviction = true;
+            }
+          }
+        }
+
         if (!confirmedEviction) return;
 
         if (isLoggingOutRef.current || currentUserRef.current?.id !== activeMe.id) return;
-        console.warn('🚨 [Single-Device Guard] تم تأكيد انتهاء الجلسة القديمة — تسجيل خروج هذا الجهاز فقط...');
         setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
-        // This browser was confirmed as evicted. Clean up locally only;
-        // never call the authoritative logout endpoint from the old device.
         await performLogout('login', { remoteCleanup: false });
       } finally {
         concurrentLogoutCheckInFlightRef.current = false;
@@ -623,9 +643,22 @@ export default function App() {
 
     const handleSessionExpired = (e: any) => {
       if (isLoggingOutRef.current || !currentUserRef.current) return;
+      const activeMe = currentUserRef.current;
       const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-      if (loginTs && Date.now() - loginTs < 3000) return;
-      const msg = String(e?.detail?.message || 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً لتجديد الصلاحيات.');
+      if (loginTs && Date.now() - loginTs < 2500) return;
+      const msg = String(e?.detail?.message || 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.');
+      if (activeMe.role === 'student') {
+        void (async () => {
+          const refreshed = await getClientAuthToken(true).catch(() => null);
+          if (!refreshed && !isLoggingOutRef.current && currentUserRef.current?.id === activeMe.id) {
+            setSessionConflictNotice('تم تسجيل الدخول من جهاز آخر أو انتهت الجلسة.');
+            await performLogout('login', { remoteCleanup: false });
+          } else {
+            setSessionExpiredNotice(msg);
+          }
+        })();
+        return;
+      }
       setSessionExpiredNotice(msg);
     };
     window.addEventListener('al_motafalsifa_session_expired', handleSessionExpired);
@@ -664,15 +697,29 @@ export default function App() {
       }
       unsub = subscribeToSupabaseAuthChanges((sbUser) => {
         if (isLoggingOutRef.current) return;
+        const currentMe = currentUserRef.current;
+        const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+        const inLoginGraceWindow = Boolean(loginTs && Date.now() - loginTs < 2500);
+        if (!sbUser) {
+          if (currentMe && currentMe.role === 'student' && !inLoginGraceWindow && !getSavedServerAuthToken()) {
+            triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر أو انتهت الجلسة.');
+          }
+          return;
+        }
         if (sbUser) {
-          const currentMe = currentUserRef.current;
-          const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-          const inLoginGraceWindow = Boolean(loginTs && Date.now() - loginTs < 6000);
           const localTok = getSessionToken() || currentMe?.current_session_token || currentMe?.activeSessionId || '';
           const incomingTok = sbUser.current_session_token || sbUser.activeSessionId || '';
-          // The server session endpoint is authoritative. Do not evict a
-          // newly logged-in browser based on a delayed Supabase profile event.
-          // Preserve active local identity, session tokens & newer device binding when Supabase auth listener fires right after login
+          if (
+            currentMe &&
+            currentMe.role === 'student' &&
+            !inLoginGraceWindow &&
+            localTok &&
+            incomingTok &&
+            incomingTok !== localTok
+          ) {
+            triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+            return;
+          }
           const sbTs = sbUser.updatedAt ? Date.parse(sbUser.updatedAt) || 0 : 0;
           const meTs = currentMe?.updatedAt ? Date.parse(currentMe.updatedAt) || 0 : 0;
           const keepLocalDeviceFields = Boolean(currentMe && (inLoginGraceWindow || meTs >= sbTs));
@@ -688,10 +735,6 @@ export default function App() {
                   ? {
                       currentDeviceId: currentMe.currentDeviceId || sbUser.currentDeviceId,
                       currentDeviceName: currentMe.currentDeviceName || sbUser.currentDeviceName,
-                      deviceChangesHistory:
-                        Array.isArray(currentMe.deviceChangesHistory) && currentMe.deviceChangesHistory.length > 0
-                          ? currentMe.deviceChangesHistory
-                          : sbUser.deviceChangesHistory,
                       isOnline: currentMe.isOnline ?? sbUser.isOnline,
                       lastLoginAt: currentMe.lastLoginAt || sbUser.lastLoginAt,
                       lastActiveAt: currentMe.lastActiveAt || sbUser.lastActiveAt,
@@ -781,6 +824,21 @@ export default function App() {
                   (myPhone.length >= 10 && normalizePhoneDigits(u.phone) === myPhone)
               );
               if (fresh) {
+                const localTok = getSessionToken() || currentMe.current_session_token || currentMe.activeSessionId || '';
+                const incomingTok = String(fresh.current_session_token || fresh.activeSessionId || '').trim();
+                const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+                const pastGrace = !loginTs || Date.now() - loginTs > 2500;
+                const freshLogoutTs = fresh.lastLogoutAt ? Date.parse(String(fresh.lastLogoutAt)) || 0 : 0;
+                const myLoginTs = currentMe.lastLoginAt ? Date.parse(String(currentMe.lastLoginAt)) || 0 : loginTs;
+                if (
+                  currentMe.role === 'student' &&
+                  pastGrace &&
+                  localTok &&
+                  ((incomingTok && incomingTok !== localTok) || (!incomingTok && freshLogoutTs && freshLogoutTs > myLoginTs))
+                ) {
+                  triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+                  return;
+                }
                 const previousStatus = currentMe.status;
                 const freshUser: User = ensureUserPrivileges({
                   ...currentMe,
@@ -1261,16 +1319,40 @@ export default function App() {
         }
 
         const fp = getStableBrowserFingerprint();
-        const res = await fetch(
-          `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`,
-          { headers: authHeaders }
-        );
+        const checkUrl = `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`;
+        let res = await fetch(checkUrl, { headers: authHeaders });
         if (res.status === 401) {
           const errData = await res.json().catch(() => null);
           if (errData?.forceLogout || errData?.sessionKilled || errData?.code === 'FORCE_LOGOUT') {
             triggerConcurrentDeviceLogout(errData?.error || 'تم تسجيل الدخول من جهاز آخر');
+            return;
           }
-          return;
+          if (activeMe.role === 'student') {
+            const refreshedTok = await getClientAuthToken(true).catch(() => null);
+            if (!refreshedTok) {
+              if (!isLoggingOutRef.current && currentUserRef.current?.id === activeMe.id) {
+                setSessionConflictNotice('تم تسجيل الدخول من جهاز آخر');
+                await performLogout('login', { remoteCleanup: false });
+              }
+              return;
+            }
+            res = await fetch(checkUrl, {
+              headers: {
+                ...authHeaders,
+                Authorization: `Bearer ${refreshedTok}`,
+              },
+            });
+            if (res.status === 401) {
+              const retryErr = await res.json().catch(() => null);
+              if (!isLoggingOutRef.current && currentUserRef.current?.id === activeMe.id) {
+                setSessionConflictNotice(retryErr?.error || 'تم تسجيل الدخول من جهاز آخر');
+                await performLogout('login', { remoteCleanup: false });
+              }
+              return;
+            }
+          } else {
+            return;
+          }
         }
         if (!res.ok) {
           return;
@@ -1293,8 +1375,6 @@ export default function App() {
           }
 
           if (!serverToken && localSessionId) {
-            // A missing authoritative token means this browser has no active
-            // server session. Never recreate it from a stale local token.
             triggerConcurrentDeviceLogout('تم تسجيل الدخول من جهاز آخر');
           }
         }
@@ -1654,11 +1734,18 @@ export default function App() {
     if (activeUser?.id && shouldRemoteCleanup) {
       void (async () => {
         try {
+          const activeSessionTok = getSessionToken() || activeUser.current_session_token || activeUser.activeSessionId || '';
           const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           await fetch('/api/auth/logout', {
             method: 'POST',
             headers: authHeaders,
-            body: JSON.stringify({ userId: activeUser.id, phone: activeUser.phone, email: activeUser.email }),
+            body: JSON.stringify({
+              userId: activeUser.id,
+              phone: activeUser.phone,
+              email: activeUser.email,
+              current_session_token: activeSessionTok,
+              activeSessionId: activeSessionTok,
+            }),
           }).catch(() => {});
 
           if (isSupabaseConfigured()) {

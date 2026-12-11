@@ -1943,33 +1943,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   )}
 
-                  {/* Device Session & Security Info */}
+                  {/* Active Server Session & Security Info */}
                   {(() => {
                     const secStudent = activeModalStudent || selectedStudentForModal;
-                    const hasBoundDevice = Boolean(
-                      secStudent.currentDeviceId ||
-                        secStudent.currentDeviceName ||
-                        secStudent.device_fingerprint ||
-                        (Array.isArray(secStudent.deviceChangesHistory) && secStudent.deviceChangesHistory.length > 0)
-                    );
+                    const sessionTokenPreview = String(
+                      secStudent.current_session_token || secStudent.activeSessionId || ''
+                    ).trim();
                     const hasActiveSession = Boolean(
-                      secStudent.activeSessionId ||
-                        secStudent.current_session_token ||
+                      sessionTokenPreview ||
                         secStudent.isOnline ||
                         isStudentCurrentlyOnline(secStudent)
                     );
-                    const boundIdPreview = secStudent.currentDeviceId || secStudent.device_fingerprint || '';
-                    const changes = (secStudent.deviceChangesHistory || []).filter((c: any, idx: number) => {
-                      if (!c) return false;
-                      const isActualChange =
-                        c.type === 'initial_binding'
-                          ? false
-                          : c.isChange === true ||
-                            c.type === 'device_change' ||
-                            (idx > 0 && (!c.fromDeviceId || c.fromDeviceId !== c.deviceId));
-                      if (!isActualChange) return false;
-                      return true;
-                    });
                     const isConfirmingReset =
                       pendingSecurityConfirm?.studentId === secStudent.id &&
                       pendingSecurityConfirm?.action === 'reset_device';
@@ -1982,7 +1966,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                             <Smartphone className="w-4 h-4 text-indigo-600" />
-                            <span>أمان الحساب والجهاز المقترن (Anti-Sharing):</span>
+                            <span>أمان الحساب والجلسة النشطة:</span>
                           </span>
                           {isStudentCurrentlyOnline(secStudent) ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
@@ -1998,23 +1982,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                           <div className="p-2.5 rounded-xl bg-white border border-slate-100">
-                            <span className="text-slate-400 block text-[10px] font-bold">الجهاز المقترن حالياً:</span>
+                            <span className="text-slate-400 block text-[10px] font-bold">الجهاز الحالي للجلسة:</span>
                             <strong className="text-slate-900 text-xs">
-                              {secStudent.currentDeviceName ||
-                                (boundIdPreview ? 'جهاز متصفح مسجل' : 'لم يتم ربط جهاز بعد')}
+                              {secStudent.currentDeviceName || 'غير مسجل بعد'}
                             </strong>
-                            {boundIdPreview && (
+                            {sessionTokenPreview && (
                               <div className="text-[10px] text-slate-400 font-mono truncate max-w-full">
-                                ID: {boundIdPreview.substring(0, 18)}...
+                                Session: {sessionTokenPreview.substring(0, 14)}...
                               </div>
                             )}
                           </div>
 
                           <div className="p-2.5 rounded-xl bg-white border border-slate-100">
-                            <span className="text-slate-400 block text-[10px] font-bold">سجل تغيير الجهاز:</span>
+                            <span className="text-slate-400 block text-[10px] font-bold">سياسة الدخول:</span>
                             <div className="flex items-center justify-between">
-                              <span className="font-mono font-black text-xs text-slate-900">
-                                {changes.length} تغيير مسجل
+                              <span className="font-bold text-xs text-slate-800">
+                                دخول حر من أي هاتف
                               </span>
                               <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                 جلسة واحدة نشطة
@@ -2032,17 +2015,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            {hasBoundDevice && (
+                            {hasActiveSession && (
                               isConfirmingReset ? (
                                 <div className="flex items-center gap-1.5 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-xl">
-                                  <span className="text-[11px] font-bold text-purple-900">تأكيد فك اقتران الجهاز؟</span>
+                                  <span className="text-[11px] font-bold text-purple-900">تأكيد تصفير بيانات الجلسة؟</span>
                                   <button
                                     type="button"
                                     disabled={isSecurityActionBusy}
                                     onClick={() => handleResetStudentDeviceBinding(secStudent.id, secStudent.name)}
                                     className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
                                   >
-                                    {isSecurityActionBusy ? 'جاري التنفيذ...' : 'نعم، فك الاقتران'}
+                                    {isSecurityActionBusy ? 'جاري التنفيذ...' : 'نعم، تصفير'}
                                   </button>
                                   <button
                                     type="button"
@@ -2059,10 +2042,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   disabled={isSecurityActionBusy}
                                   onClick={() => setPendingSecurityConfirm({ studentId: secStudent.id, action: 'reset_device' })}
                                   className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                                  title="إعادة ضبط جهاز الطالب ومسح قيد التغيير"
+                                  title="تصفير بيانات الجلسة وإخراج الطالب"
                                 >
                                   <Smartphone className="w-3.5 h-3.5" />
-                                  <span>فك اقتران الجهاز 📱</span>
+                                  <span>تصفير الجلسة</span>
                                 </button>
                               )
                             )}
@@ -2093,7 +2076,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   disabled={isSecurityActionBusy}
                                   onClick={() => setPendingSecurityConfirm({ studentId: secStudent.id, action: 'terminate_session' })}
                                   className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                                  title="تسجيل خروج إجباري من جهازه"
+                                  title="تسجيل خروج إجباري من الجلسة الحالية"
                                 >
                                   <LogOut className="w-3.5 h-3.5" />
                                   <span>إنهاء الجلسة فوراً</span>

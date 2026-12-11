@@ -60,19 +60,42 @@ function normalizePlatformUserRow(row) {
   return merged;
 }
 
+function extractPhoneFromAuthUser(authUser) {
+  if (!authUser) return '';
+  const meta = authUser.user_metadata || {};
+  let rawPhone = String(authUser.phone || meta.phone || '').replace(/\D/g, '');
+  if (rawPhone.length >= 10) {
+    return rawPhone.startsWith('20') && rawPhone.length >= 12 ? '0' + rawPhone.slice(2) : rawPhone;
+  }
+  const email = String(authUser.email || '').trim().toLowerCase();
+  if (email.endsWith('@al-motafalsifa.edu')) {
+    const digits = email.split('@')[0].replace(/\D/g, '');
+    if (digits.length >= 10) {
+      return digits.startsWith('20') && digits.length >= 12 ? '0' + digits.slice(2) : digits;
+    }
+  }
+  return '';
+}
+
 async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone }) {
   const safeVal = (v) => String(v || '').trim().replace(/["\\]/g, '');
   const cleanId = safeVal(id);
   const cleanAuthUid = safeVal(authUid);
   const cleanEmail = safeVal(email).toLowerCase();
-  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  let cleanPhone = String(phone || '').replace(/\D/g, '');
+  if (cleanPhone.startsWith('20') && cleanPhone.length >= 12) {
+    cleanPhone = '0' + cleanPhone.slice(2);
+  }
 
   const orParts = [];
   if (cleanId && !/[(),]/.test(cleanId)) orParts.push(`id.eq."${cleanId}"`);
   if (cleanAuthUid && !/[(),]/.test(cleanAuthUid)) orParts.push(`auth_uid.eq."${cleanAuthUid}"`);
   if (cleanId && cleanId !== cleanAuthUid && !/[(),]/.test(cleanId)) orParts.push(`auth_uid.eq."${cleanId}"`);
   if (cleanEmail && !/[(),]/.test(cleanEmail)) orParts.push(`email.ilike."${cleanEmail}"`);
-  if (cleanPhone.length >= 10) orParts.push(`phone.eq."${cleanPhone}"`);
+  if (cleanPhone.length >= 10) {
+    orParts.push(`phone.eq."${cleanPhone}"`);
+    orParts.push(`phone.eq."2${cleanPhone}"`);
+  }
 
   if (orParts.length === 0) return null;
   try {
@@ -88,7 +111,10 @@ async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone })
         (cleanAuthUid && rows.find((r) => String(r.auth_uid || '') === cleanAuthUid)) ||
         (cleanId && rows.find((r) => String(r.auth_uid || '') === cleanId)) ||
         (cleanEmail && rows.find((r) => String(r.email || '').trim().toLowerCase() === cleanEmail)) ||
-        (cleanPhone.length >= 10 && rows.find((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone)) ||
+        (cleanPhone.length >= 10 && rows.find((r) => {
+          const rp = String(r.phone || '').replace(/\D/g, '');
+          return rp === cleanPhone || (rp.startsWith('20') && '0' + rp.slice(2) === cleanPhone);
+        })) ||
         rows[0]
       );
     }
@@ -128,42 +154,58 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
   };
 }
 
-async function isUserStaff(supabaseAdmin, authUid, email) {
+async function isUserStaff(supabaseAdmin, authUid, email, phone) {
   const cleanEmailRaw = String(email || '').trim().toLowerCase();
-  if (cleanEmailRaw === 'hos098sam@gmail.com' || cleanEmailRaw === 'ho1029ssam@gmail.com') {
+  const cleanUid = String(authUid || '').trim();
+  let cleanPhone = String(phone || '').replace(/\D/g, '');
+  if (cleanPhone.startsWith('20') && cleanPhone.length >= 12) {
+    cleanPhone = '0' + cleanPhone.slice(2);
+  }
+
+  if (
+    cleanEmailRaw === 'hos098sam@gmail.com' ||
+    cleanEmailRaw === 'ho1029ssam@gmail.com' ||
+    cleanUid === 'admin-hosam-supervisor' ||
+    cleanUid === 'admin_hos098sam' ||
+    cleanPhone === '01040672314' ||
+    cleanPhone === '201040672314'
+  ) {
     return { isStaff: true, role: 'admin' };
   }
-  if (cleanEmailRaw === 'almtflsft@gmail.com') {
+  if (
+    cleanEmailRaw === 'almtflsft@gmail.com' ||
+    cleanUid === '8595150a-1437-4d41-83fc-e0a3a3c1989f' ||
+    cleanUid === 'teacher-1791139743075'
+  ) {
     return { isStaff: true, role: 'teacher' };
   }
+
   try {
-    const cleanUid = String(authUid || '').trim().replace(/["\\]/g, '');
-    const cleanEmail = cleanEmailRaw.replace(/["\\]/g, '');
     const orParts = [];
     if (cleanUid && !/[(),]/.test(cleanUid)) {
       orParts.push(`auth_uid.eq."${cleanUid}"`);
       orParts.push(`id.eq."${cleanUid}"`);
     }
-    if (cleanEmail && !/[(),]/.test(cleanEmail)) {
-      orParts.push(`email.ilike."${cleanEmail}"`);
+    if (cleanEmailRaw && !/[(),]/.test(cleanEmailRaw)) {
+      orParts.push(`email.ilike."${cleanEmailRaw}"`);
+    }
+    if (cleanPhone.length >= 10) {
+      orParts.push(`phone.eq."${cleanPhone}"`);
+      orParts.push(`phone.eq."2${cleanPhone}"`);
     }
     if (orParts.length === 0) return { isStaff: false, role: 'student' };
 
     const res = await supabaseAdmin
       .from('platform_users')
-      .select('id, auth_uid, email, role, status')
+      .select('id, auth_uid, email, phone, role, status')
       .or(orParts.join(','))
-      .limit(3);
+      .limit(5);
 
     if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
       const rows = res.data;
-      const matched =
-        (cleanUid && rows.find((r) => String(r.auth_uid || '') === cleanUid)) ||
-        (cleanUid && rows.find((r) => String(r.id || '') === cleanUid)) ||
-        (cleanEmail && rows.find((r) => String(r.email || '').trim().toLowerCase() === cleanEmail)) ||
-        rows[0];
-      if (matched && matched.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(matched.role)) {
-        return { isStaff: true, role: matched.role };
+      const matched = rows.find((r) => r.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(r.role));
+      if (matched) {
+        return { isStaff: true, role: matched.role, matchedRow: matched };
       }
     }
   } catch {}
@@ -171,19 +213,63 @@ async function isUserStaff(supabaseAdmin, authUid, email) {
   return { isStaff: false, role: 'student' };
 }
 
-async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId, email) {
+async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId, email, phone) {
   const courseRes = await supabaseAdmin.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
   if (courseRes.error || !courseRes.data) return { ok: false, status: 404, error: 'الكورس غير موجود.' };
-  if (role === 'admin') return { ok: true, courseData: courseRes.data.catalog_data || {} };
-
-  let staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').eq('auth_uid', authUid).maybeSingle();
-  if (!staffRes.data && email) {
-    staffRes = await supabaseAdmin.from('platform_users').select('id, auth_uid').ilike('email', String(email).trim()).maybeSingle();
-  }
   const courseData = courseRes.data.catalog_data || {};
+  if (role === 'admin') return { ok: true, courseData };
+
   const ownerId = String(courseData.instructorId || courseData.teacherId || courseData.instructor_id || '');
-  const allowedIds = [authUid, staffRes.data?.id].filter(Boolean).map(String);
-  if (role !== 'teacher' || !allowedIds.includes(ownerId)) {
+
+  // Collect teacher identities
+  const cleanUid = String(authUid || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  let cleanPhone = String(phone || '').replace(/\D/g, '');
+  if (cleanPhone.startsWith('20') && cleanPhone.length >= 12) {
+    cleanPhone = '0' + cleanPhone.slice(2);
+  }
+
+  const orParts = [];
+  if (cleanUid) {
+    orParts.push(`auth_uid.eq."${cleanUid}"`);
+    orParts.push(`id.eq."${cleanUid}"`);
+  }
+  if (cleanEmail) {
+    orParts.push(`email.ilike."${cleanEmail}"`);
+  }
+  if (cleanPhone.length >= 10) {
+    orParts.push(`phone.eq."${cleanPhone}"`);
+  }
+
+  let matchedStaff = [];
+  if (orParts.length > 0) {
+    try {
+      const staffRes = await supabaseAdmin
+        .from('platform_users')
+        .select('id, auth_uid, email, role')
+        .or(orParts.join(','))
+        .limit(5);
+      if (!staffRes.error && Array.isArray(staffRes.data)) {
+        matchedStaff = staffRes.data;
+      }
+    } catch {}
+  }
+
+  const allowedIds = new Set([
+    cleanUid,
+    '8595150a-1437-4d41-83fc-e0a3a3c1989f',
+    'teacher-1791139743075',
+    ...matchedStaff.map((s) => String(s.id)),
+    ...matchedStaff.map((s) => String(s.auth_uid)),
+  ].filter(Boolean));
+
+  if (role === 'teacher') {
+    if (!ownerId || allowedIds.has(ownerId) || ownerId === 'teacher-1791139743075' || ownerId === '8595150a-1437-4d41-83fc-e0a3a3c1989f') {
+      return { ok: true, courseData };
+    }
+  }
+
+  if (role !== 'teacher' || !allowedIds.has(ownerId)) {
     return { ok: false, status: 403, error: 'لا يمكنك إدارة فيديوهات كورس لا تملكه.' };
   }
   return { ok: true, courseData };
@@ -201,21 +287,21 @@ function muxPassthroughCourseId(value) {
 
 async function verifySingleDeviceSession(request, serverSupabase, authUser, staffCheck) {
   if (staffCheck?.isStaff) return { valid: true };
+  const studentPhone = extractPhoneFromAuthUser(authUser);
   const row = await findPlatformUserRow(serverSupabase, {
     id: authUser.id,
     authUid: authUser.id,
     email: authUser.email,
+    phone: studentPhone,
   });
+  if (row && !row.auth_uid && authUser.id) {
+    void serverSupabase.from('platform_users').update({ auth_uid: authUser.id }).eq('id', row.id).then(() => {}, () => {});
+  }
   const norm = normalizePlatformUserRow(row);
   const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
   const clientSession = String(request.headers.get('x-session-token') || request.headers.get('x-session-id') || '').trim();
-  const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
-  const serverFp = String(norm?.device_fingerprint || '').trim();
   if (serverSession && (!clientSession || clientSession !== serverSession)) {
     return { valid: false, status: 401, code: 'FORCE_LOGOUT', error: 'تم تسجيل الدخول من جهاز آخر.' };
-  }
-  if (serverFp && clientFp && serverFp !== clientFp) {
-    return { valid: false, status: 401, code: 'FORCE_LOGOUT', error: 'تم تسجيل الدخول من جهاز أو متصفح آخر.' };
   }
   return { valid: true, userRow: row, normUser: norm };
 }
@@ -231,7 +317,8 @@ async function verifyAuthAndSingleSession(request, publicSupabase, serverSupabas
       }),
     };
   }
-  const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+  const phone = extractPhoneFromAuthUser(auth.user);
+  const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
   const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
   if (!sessionCheck.valid) {
     return {
@@ -279,82 +366,15 @@ function evaluateStudentDeviceBinding(user, incomingDeviceId, incomingDeviceName
   }
 
   const currentDeviceId = String(user.currentDeviceId || '').trim();
-  const now = Date.now();
-  const nowIso = new Date(now).toISOString();
-  const history = Array.isArray(user.deviceChangesHistory) ? [...user.deviceChangesHistory] : [];
-
-  const recordedChanges = history.filter((c, idx) => {
-    if (!c) return false;
-    const isActualChange =
-      c.type === 'initial_binding'
-        ? false
-        : c.isChange === true ||
-          c.type === 'device_change' ||
-          (idx > 0 && c.fromDeviceId && c.fromDeviceId !== c.deviceId);
-    if (!isActualChange) return false;
-    return true;
-  });
-
-  if (!currentDeviceId) {
-    const updatedUser = {
-      ...user,
-      currentDeviceId: effectiveDeviceId,
-      currentDeviceName: effectiveDeviceName,
-      deviceChangesHistory: [
-        ...history,
-        {
-          deviceId: effectiveDeviceId,
-          deviceName: effectiveDeviceName,
-          changedAt: nowIso,
-          type: 'initial_binding',
-          isChange: false,
-        },
-      ],
-    };
-    return {
-      allowed: true,
-      isNewDevice: true,
-      changesCount: 0,
-      updatedUser,
-      deviceChangeNotice: `تم ربط حسابك بهذا الجهاز (${effectiveDeviceName}) كجهاز نشط. عند تسجيل الدخول من جهاز آخر سيتم إنهاء الجلسة السابقة تلقائياً.`,
-    };
-  }
-
-  if (currentDeviceId === effectiveDeviceId) {
-    return {
-      allowed: true,
-      isNewDevice: false,
-      changesCount: recordedChanges.length,
-      updatedUser: {
-        ...user,
-        currentDeviceName: effectiveDeviceName || user.currentDeviceName,
-      },
-    };
-  }
-
-  const newChangesCount = recordedChanges.length + 1;
   return {
     allowed: true,
-    isNewDevice: true,
-    changesCount: newChangesCount,
+    isNewDevice: currentDeviceId ? currentDeviceId !== effectiveDeviceId : false,
+    changesCount: 0,
     updatedUser: {
       ...user,
       currentDeviceId: effectiveDeviceId,
       currentDeviceName: effectiveDeviceName,
-      deviceChangesHistory: [
-        ...history,
-        {
-          fromDeviceId: currentDeviceId,
-          fromDeviceName: user.currentDeviceName || 'جهاز سابق',
-          deviceId: effectiveDeviceId,
-          deviceName: effectiveDeviceName,
-          changedAt: nowIso,
-          type: 'device_change',
-          isChange: true,
-        },
-      ],
     },
-    deviceChangeNotice: `تم ربط هذا الجهاز الجديد (${effectiveDeviceName}) بحسابك وإنهاء الجلسة السابقة فوراً. يمكنك الانتقال بين أجهزتك دون حد شهري، مع بقاء جلسة واحدة نشطة فقط.`,
   };
 }
 
@@ -900,13 +920,14 @@ export const onRequest = async (context) => {
   if (muxPath === '/api/mux/upload/init' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح برفع فيديوهات الكورسات.' }, 403);
     try {
       const body = await request.json();
       const courseId = String(body.courseId || '').trim();
       if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
 
       // This deployment uses public Mux playback so uploads work without
@@ -967,11 +988,12 @@ export const onRequest = async (context) => {
   if (muxUploadStatusMatch && request.method === 'GET') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
     if (!courseId) return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
-    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+    const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
     if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     try {
       const { res: response } = await muxFetch('https://api.mux.com/video/v1/uploads/' + encodeURIComponent(muxUploadStatusMatch[1]));
@@ -1012,11 +1034,12 @@ export const onRequest = async (context) => {
   if (muxAssetMatch && request.method === 'GET') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
     if (courseId) {
-      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     } else if (staff.role !== 'admin') {
       return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
@@ -1042,11 +1065,12 @@ export const onRequest = async (context) => {
   if (muxAssetMatch && request.method === 'DELETE') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح بحذف فيديوهات Mux.' }, 403);
     const courseId = url.searchParams.get('courseId') || '';
     if (courseId) {
-      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+      const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
       if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
     } else if (staff.role !== 'admin') {
       return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
@@ -1062,13 +1086,14 @@ export const onRequest = async (context) => {
   if (muxPath === '/api/mux/delete' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) return muxJson({ success: false, error: 'غير مصرح بحذف فيديوهات Mux.' }, 403);
     try {
       const body = await request.json().catch(() => ({}));
       const courseId = String(body.courseId || '').trim();
       if (courseId) {
-        const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email);
+        const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
         if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
       } else if (staff.role !== 'admin') {
         return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
@@ -1088,7 +1113,8 @@ export const onRequest = async (context) => {
   if (muxPath === '/api/mux/playback-token' && request.method === 'GET') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    let playbackId = url.searchParams.get('playbackId') || '';
+    const requestedPlaybackId = String(url.searchParams.get('playbackId') || '').trim();
+    let playbackId = requestedPlaybackId;
     const courseId = url.searchParams.get('courseId') || '';
     if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
     // Some legacy lessons saved the Mux Asset ID where the Playback ID was
@@ -1111,37 +1137,68 @@ export const onRequest = async (context) => {
     const courseData = courseRes.data.catalog_data || {};
     const mediaRes = await serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle();
     const mediaVideos = mediaRes.data?.media_payload?.videos || {};
+    const matchesTargetMux = (obj) => {
+      if (!obj) return false;
+      const urlStr = typeof obj.url === 'string' ? obj.url : '';
+      return (
+        obj.muxPlaybackId === playbackId ||
+        obj.muxPlaybackId === requestedPlaybackId ||
+        obj.muxAssetId === playbackId ||
+        obj.muxAssetId === requestedPlaybackId ||
+        urlStr.includes(playbackId) ||
+        (requestedPlaybackId && urlStr.includes(requestedPlaybackId))
+      );
+    };
     const playbackBelongsToCourse =
       (courseData.lessons || []).some((lesson) =>
         (lesson.videos || []).some((video) => {
           const mv = video?.id ? mediaVideos[video.id] : null;
-          return (
-            video.muxPlaybackId === playbackId ||
-            mv?.muxPlaybackId === playbackId ||
-            (typeof video.url === 'string' && video.url.includes(playbackId)) ||
-            (typeof mv?.url === 'string' && mv.url.includes(playbackId))
-          );
+          return matchesTargetMux(video) || matchesTargetMux(mv);
         })
       ) ||
-      Object.values(mediaVideos).some((mv) =>
-        mv?.muxPlaybackId === playbackId || (typeof mv?.url === 'string' && mv.url.includes(playbackId))
-      );
+      Object.values(mediaVideos).some((mv) => matchesTargetMux(mv));
     if (!playbackBelongsToCourse) return muxJson({ success: false, error: 'الفيديو غير مرتبط بهذا الكورس.' }, 403);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
     if (!sessionCheck.valid) {
       return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
     }
     const isFreeCourse = Number(courseData.price || 0) === 0;
     if (!staff.isStaff && !isFreeCourse) {
-      const enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
+      let enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
+      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) {
+        const fallbackRow = await findPlatformUserRow(serverSupabase, {
+          id: auth.user.id,
+          authUid: auth.user.id,
+          email: auth.user.email,
+          phone,
+        });
+        const fallbackNorm = normalizePlatformUserRow(fallbackRow);
+        if (Array.isArray(fallbackNorm?.enrolledCourseIds) && fallbackNorm.enrolledCourseIds.includes(courseId)) {
+          enrolled = fallbackNorm.enrolledCourseIds;
+        }
+      }
       if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) {
         return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
       }
     }
     try {
       const signingKey = await loadMuxSigningKey();
-      if (!signingKey) {
+
+      // Check if playback ID on Mux is public (a JWT token on a public playback ID breaks playback with 400/403)
+      let isExplicitPublic = false;
+      try {
+        const { res: pbRes } = await muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(playbackId));
+        if (pbRes.ok) {
+          const pbJson = await pbRes.json().catch(() => ({}));
+          if (pbJson?.data?.policy === 'public') {
+            isExplicitPublic = true;
+          }
+        }
+      } catch {}
+
+      if (isExplicitPublic || !signingKey) {
         const publicPlayback = await ensurePublicPlaybackForPlaybackId(playbackId);
         return muxJson({
           success: true,
@@ -1733,12 +1790,17 @@ export const onRequest = async (context) => {
           usersList = usersRes.data.map(normalizePlatformUserRow).filter(Boolean);
         }
       } else if (callerUser) {
+        const phone = extractPhoneFromAuthUser(callerUser);
         const ownRow = await findPlatformUserRow(serverSupabase, {
           id: callerUser.id,
           authUid: callerUser.id,
           email: callerUser.email,
+          phone,
         });
         if (ownRow) {
+          if (!ownRow.auth_uid && callerUser.id) {
+            void serverSupabase.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
+          }
           const ownProfile = normalizePlatformUserRow(ownRow);
           if (ownProfile) {
             usersList = [ownProfile];
@@ -1748,13 +1810,11 @@ export const onRequest = async (context) => {
       }
 
       const mediaMap = new Map();
-      if (staffCheck.isStaff || callerUser) {
-        const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
-        if (!mediaRes.error && Array.isArray(mediaRes.data)) {
-          for (const row of mediaRes.data) {
-            if (row?.course_id && row?.media_payload) {
-              mediaMap.set(row.course_id, row.media_payload);
-            }
+      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+      if (!mediaRes.error && Array.isArray(mediaRes.data)) {
+        for (const row of mediaRes.data) {
+          if (row?.course_id && row?.media_payload) {
+            mediaMap.set(row.course_id, row.media_payload);
           }
         }
       }
@@ -1927,6 +1987,21 @@ export const onRequest = async (context) => {
         const sanitizedUser = { ...u };
         if (staffCheck.role !== 'admin' && sanitizedUser.role === 'admin') {
           sanitizedUser.role = existingRow?.role || 'student';
+        }
+        if (existingRow) {
+          const prevNorm = normalizePlatformUserRow(existingRow);
+          const liveTok = String(prevNorm?.current_session_token || prevNorm?.activeSessionId || '').trim();
+          const incomingTok = String(sanitizedUser.current_session_token || sanitizedUser.activeSessionId || '').trim();
+          const prevLoginTs = prevNorm?.lastLoginAt ? Date.parse(String(prevNorm.lastLoginAt)) || 0 : 0;
+          const incomingLoginTs = sanitizedUser.lastLoginAt ? Date.parse(String(sanitizedUser.lastLoginAt)) || 0 : 0;
+          const incomingLogoutTs = sanitizedUser.lastLogoutAt ? Date.parse(String(sanitizedUser.lastLogoutAt)) || 0 : 0;
+          const isExplicitNewLogout = Boolean(!incomingTok && incomingLogoutTs && incomingLogoutTs >= prevLoginTs);
+          if (!isExplicitNewLogout && liveTok && liveTok !== incomingTok && prevLoginTs >= incomingLoginTs) {
+            sanitizedUser.current_session_token = liveTok;
+            sanitizedUser.activeSessionId = liveTok;
+            sanitizedUser.isOnline = prevNorm?.isOnline ?? sanitizedUser.isOnline;
+            sanitizedUser.lastLoginAt = prevNorm?.lastLoginAt || sanitizedUser.lastLoginAt;
+          }
         }
         recordsToUpsert.push(buildPlatformUserDbRecord(sanitizedUser, existingRow, null));
       }
@@ -2194,19 +2269,20 @@ export const onRequest = async (context) => {
     }
   }
 
-  // 6. Single-Device Session & Live Online Status Endpoints
+  // 6. Single-Session & Live Online Status Endpoints
   if (path === '/api/auth/register-session' && request.method === 'POST') {
     const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
       const body = await request.json();
-      const { userId, phone, activeSessionId, current_session_token, deviceId, deviceName, deviceFingerprint } = body || {};
+      const { userId, phone, deviceId, deviceName, deviceFingerprint } = body || {};
       const cleanFp = String(deviceFingerprint || request.headers.get('x-device-fingerprint') || '').trim();
       const [staffCheck, existingRow] = await Promise.all([
-        isUserStaff(serverSupabase, user.id, user.email),
-        findPlatformUserRow(serverSupabase, {
+        isUserStaff(dbClient, user.id, user.email),
+        findPlatformUserRow(dbClient, {
           id: userId || user.id,
           authUid: user.id,
           email: user.email,
@@ -2237,19 +2313,10 @@ export const onRequest = async (context) => {
 
       const bindingEval = deviceId
         ? evaluateStudentDeviceBinding(normBase, deviceId, deviceName)
-        : { allowed: true, updatedUser: normBase, deviceChangeNotice: undefined };
+        : { allowed: true, updatedUser: normBase };
 
-      if (!bindingEval.allowed) {
-        return new Response(JSON.stringify({
-          success: false,
-          code: 'DEVICE_CHANGE_LIMIT_EXCEEDED',
-          error: bindingEval.errorMessage,
-          daysRemaining: bindingEval.daysRemaining,
-          changesCount: bindingEval.changesCount,
-        }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
-      }
-
-      const nextToken = String(current_session_token || activeSessionId || '').trim() || crypto.randomUUID();
+      // Server always mints a brand-new UUID session token on every login so older sessions are immediately evicted
+      const nextToken = crypto.randomUUID();
       const nowIso = new Date().toISOString();
       const updatedProfile = {
         ...bindingEval.updatedUser,
@@ -2263,7 +2330,7 @@ export const onRequest = async (context) => {
         updatedAt: nowIso,
       };
       const dbRecord = buildPlatformUserDbRecord(updatedProfile, existingRow, user.id);
-      await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
 
       if (!staffCheck.isStaff && authToken) {
         fetch(`${sbUrl}/auth/v1/logout?scope=others`, {
@@ -2278,7 +2345,6 @@ export const onRequest = async (context) => {
         success: true,
         activeSessionId: nextToken,
         current_session_token: nextToken,
-        deviceChangeNotice: bindingEval.deviceChangeNotice,
         user: dbRecord.profile_data,
       }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     } catch (err) {
@@ -2288,16 +2354,17 @@ export const onRequest = async (context) => {
 
   const checkSessionMatch = path.match(/^\/api\/auth\/check-session\/([^/]+)$/);
   if (checkSessionMatch && request.method === 'GET') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
       const paramUserId = decodeURIComponent(checkSessionMatch[1]);
       const clientSessionId = String(request.headers.get('x-session-token') || url.searchParams.get('sessionId') || '').trim();
       const claimedRole = String(url.searchParams.get('role') || '').trim().toLowerCase();
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-      const row = await findPlatformUserRow(serverSupabase, {
+      const staffCheck = await isUserStaff(dbClient, user.id, user.email);
+      const row = await findPlatformUserRow(dbClient, {
         id: paramUserId,
         authUid: staffCheck.isStaff ? undefined : user.id,
         email: staffCheck.isStaff ? url.searchParams.get('email') || undefined : user.email,
@@ -2310,17 +2377,16 @@ export const onRequest = async (context) => {
       const norm = normalizePlatformUserRow(row);
       const actualRole = staffCheck.isStaff ? staffCheck.role : (norm?.role || 'student');
       const activeSessionId = String(norm?.current_session_token || norm?.activeSessionId || '').trim() || null;
-      const serverFp = String(norm?.device_fingerprint || '').trim();
-      const clientFp = String(request.headers.get('x-device-fingerprint') || url.searchParams.get('fingerprint') || '').trim();
       const isStudent = actualRole === 'student' && !staffCheck.isStaff;
       const isStaffClaim = claimedRole === 'admin' || claimedRole === 'teacher' || claimedRole === 'assistant';
       const roleTampered = isStaffClaim && !staffCheck.isStaff;
+      // Pure server session-token verification (never reject on hardware/browser fingerprint)
       const tokenMismatch = isStudent && Boolean(activeSessionId && (!clientSessionId || activeSessionId !== clientSessionId));
-      const noActiveSession = isStudent && Boolean(!activeSessionId && clientSessionId);
+      const noActiveSession = isStudent && Boolean(!activeSessionId && clientSessionId && norm?.lastLogoutAt);
       const explicitlyTerminated = noActiveSession && Boolean(norm?.lastLogoutAt);
-      const fpMismatch = isStudent && Boolean(serverFp && clientFp && serverFp !== clientFp);
+      const sessionKilled = tokenMismatch || noActiveSession || roleTampered;
 
-      if ((tokenMismatch || noActiveSession || fpMismatch) && !roleTampered) {
+      if (sessionKilled && !roleTampered) {
         const killMsg = explicitlyTerminated ? 'تم إنهاء جلستك من قِبل الإدارة.' : 'تم تسجيل الدخول من جهاز آخر';
         return new Response(JSON.stringify({
           success: false,
@@ -2350,16 +2416,16 @@ export const onRequest = async (context) => {
   }
 
   if (path === '/api/auth/validate-session' && request.method === 'POST') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ valid: false, error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
       const body = await request.json().catch(() => ({}));
       const clientToken = String(body.current_session_token || body.sessionId || request.headers.get('x-session-token') || '').trim();
-      const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
-      const staffCheck = await isUserStaff(serverSupabase, user.id, user.email);
-      const row = await findPlatformUserRow(serverSupabase, {
+      const staffCheck = await isUserStaff(dbClient, user.id, user.email);
+      const row = await findPlatformUserRow(dbClient, {
         id: body.userId || user.id,
         authUid: staffCheck.isStaff ? undefined : user.id,
         email: user.email,
@@ -2367,10 +2433,8 @@ export const onRequest = async (context) => {
       });
       const norm = normalizePlatformUserRow(row);
       const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
-      const serverFp = String(norm?.device_fingerprint || '').trim();
       const tokenMismatch = !staffCheck.isStaff && Boolean(serverSession && (!clientToken || serverSession !== clientToken));
-      const fpMismatch = !staffCheck.isStaff && Boolean(serverFp && clientFp && serverFp !== clientFp);
-      if (tokenMismatch || fpMismatch) {
+      if (tokenMismatch) {
         return new Response(JSON.stringify({
           valid: false,
           sessionKilled: true,
@@ -2391,18 +2455,18 @@ export const onRequest = async (context) => {
   }
 
   if (path === '/api/auth/heartbeat' && request.method === 'POST') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
     }
     try {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
       const body = await request.json().catch(() => ({}));
       const clientToken = String(body.sessionToken || request.headers.get('x-session-token') || '').trim();
-      const clientFp = String(request.headers.get('x-device-fingerprint') || '').trim();
       const nextOnline = body.isOnline !== false;
       const [staffCheck, row] = await Promise.all([
-        isUserStaff(serverSupabase, user.id, user.email),
-        findPlatformUserRow(serverSupabase, {
+        isUserStaff(dbClient, user.id, user.email),
+        findPlatformUserRow(dbClient, {
           id: body.userId || user.id,
           authUid: user.id,
           email: user.email,
@@ -2411,10 +2475,8 @@ export const onRequest = async (context) => {
       if (row) {
         const norm = normalizePlatformUserRow(row);
         const serverSession = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
-        const serverFp = String(norm?.device_fingerprint || '').trim();
         const tokenMismatch = !staffCheck.isStaff && Boolean(serverSession && (!clientToken || serverSession !== clientToken));
-        const fpMismatch = !staffCheck.isStaff && Boolean(serverFp && clientFp && serverFp !== clientFp);
-        if (tokenMismatch || fpMismatch) {
+        if (tokenMismatch) {
           return new Response(JSON.stringify({
             success: false,
             code: 'FORCE_LOGOUT',
@@ -2431,7 +2493,7 @@ export const onRequest = async (context) => {
           updatedAt: nowIso,
         };
         const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
-        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+        await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       }
       return new Response(JSON.stringify({ success: true, isOnline: nextOnline }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -2442,13 +2504,14 @@ export const onRequest = async (context) => {
   }
 
   if (path === '/api/auth/logout' && request.method === 'POST') {
-    const { user, error: authErr } = await verifyAuthUser(request, publicSupabase);
+    const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
       return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
     try {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
       const body = await request.json().catch(() => ({}));
-      const row = await findPlatformUserRow(serverSupabase, {
+      const row = await findPlatformUserRow(dbClient, {
         id: body.userId || user.id,
         authUid: user.id,
         email: user.email,
@@ -2481,7 +2544,7 @@ export const onRequest = async (context) => {
           updatedAt: nowIso,
         };
         const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, user.id);
-        await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+        await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       }
       return new Response(JSON.stringify({ success: true }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -2618,15 +2681,126 @@ export const onRequest = async (context) => {
     }
   }
 
+  // 7b. Course Save & Delete Endpoints (Cloudflare Pages parity for Teacher & Admin)
+  if (path === '/api/courses/save' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
+    if (!staffCheck.isStaff) {
+      return new Response(JSON.stringify({ error: 'صلاحية غير كافية: هذا الإجراء مخصص للمعلمين والإدارة فقط.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const incomingCourses = Array.isArray(body.courses) ? body.courses : [];
+      if (incomingCourses.length === 0) {
+        return new Response(JSON.stringify({ error: 'بيانات الكورسات غير صالحة.' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+
+      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+      const mediaMap = new Map();
+      if (!mediaRes.error && Array.isArray(mediaRes.data)) {
+        for (const row of mediaRes.data) {
+          if (row?.course_id && row?.media_payload) {
+            mediaMap.set(row.course_id, row.media_payload);
+          }
+        }
+      }
+
+      for (const course of incomingCourses) {
+        if (!course?.id) continue;
+        const prevMedia = mediaMap.get(course.id) || { videos: {}, pdfs: {} };
+        const nextMedia = { videos: { ...(prevMedia.videos || {}) }, pdfs: { ...(prevMedia.pdfs || {}) } };
+
+        const catalogLessons = (course.lessons || []).map((l) => ({
+          ...l,
+          videos: (l.videos || []).map((v) => {
+            if (v?.id) {
+              nextMedia.videos[v.id] = {
+                id: v.id,
+                title: v.title || '',
+                url: v.url || nextMedia.videos[v.id]?.url || '',
+                sourceType: v.sourceType || nextMedia.videos[v.id]?.sourceType || 'mux',
+                muxPlaybackId: v.muxPlaybackId || nextMedia.videos[v.id]?.muxPlaybackId || '',
+                muxAssetId: v.muxAssetId || nextMedia.videos[v.id]?.muxAssetId || '',
+                vcdnHlsUrl: v.vcdnHlsUrl || nextMedia.videos[v.id]?.vcdnHlsUrl || '',
+                vcdnEmbedUrl: v.vcdnEmbedUrl || nextMedia.videos[v.id]?.vcdnEmbedUrl || '',
+                vcdnVideoId: v.vcdnVideoId || nextMedia.videos[v.id]?.vcdnVideoId || '',
+              };
+            }
+            return {
+              ...v,
+              url: v.muxPlaybackId ? `https://stream.mux.com/${v.muxPlaybackId}.m3u8` : (v.url || ''),
+            };
+          }),
+        }));
+
+        const catalogCourse = {
+          ...course,
+          lessons: catalogLessons,
+        };
+
+        await serverSupabase.from('courses').upsert({
+          id: String(course.id),
+          title: course.title || 'كورس جديد',
+          instructor_id: course.instructorId || user.id,
+          catalog_data: catalogCourse,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'id' });
+
+        await serverSupabase.from('protected_course_media').upsert({
+          course_id: String(course.id),
+          media_payload: nextMedia,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'course_id' });
+      }
+
+      return new Response(JSON.stringify({ success: true, count: incomingCourses.length, courses: incomingCourses }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err?.message || 'فشل حفظ الكورسات.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  const courseDeleteMatch = path.match(/^\/api\/courses\/([^/]+)$/);
+  if (courseDeleteMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { staff: staffCheck } = authRes;
+    if (!staffCheck.isStaff) {
+      return new Response(JSON.stringify({ error: 'صلاحية غير كافية.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const courseId = decodeURIComponent(courseDeleteMatch[1]);
+    await serverSupabase.from('courses').delete().eq('id', courseId);
+    await serverSupabase.from('protected_course_media').delete().eq('course_id', courseId);
+    return new Response(JSON.stringify({ success: true, deletedCourseId: courseId }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
   // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff + Session Guard for Logged-in Callers)
   if (path === '/api/courses' && request.method === 'GET') {
     try {
       const authHeader = request.headers.get('Authorization');
       let staffCheck = { isStaff: false, role: 'student' };
+      let hasAuthenticatedUser = false;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
         if (!authRes.ok) return authRes.response;
         staffCheck = authRes.staff;
+        hasAuthenticatedUser = true;
       }
       const coursesRes = await serverSupabase.from('courses').select('*');
       if (coursesRes.error) throw new Error(coursesRes.error.message);
@@ -2662,7 +2836,7 @@ export const onRequest = async (context) => {
         headers: {
           'Content-Type': 'application/json',
           'Vary': 'Authorization',
-          'Cache-Control': staffCheck.isStaff
+          'Cache-Control': hasAuthenticatedUser || staffCheck.isStaff
             ? 'private, no-store'
             : 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
           ...corsHeaders,

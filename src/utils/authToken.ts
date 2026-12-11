@@ -137,12 +137,27 @@ function getSavedActiveUserIdentity(): { id: string; uid: string; email: string;
     const raw = localStorage.getItem('al_motafalsifa_current_user');
     if (!raw) return { id: '', uid: '', email: '', phone: '', role: '' };
     const parsed = JSON.parse(raw);
+    const rawId = String(parsed?.id || '').trim();
+    const rawUid = String(parsed?.uid || '').trim();
+    const rawEmail = String(parsed?.email || '').trim().toLowerCase();
+    let phone = normalizePhoneDigits(parsed?.phone);
+    if (!phone && rawEmail.endsWith('@al-motafalsifa.edu')) {
+      phone = normalizePhoneDigits(rawEmail.split('@')[0]);
+    }
+    let role = String(parsed?.role || '').trim().toLowerCase();
+    if (!role || role === 'student') {
+      if (rawEmail === 'almtflsft@gmail.com' || rawId === '8595150a-1437-4d41-83fc-e0a3a3c1989f' || rawId === 'teacher-1791139743075' || rawUid === '8595150a-1437-4d41-83fc-e0a3a3c1989f' || rawUid === 'teacher-1791139743075') {
+        role = 'teacher';
+      } else if (rawEmail === 'hos098sam@gmail.com' || rawEmail === 'ho1029ssam@gmail.com' || rawId === 'admin-hosam-supervisor' || phone === '01040672314') {
+        role = 'admin';
+      }
+    }
     return {
-      id: String(parsed?.id || '').trim(),
-      uid: String(parsed?.uid || '').trim(),
-      email: String(parsed?.email || '').trim().toLowerCase(),
-      phone: normalizePhoneDigits(parsed?.phone),
-      role: String(parsed?.role || '').trim().toLowerCase(),
+      id: rawId,
+      uid: rawUid,
+      email: rawEmail,
+      phone,
+      role,
     };
   } catch {
     return { id: '', uid: '', email: '', phone: '', role: '' };
@@ -162,10 +177,13 @@ function doesServerTokenMatchIdentity(
   if (!identity.id && !identity.uid && !identity.email && !identity.phone) return true;
   const payload = decodeTokenPayload(token);
   if (!payload) return false;
-  const tokUid = String(payload.uid || '').trim();
+  const tokUid = String(payload.uid || payload.id || '').trim();
   const tokEmail = String(payload.email || '').trim().toLowerCase();
   const tokPhone = normalizePhoneDigits(payload.phone_number || payload.phone);
   if (tokUid && (tokUid === identity.id || tokUid === identity.uid)) return true;
+  if (identity.role === 'teacher' && (tokEmail === 'almtflsft@gmail.com' || tokUid === '8595150a-1437-4d41-83fc-e0a3a3c1989f' || tokUid === 'teacher-1791139743075')) {
+    return true;
+  }
   if (tokEmail && identity.email && (tokEmail === identity.email || isSupervisorAliasPair(tokEmail, identity.email))) {
     return true;
   }
@@ -180,6 +198,14 @@ function doesSupabaseSessionMatchIdentity(
 ): boolean {
   if (!identity.id && !identity.uid && !identity.email && !identity.phone) return true;
   if (sbUid && (sbUid === identity.id || sbUid === identity.uid)) return true;
+  if (identity.role === 'teacher') {
+    if (sbEmail === 'almtflsft@gmail.com' || sbUid === '8595150a-1437-4d41-83fc-e0a3a3c1989f' || sbUid === 'teacher-1791139743075') {
+      return true;
+    }
+  }
+  if (identity.role === 'admin') {
+    if (sbEmail === 'hos098sam@gmail.com' || sbEmail === 'ho1029ssam@gmail.com') return true;
+  }
   if (sbEmail && identity.email) {
     if (sbEmail === identity.email || isSupervisorAliasPair(sbEmail, identity.email)) return true;
   }
@@ -187,7 +213,6 @@ function doesSupabaseSessionMatchIdentity(
     const localDigits = normalizePhoneDigits(sbEmail.split('@')[0]);
     if (localDigits && localDigits === identity.phone) return true;
   }
-  if (!identity.email && !identity.phone) return true;
   return false;
 }
 

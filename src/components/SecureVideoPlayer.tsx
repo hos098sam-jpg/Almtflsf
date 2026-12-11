@@ -50,7 +50,7 @@ import {
   extractVideoUrlFromTicket,
 } from '../utils/mediaUtils';
 import { getVideoProgress, saveVideoProgress, clearVideoProgress } from '../utils/videoProgress';
-import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
+import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
 
 declare global {
   interface Window {
@@ -400,6 +400,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const [vcdnLoading, setVcdnLoading] = useState<boolean>(Boolean(isVcdn && vcdnVideoId));
   const [vcdnError, setVcdnError] = useState<string | null>(null);
   const [avcaptionStreamUrl, setAvcaptionStreamUrl] = useState<string | null>(null);
+  const [playbackRetryNonce, setPlaybackRetryNonce] = useState<number>(0);
 
   // Lesson & Video Subscription Authorization Check (Server-side Base64 token decoding)
   const [authBlockedMessage, setAuthBlockedMessage] = useState<string | null>(null);
@@ -449,8 +450,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
     let isMounted = true;
     let pollTimer: any = null;
+    let retryCount = 0;
 
     const requestVcdnPlayback = async () => {
+      if (!currentUser?.id) {
+        if (isMounted) {
+          setVcdnStreamUrl(`/api/vcdn/stream/${encodeURIComponent(vcdnVideoId)}`);
+          setVcdnStatus('ready');
+          setPlayerMode('direct');
+          setVcdnLoading(false);
+          setLoading(false);
+        }
+        return;
+      }
       setVcdnLoading(true);
       setVcdnError(null);
       try {
@@ -467,7 +479,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'فشل استخراج تصريح تشغيل فيديو VCDN.');
+          const err = new Error(errData.error || 'فشل استخراج تصريح تشغيل فيديو VCDN.') as Error & { status?: number };
+          err.status = res.status;
+          throw err;
         }
 
         const data = await res.json();
@@ -494,12 +508,21 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           setLoading(false);
         }
       } catch (err: any) {
-        if (isMounted) {
-          setVcdnStatus('processing');
+        if (!isMounted) return;
+        const status = Number(err?.status || 0);
+        if (status === 401 || status === 403 || status === 404 || retryCount >= 1) {
+          setVcdnStatus('failed');
+          setVcdnError(err?.message || 'تعذر تجهيز بث الفيديو حالياً.');
+          setError(err?.message || 'تعذر تجهيز بث الفيديو حالياً.');
           setVcdnLoading(false);
           setLoading(false);
-          pollTimer = setTimeout(requestVcdnPlayback, 4000);
+          return;
         }
+        retryCount += 1;
+        setVcdnStatus('processing');
+        setVcdnLoading(false);
+        setLoading(false);
+        pollTimer = setTimeout(requestVcdnPlayback, 4000);
       }
     };
 
@@ -509,7 +532,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       isMounted = false;
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [isVcdn, vcdnVideoId, currentUser?.id]);
+  }, [isVcdn, vcdnVideoId, currentUser?.id, playbackRetryNonce]);
 
   const rawAgoraChannel = String(
     (video as any)?.agoraChannel ||
@@ -2066,7 +2089,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         ytMountRef.current.innerHTML = '';
       }
     };
-  }, [ytId, playerMode, videoId]);
+  }, [ytId, playerMode, videoId, playbackRetryNonce]);
 
   // HTML5 Video Playback Engine (for MP4, WebM, Wasabi S3, Degoo, HLS, and silent streams)
   useEffect(() => {
@@ -2208,18 +2231,28 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         if (signRes.status === 401 && isAuth) {
           // Cloudflare/Mux validates a Supabase JWT, while the legacy Node
           // path may have supplied its server token first. Refresh Supabase
-          // once and retry before treating the session as genuinely expired.
+          // once and also check alternate token before treating as expired.
+          const currentBearer = String(headers.Authorization || '').replace(/^Bearer\s+/i, '').trim();
           const refreshedToken = await getClientAuthToken(true).catch(() => null);
-          if (refreshedToken) {
+          const nextToken =
+            refreshedToken && refreshedToken !== currentBearer
+              ? refreshedToken
+              : await getFallbackAlternateToken(currentBearer).catch(() => null);
+          if (nextToken) {
             headers = {
+              ...headers,
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${refreshedToken}`,
+              Authorization: `Bearer ${nextToken}`,
             };
             signRes = await fetch(endpoint, { method: 'POST', headers, body: signBody }).catch(() => signRes);
           }
         }
         if (signRes.status === 401) {
-          return { url: '', forceLogout: true };
+          const signErr = await signRes.json().catch(() => null);
+          if (signErr?.forceLogout || signErr?.code === 'FORCE_LOGOUT') {
+            return { url: '', forceLogout: true };
+          }
+          return { url: '', forceLogout: false };
         }
         if (signRes.ok) {
           const signData = await signRes.json().catch(() => null);
@@ -2244,22 +2277,20 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
     const resolveMuxSource = async (): Promise<MuxResolutionResult> => {
       const storedAssetId = String((video as any)?.muxAssetId || '').trim();
+      const explicitPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || '').trim();
       if (!muxPlaybackId && !storedAssetId) {
         return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' };
       }
       const courseId = String((video as any)?.courseId || '').trim();
-      let resolvedPlaybackId = muxPlaybackId || storedAssetId;
-      // Older records sometimes stored the Mux Asset ID in muxPlaybackId. An
-      // Asset ID is not playable; resolve the real Playback ID before asking
-      // for a signed playback token. This also repairs legacy lessons without
-      // requiring the teacher to upload the video again.
-      const looksLikeAssetId = Boolean(storedAssetId) || muxPlaybackId.length >= 30;
-      if (looksLikeAssetId) {
-        const candidateAssetId = storedAssetId || muxPlaybackId;
+      let resolvedPlaybackId = explicitPlaybackId || storedAssetId;
+      // Only query /api/mux/asset when no playback ID exists yet and a staff
+      // member is previewing; students resolve legacy Asset IDs directly inside
+      // /api/mux/playback-token without hitting teacher-only asset endpoints.
+      if (!explicitPlaybackId && storedAssetId && isStaffViewer) {
         try {
           const assetHeaders = await getClientAuthHeaders();
           const assetResponse = await fetch(
-            `/api/mux/asset/${encodeURIComponent(candidateAssetId)}?courseId=${encodeURIComponent(courseId)}`,
+            `/api/mux/asset/${encodeURIComponent(storedAssetId)}?courseId=${encodeURIComponent(courseId)}`,
             { headers: assetHeaders }
           );
           const assetData = await assetResponse.json().catch(() => ({}));
@@ -2274,14 +2305,25 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       }
       try {
         let muxHeaders = await getClientAuthHeaders();
+        if (currentUser?.id && !muxHeaders.Authorization) {
+          for (let attempt = 0; attempt < 5 && !muxHeaders.Authorization; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            muxHeaders = await getClientAuthHeaders();
+          }
+        }
         let tokenResponse = await fetch(
           `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
           { headers: muxHeaders }
         );
         if (tokenResponse.status === 401 && currentUser?.id) {
+          const currentBearer = String(muxHeaders.Authorization || '').replace(/^Bearer\s+/i, '').trim();
           const refreshedToken = await getClientAuthToken(true).catch(() => null);
-          if (refreshedToken) {
-            muxHeaders = { Authorization: `Bearer ${refreshedToken}` };
+          const nextToken =
+            refreshedToken && refreshedToken !== currentBearer
+              ? refreshedToken
+              : await getFallbackAlternateToken(currentBearer).catch(() => null);
+          if (nextToken) {
+            muxHeaders = { ...muxHeaders, Authorization: `Bearer ${nextToken}` };
             tokenResponse = await fetch(
               `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
               { headers: muxHeaders }
@@ -2290,16 +2332,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         }
         const tokenData = await tokenResponse.json().catch(() => ({}));
         if (tokenResponse.status === 403) {
+          const errMsg = tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
+          setAuthBlockedMessage(errMsg);
           return {
             source: '',
             token: '',
             expiresIn: 0,
             publicPlayback: false,
             forceLogout: false,
-            error: tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.',
+            error: errMsg,
           };
         }
         if (tokenResponse.ok && (tokenData?.token || tokenData?.publicPlayback)) {
+          setAuthBlockedMessage(null);
           const resolvedUrl = tokenData.playbackUrl || defaultSource;
           const resolvedToken = tokenData.token || '';
           const expiresIn = Number(tokenData.expiresIn || 480);
@@ -2366,6 +2411,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           isMuxPublicPlayback = false;
           muxTokenExpiresAt = Date.now() + Math.max(60, res.expiresIn || 480) * 1000;
         } else if (res.publicPlayback) {
+          if (res.source) {
+            muxTargetSource = res.source;
+          }
           isMuxPublicPlayback = true;
           muxPlaybackToken = '';
           muxTokenExpiresAt = 0;
@@ -2459,7 +2507,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         manifestLoadingMaxRetry: 4,
         levelLoadingTimeOut: 30000,
         levelLoadingMaxRetry: 4,
-        xhrSetup: async (xhr, url) => {
+        xhrSetup: (xhr, url) => {
           if (
             adBlockEnabled &&
             /doubleclick|googlesyndication|adserver|preroll|midroll|vast|vmap|popads|exoclick|propellerads|adnxs/i.test(url)
@@ -2469,21 +2517,17 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             return;
           }
           if (url && isMuxVideo && url.includes('stream.mux.com')) {
-            if (!isMuxPublicPlayback && (!muxPlaybackToken || (muxTokenExpiresAt > 0 && muxTokenExpiresAt - Date.now() < 60000))) {
-              await refreshMuxToken();
-            }
-            if (muxPlaybackToken) {
+            if (muxPlaybackToken && !isMuxPublicPlayback) {
               try {
                 const parsed = new URL(url, window.location.origin);
-                parsed.searchParams.set('token', muxPlaybackToken);
-                xhr.open('GET', parsed.toString(), true);
+                if (!parsed.searchParams.has('token')) {
+                  parsed.searchParams.set('token', muxPlaybackToken);
+                  xhr.open('GET', parsed.toString(), true);
+                }
               } catch {}
             }
           }
           if (url && (url.includes('/api/github-hls/') || url.includes('/api/video/'))) {
-            if (!liveStreamToken || Date.now() - lastTokenFetchedAt >= 4800) {
-              await fetchSignedVideoUrl(activePlayableSource);
-            }
             let targetUrl = url;
             if (liveStreamToken) {
               try {
@@ -3064,6 +3108,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     return () => {
       isEffectActive = false;
       clearTimeout(fallbackReadyTimer);
+      clearTimeout(safetyLoadTimer);
       if (signRefreshTimer) clearInterval(signRefreshTimer);
       if (muxRefreshTimer) clearInterval(muxRefreshTimer);
       if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
@@ -3085,7 +3130,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id, isMuxVideo, muxPlaybackId, (video as any)?.courseId]);
+  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id, isMuxVideo, muxPlaybackId, (video as any)?.courseId, playbackRetryNonce]);
 
   // Fullscreen and Landscape Orientation Management
   const enterLandscapeFullscreen = async () => {
@@ -3670,34 +3715,24 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const retryPlayback = () => {
     setLoading(true);
     setError(null);
+    setVcdnError(null);
+    setAuthBlockedMessage(null);
+    if (isVcdn) {
+      setVcdnStatus(null);
+    }
     if (ytId) {
       setPlayerMode('youtube');
+      setPlaybackRetryNonce((n) => n + 1);
       return;
     }
     if (playerMode === 'embed') {
       setEmbedUrl(resolveEmbedUrl(useMirror));
+      setPlaybackRetryNonce((n) => n + 1);
       setTimeout(() => setLoading(false), 800);
-    } else {
-      setPlayerMode(isHls ? 'hls' : 'direct');
-      const videoEl = videoRef.current;
-      if (videoEl && !isHls) {
-        const degooHash = extractDegooShareHash(effectiveRawUrl);
-        const playableSrc = isVcdn
-          ? (vcdnStreamUrl || (vcdnVideoId ? `/api/vcdn/stream/${encodeURIComponent(vcdnVideoId)}` : effectiveRawUrl))
-          : isStreamtape || isPixeldrain
-          ? platformSecure.streamUrl
-          : isAvcaption && avcaptionStreamUrl
-          ? avcaptionStreamUrl
-          : degooHash
-          ? `/api/video/stream/degoo_${degooHash}`
-          : effectiveRawUrl.startsWith('http') && !isDropbox
-          ? platformSecure.streamUrl
-          : playableDirectUrl;
-        videoEl.src = playableSrc;
-        videoEl.load();
-        videoEl.play().then(() => setIsPlaying(true)).catch(() => {});
-      }
+      return;
     }
+    setPlayerMode(isMuxVideo || isHls ? 'hls' : 'direct');
+    setPlaybackRetryNonce((n) => n + 1);
   };
 
   const isMobileLandscapeMode = isFullscreen || isPseudoLandscape;

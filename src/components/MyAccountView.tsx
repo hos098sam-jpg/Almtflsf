@@ -670,7 +670,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
         </div>
       ) : (
       <div className="space-y-6">
-          {/* Single-Device Protection & Bound Device Info Card */}
+          {/* Single-Session Protection Status Card */}
           {currentUser.role === 'student' && (
             <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-950/60 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
@@ -680,7 +680,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                      أمان الحساب والجهاز المعتمد
+                      أمان الحساب والجلسة النشطة
                     </h4>
                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40 flex items-center gap-1">
                       <ShieldCheck className="w-3 h-3" />
@@ -688,34 +688,20 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                    الجهاز المقترن حالياً:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {currentUser.currentDeviceName || 'جهاز هذا المتصفح المعتمد'}
-                    </strong>
+                    يمكنك تسجيل الدخول من أي هاتف بحرية، وعند تسجيل الدخول من جهاز جديد تُنهى الجلسة السابقة تلقائياً.
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-4 text-xs">
-                {(() => {
-                  const recentSwitches = (currentUser.deviceChangesHistory || []).filter(
-                    (c, idx) =>
-                      (c.isChange === true || c.type === 'device_change' || idx > 0) &&
-                      Date.now() - new Date(c.changedAt).getTime() < 30 * 24 * 60 * 60 * 1000
-                  );
-                  const count = recentSwitches.length;
-                  const remaining = Math.max(0, 2 - count);
-                  return (
-                    <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2 rounded-2xl border border-slate-200/70 dark:border-slate-700/60">
-                      <span className="text-slate-500 dark:text-slate-400 text-[11px] font-bold">
-                        تغيير الجهاز هذا الشهر:
-                      </span>
-                      <span className={`font-mono font-black text-xs ${count >= 2 ? 'text-rose-600' : 'text-indigo-600 dark:text-indigo-400'}`}>
-                        {count}/2 مرات (متبقي {remaining})
-                      </span>
-                    </div>
-                  );
-                })()}
+                <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2 rounded-2xl border border-slate-200/70 dark:border-slate-700/60">
+                  <span className="text-slate-500 dark:text-slate-400 text-[11px] font-bold">
+                    الجلسة الحالية:
+                  </span>
+                  <span className="font-bold text-xs text-emerald-600 dark:text-emerald-400">
+                    {currentUser.currentDeviceName || 'نشطة الآن'}
+                  </span>
+                </div>
               </div>
             </div>
           )}
