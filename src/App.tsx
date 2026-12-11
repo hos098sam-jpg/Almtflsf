@@ -871,7 +871,12 @@ export default function App() {
         },
         onNotifications: (newNotifs) => {
           if (!isMounted) return;
-          const brandNew = newNotifs.find((n) => !knownNotifIds.has(n.id));
+          const activeUser = currentUserRef.current;
+          const activeIds = new Set([activeUser?.id, activeUser?.uid].filter(Boolean).map(String));
+          const brandNew = newNotifs.find(
+            (n) => !knownNotifIds.has(n.id) &&
+              (!Array.isArray(n.recipientUserIds) || n.recipientUserIds.some((id) => activeIds.has(String(id))))
+          );
           if (brandNew) {
             playNotificationSound();
             if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {

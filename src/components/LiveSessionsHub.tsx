@@ -385,14 +385,15 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     } catch {}
   };
 
+  const liveCourses = courses.filter((course) => course.deliveryMode === 'live');
   const visibleSessions = sessions.filter((s) => {
+    const course = liveCourses.find((c) => c.id === s.courseId);
+    if (!course) return false;
     if (isStaff) return true;
     // Students see sessions for courses they are enrolled in or free courses (or if filtered inside course detail)
     if (filterCourseId) return s.courseId === filterCourseId;
-    const course = courses.find((c) => c.id === s.courseId);
-    const isFree = course && Number(course.price || 0) === 0;
     const isEnrolled = Boolean(currentUser?.enrolledCourseIds?.includes(s.courseId));
-    return isEnrolled || isFree;
+    return isEnrolled;
   });
 
   if (activeStudioSession && currentUser) {

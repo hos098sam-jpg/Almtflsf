@@ -1301,27 +1301,34 @@ export const onRequest = async (context) => {
         return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
       }
 
-      if (!staff.isStaff && courseId) {
-        const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
-        const courseData = courseRes.data?.catalog_data || {};
-        const isFreeCourse = courseRes.data && Number(courseData.price || 0) === 0;
+      if (!sessionId || !courseId) return muxJson({ success: false, error: 'معرّف الحصة والكورس مطلوبان.' }, 400);
+      const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+      const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
+      const liveSession = liveList.find((s) => s && String(s.id) === sessionId);
+      if (!liveSession || String(liveSession.courseId || '') !== courseId || String(liveSession.agoraChannel || '') !== channel) {
+        return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
+      }
+      if (!staff.isStaff && liveSession.status !== 'live') {
+        return muxJson({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' }, 403);
+      }
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      const courseData = courseRes.data?.catalog_data || {};
+      if (!courseRes.data || courseData.deliveryMode !== 'live') {
+        return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
+      }
+      if (!staff.isStaff) {
         const enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
-        if (!isFreeCourse && (!Array.isArray(enrolled) || !enrolled.includes(courseId))) {
-          return muxJson({ success: false, error: 'هذا البث المباشر متاح للمشتركين في الكورس فقط.' }, 403);
+        if (!Array.isArray(enrolled) || !enrolled.some((id) => String(id) === courseId)) {
+          return muxJson({ success: false, error: 'هذا البث متاح للطلاب المشتركين في الكورس فقط.' }, 403);
         }
       }
 
       let isApprovedStudentSpeaker = false;
-      if (!staff.isStaff && sessionId) {
-        const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
-        const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
-        const liveSession = liveList.find((s) => s && s.id === sessionId);
-        if (liveSession && Array.isArray(liveSession.approvedSpeakerIds)) {
+      if (!staff.isStaff && liveSession && Array.isArray(liveSession.approvedSpeakerIds)) {
           const callerNormId = String(sessionCheck.normUser?.id || auth.user.id);
           isApprovedStudentSpeaker = liveSession.approvedSpeakerIds.some(
             (sid) => String(sid) === String(auth.user.id) || String(sid) === callerNormId
           );
-        }
       }
 
       const acc1 = resolveAgoraAccount(1);
@@ -1427,7 +1434,16 @@ export const onRequest = async (context) => {
         await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
       );
       const all = await loadLiveSessionsStore();
-      const filtered = courseId ? all.filter((s) => s && s.courseId === courseId) : all;
+      let filtered = courseId ? all.filter((s) => s && String(s.courseId) === courseId) : all;
+      if (!staff.isStaff) {
+        const enrolled = Array.isArray(normCaller?.enrolledCourseIds) ? normCaller.enrolledCourseIds.map(String) : [];
+        filtered = filtered.filter((s) => enrolled.includes(String(s.courseId || '')));
+        if (!filtered.length) return muxJson({ success: true, sessions: [] });
+        const courseIds = Array.from(new Set(filtered.map((s) => String(s.courseId || ''))));
+        const courseRows = await serverSupabase.from('courses').select('id,catalog_data').in('id', courseIds);
+        const liveIds = new Set((courseRows.data || []).filter((row) => row.catalog_data?.deliveryMode === 'live').map((row) => String(row.id)));
+        filtered = filtered.filter((s) => liveIds.has(String(s.courseId || '')));
+      }
       const sessions = filtered.map((s) => sanitizeLiveSessionForCaller(s, user.id, normCaller?.id, staff.isStaff));
       return muxJson({ success: true, sessions });
     } catch (err) {
@@ -1631,6 +1647,12 @@ export const onRequest = async (context) => {
         if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
         const status = body?.status;
         if (!['scheduled', 'live', 'ended'].includes(status)) return muxJson({ success: false, error: 'حالة غير صالحة.' }, 400);
+        if (status === 'live') {
+          const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
+          if (!courseRes.data || courseRes.data.catalog_data?.deliveryMode !== 'live') {
+            return muxJson({ success: false, error: 'لا يمكن بدء بث لحصة غير مرتبطة بكورس مباشر.' }, 403);
+          }
+        }
         sessions[idx] = {
           ...session,
           status,
@@ -1638,6 +1660,49 @@ export const onRequest = async (context) => {
           updatedAt: new Date().toISOString(),
         };
         await saveLiveSessionsStore(sessions);
+        if (status === 'live' && session.status !== 'live') {
+          try {
+            const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
+            const courseData = courseRes.data?.catalog_data || {};
+            const studentsRes = await serverSupabase.from('platform_users')
+              .select('id,auth_uid,role,status,enrolled_course_ids,profile_data')
+              .eq('role', 'student');
+            const recipientUserIds = Array.from(new Set((studentsRes.data || [])
+              .filter((row) => row.status !== 'rejected')
+              .filter((row) => {
+                const enrolled = Array.isArray(row.enrolled_course_ids)
+                  ? row.enrolled_course_ids
+                  : (Array.isArray(row.profile_data?.enrolledCourseIds) ? row.profile_data.enrolledCourseIds : []);
+                return enrolled.some((courseId) => String(courseId) === String(session.courseId));
+              })
+              .flatMap((row) => [row.id, row.auth_uid].filter(Boolean).map(String))));
+            if (recipientUserIds.length) {
+              const notificationRes = await serverSupabase.from('platform_store').select('data').eq('key', 'notifications').maybeSingle();
+              const existingNotifications = Array.isArray(notificationRes.data?.data) ? notificationRes.data.data : [];
+              const notification = {
+                id: `live-start-${session.id}-${Date.now()}`,
+                title: `بدأت الحصة المباشرة: ${session.title}`,
+                message: `بدأ بث حصة ${session.title} في كورس ${session.courseTitle || courseData.title || ''}. افتح الكورس للانضمام الآن.`,
+                senderName: session.teacherName || 'المعلمة',
+                timestamp: new Date().toISOString(),
+                priority: 'urgent',
+                target: 'course',
+                courseId: session.courseId,
+                liveSessionId: session.id,
+                recipientUserIds,
+                readByUserIds: [],
+                read: false,
+              };
+              await serverSupabase.from('platform_store').upsert({
+                key: 'notifications',
+                data: [notification, ...existingNotifications].slice(0, 500),
+                updated_at: new Date().toISOString(),
+              }, { onConflict: 'key' });
+            }
+          } catch (notificationError) {
+            console.warn('Could not persist course-specific live notification:', notificationError);
+          }
+        }
         return muxJson({ success: true, session: sessions[idx] });
       }
 
@@ -1651,11 +1716,14 @@ export const onRequest = async (context) => {
       }
 
       if (actionName === 'book') {
-        if (!staff.isStaff && session.courseId) {
-          const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
-          const isFreeCourse = courseRes.data && Number(courseRes.data.catalog_data?.price || 0) === 0;
+        if (!session.courseId) return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس.' }, 400);
+        const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
+        if (!courseRes.data || courseRes.data.catalog_data?.deliveryMode !== 'live') {
+          return muxJson({ success: false, error: 'الحجز متاح لحصص الكورسات المباشرة فقط.' }, 403);
+        }
+        if (!staff.isStaff) {
           const enrolled = normCaller?.enrolledCourseIds || [];
-          if (!isFreeCourse && (!Array.isArray(enrolled) || !enrolled.includes(session.courseId))) {
+          if (!Array.isArray(enrolled) || !enrolled.some((courseId) => String(courseId) === String(session.courseId))) {
             return muxJson({ success: false, error: 'الحجز متاح للمشتركين في هذا الكورس فقط.' }, 403);
           }
         }

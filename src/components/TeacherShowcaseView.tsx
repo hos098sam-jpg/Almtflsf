@@ -42,7 +42,7 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
   onSelectTeacher,
   onDeleteTeacher,
 }) => {
-  const [selectedType, setSelectedType] = useState<'all' | 'integrated' | 'exams_only'>('all');
+  const [selectedType, setSelectedType] = useState<'all' | 'recorded' | 'live'>('all');
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
@@ -58,10 +58,8 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
 
   // Filter by type
   const filteredCourses = teacherCourses.filter((course) => {
-    const isCourseIntegrated =
-      course.courseType === 'integrated' || (course.lessons && course.lessons.length > 0);
-    if (selectedType === 'integrated') return isCourseIntegrated;
-    if (selectedType === 'exams_only') return !isCourseIntegrated;
+    if (selectedType === 'live') return course.deliveryMode === 'live';
+    if (selectedType === 'recorded') return course.deliveryMode !== 'live';
     return true;
   });
 
@@ -338,27 +336,27 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSelectedType('integrated')}
+              onClick={() => setSelectedType('recorded')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                selectedType === 'integrated'
+                selectedType === 'recorded'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Video className="w-3 h-3" />
-              <span>كورسات متكاملة</span>
+              <span>كورسات مسجلة</span>
             </button>
             <button
               type="button"
-              onClick={() => setSelectedType('exams_only')}
+              onClick={() => setSelectedType('live')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                selectedType === 'exams_only'
+                selectedType === 'live'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <HelpCircle className="w-3 h-3" />
-              <span>بنوك امتحانات</span>
+              <span>كورسات مباشرة</span>
             </button>
           </div>
         </div>
@@ -367,9 +365,7 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
         {filteredCourses.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredCourses.map((course) => {
-              const isCourseIntegrated =
-                course.courseType === 'integrated' ||
-                (course.lessons && course.lessons.length > 0);
+              const isLiveCourse = course.deliveryMode === 'live';
               const lessonsCount = course.lessons?.length || 0;
               const videosCount =
                 course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
@@ -420,10 +416,10 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                         )}
                         <span
                           className={`text-[9px] font-black px-2.5 py-0.5 rounded-full text-white ${
-                            isCourseIntegrated ? 'bg-purple-600/90' : 'bg-emerald-600/90'
+                            isLiveCourse ? 'bg-rose-600/90' : 'bg-purple-600/90'
                           }`}
                         >
-                          {isCourseIntegrated ? 'شرح متكامل (دروس + فيديوهات + PDF)' : 'بنك امتحانات'}
+                          {isLiveCourse ? 'كورس مباشر (Agora)' : 'كورس مسجل'}
                         </span>
                       </div>
 
@@ -492,7 +488,7 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                       )}
 
                       {/* Integrated stats indicators */}
-                      {isCourseIntegrated && (
+                      {!isLiveCourse && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 flex items-center gap-1">
                             <Layers className="w-3 h-3" />

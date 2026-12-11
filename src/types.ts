@@ -261,6 +261,7 @@ export interface CourseAccessCode {
 }
 
 export type CourseType = 'integrated' | 'exams_only' | 'revision';
+export type CourseDeliveryMode = 'recorded' | 'live';
 
 export interface LessonVideo {
   vcdnHlsUrl?: string;
@@ -335,6 +336,8 @@ export interface Course {
   accessCode?: string;
   id: string;
   title: string; // اسم الكورس
+  /** New courses are either recorded or live; missing values are treated as legacy recorded courses. */
+  deliveryMode?: CourseDeliveryMode;
   courseType?: CourseType; // نوع الكورس: شرح متكامل / امتحانات فقط / مراجعة
   schoolYear: string; // السنة الدراسية
   division?: 'شعبة علمي علوم' | 'شعبة علمي رياضة' | 'شعبة أدبي' | 'عام لجميع الشعب' | string; // الشعبة
@@ -564,7 +567,12 @@ export interface PlatformNotification {
   senderName: string;
   timestamp: string;
   priority?: 'normal' | 'urgent';
-  target?: 'all' | 'students' | 'parents';
+  target?: 'all' | 'students' | 'parents' | 'course';
+  recipientUserIds?: string[];
+  courseId?: string;
+  liveSessionId?: string;
+  readByUserIds?: string[];
+  dismissedByUserIds?: string[];
   read?: boolean;
 }
 

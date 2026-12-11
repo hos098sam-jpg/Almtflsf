@@ -14,7 +14,7 @@ import {
   Layers,
   GraduationCap
 } from 'lucide-react';
-import { Course, CourseType, SchoolYearGrade, User, AppView } from '../types';
+import { Course, CourseDeliveryMode, SchoolYearGrade, User, AppView } from '../types';
 import { compressImageFile } from '../utils/imageUtils';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { saveCourses } from '../data/initialData';
@@ -53,7 +53,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
 
   // Form states
   const [courseTitle, setCourseTitle] = useState(existingCourse?.title || '');
-  const [courseType, setCourseType] = useState<CourseType>(existingCourse?.courseType || 'integrated');
+  const [deliveryMode, setDeliveryMode] = useState<CourseDeliveryMode>(existingCourse?.deliveryMode || 'recorded');
   const [courseYear, setCourseYear] = useState<SchoolYearGrade>(existingCourse?.schoolYear as SchoolYearGrade || 'الصف الأول الثانوي');
   const [courseDivision, setCourseDivision] = useState<string>(existingCourse?.division || teacherSpecialty || 'عام لجميع الشعب');
   const [coursePrice, setCoursePrice] = useState<number>(existingCourse?.price || 0);
@@ -119,6 +119,10 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
       showToast('يرجى إدخال اسم الكورس', 'error');
       return;
     }
+    if (deliveryMode === 'live' && existingCourse && ((existingCourse.lessons || []).length || (existingCourse.exams || []).length)) {
+      showToast('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر. أنشئي كورساً مباشراً منفصلاً.', 'error');
+      return;
+    }
 
     const effectiveDivision = teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب'
       ? teacherSpecialty
@@ -131,7 +135,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           ? {
               ...c,
               title: courseTitle.trim(),
-              courseType,
+              deliveryMode,
               schoolYear: courseYear,
               division: effectiveDivision,
               price: Number(coursePrice) || 0,
@@ -152,7 +156,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
       const newCourse: Course = {
         id: `course_${Date.now()}`,
         title: courseTitle.trim(),
-        courseType,
+        deliveryMode,
         schoolYear: courseYear,
         division: effectiveDivision,
         price: Number(coursePrice) || 0,
@@ -177,10 +181,8 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
       const updated = [newCourse, ...allCourses];
       onUpdateCourses(updated);
       saveCourses(updated);
-      showToast('تم إنشاء الكورس بنجاح! سيتم نقلك لإدارة الدروس 🚀');
-      setTimeout(() => {
-        setManagingLessonsCourse(newCourse);
-      }, 700);
+      showToast(deliveryMode === 'live' ? 'تم إنشاء الكورس المباشر. أضيفي جدول الحصص من مركز البث المباشر.' : 'تم إنشاء الكورس المسجل بنجاح!');
+      if (deliveryMode === 'recorded') setTimeout(() => setManagingLessonsCourse(newCourse), 700);
     }
   };
 
@@ -284,12 +286,12 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                 نوع المحتوى
               </label>
               <select
-                value={courseType}
-                onChange={(e) => setCourseType(e.target.value as CourseType)}
+                value={deliveryMode}
+                onChange={(e) => setDeliveryMode(e.target.value as CourseDeliveryMode)}
                 className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-indigo-500 text-right"
               >
-                <option value="integrated">كورس متكامل (فيديوهات + ملازم PDF + امتحانات)</option>
-                <option value="exams_only">امتحانات ومراجعات فقط</option>
+                <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
+                <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
               </select>
             </div>
 

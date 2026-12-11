@@ -12,7 +12,7 @@ import {
   Cloud,
   Trash2,
 } from 'lucide-react';
-import { PlatformNotification } from '../types';
+import { PlatformNotification, User } from '../types';
 import {
   getSavedNotifications,
   saveNotifications,
@@ -22,12 +22,14 @@ import {
 } from '../utils/notifications';
 
 interface NotificationBellProps {
+  currentUser: User | null;
   onNavigateToForum?: () => void;
   onNavigateToNotifications?: () => void;
   isActive?: boolean;
 }
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({
+  currentUser,
   onNavigateToForum,
   onNavigateToNotifications,
   isActive = false,
@@ -85,23 +87,45 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     };
   }, [isOpen]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const myIds = new Set([currentUser?.id, currentUser?.uid].filter(Boolean).map(String));
+  const visibleNotifications = notifications.filter((n) =>
+    !(n.dismissedByUserIds || []).some((id) => myIds.has(String(id))) &&
+    (!Array.isArray(n.recipientUserIds) || n.recipientUserIds.some((id) => myIds.has(String(id))))
+  );
+  const isReadByMe = (n: PlatformNotification) => Array.isArray(n.recipientUserIds) && n.recipientUserIds.length > 0 ? Boolean(n.readByUserIds?.some((id) => myIds.has(String(id)))) : Boolean(n.read);
+  const unreadCount = visibleNotifications.filter((n) => !isReadByMe(n)).length;
 
   const handleMarkAllAsRead = () => {
-    const updated = notifications.map((n) => ({ ...n, read: true }));
+    const readerId = currentUser?.id || currentUser?.uid;
+    const updated = notifications.map((n) => Array.isArray(n.recipientUserIds) ? { ...n, readByUserIds: Array.from(new Set([...(n.readByUserIds || []), ...(readerId ? [String(readerId)] : [])])) } : { ...n, read: true });
     setNotifications(updated);
     saveNotifications(updated);
   };
 
   const handleToggleRead = (id: string) => {
-    const updated = notifications.map((n) => (n.id === id ? { ...n, read: !n.read } : n));
+    const updated = notifications.map((n) => {
+      if (n.id !== id) return n;
+      if (Array.isArray(n.recipientUserIds)) {
+        const readerId = currentUser?.id || currentUser?.uid;
+        if (!readerId) return n;
+        const readBy = new Set((n.readByUserIds || []).map(String));
+        if (isReadByMe(n)) readBy.delete(String(readerId)); else readBy.add(String(readerId));
+        return { ...n, readByUserIds: Array.from(readBy) };
+      }
+      return { ...n, read: !isReadByMe(n) };
+    });
     setNotifications(updated);
     saveNotifications(updated);
   };
 
   const handleDeleteItem = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    deleteNotification(id);
+    const target = notifications.find((n) => n.id === id);
+    const readerId = currentUser?.id || currentUser?.uid;
+    if (target && currentUser?.role !== 'admin' && readerId) {
+      const updated = notifications.map((n) => n.id === id ? { ...n, dismissedByUserIds: Array.from(new Set([...(n.dismissedByUserIds || []), ...Array.from(myIds)])) } : n);
+      setNotifications(updated); saveNotifications(updated);
+    } else deleteNotification(id);
   };
 
   const handleToggleSound = () => {
@@ -276,18 +300,18 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 
           {/* Notifications List */}
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 p-1">
-            {notifications.length === 0 ? (
+            {visibleNotifications.length === 0 ? (
               <div className="p-8 text-center text-slate-400 space-y-2">
                 <Bell className="w-8 h-8 mx-auto opacity-30" />
                 <p className="text-xs font-medium">لا توجد إشعارات حالياً</p>
               </div>
             ) : (
-              notifications.map((n) => (
+              visibleNotifications.map((n) => (
                 <div
                   key={n.id}
                   onClick={() => handleToggleRead(n.id)}
                   className={`p-3 rounded-xl cursor-pointer transition-colors relative group ${
-                    !n.read
+                    !isReadByMe(n)
                       ? 'bg-amber-50/60 dark:bg-amber-950/30 hover:bg-amber-100/60'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}
@@ -296,7 +320,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                     <div className="flex items-center gap-1.5 flex-1 min-w-0">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          !n.read ? 'bg-amber-500 ring-2 ring-amber-200 dark:ring-amber-900' : 'bg-transparent'
+                          !isReadByMe(n) ? 'bg-amber-500 ring-2 ring-amber-200 dark:ring-amber-900' : 'bg-transparent'
                         }`}
                       />
                       <span className="text-xs font-black text-slate-900 dark:text-white leading-snug truncate">

@@ -77,7 +77,7 @@ import {
 import {
   User,
   Course,
-  CourseType,
+  CourseDeliveryMode,
   CourseExam,
   PlatformSettings,
   ExamQuestion,
@@ -508,7 +508,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newCourseCover, setNewCourseCover] = useState('https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?q=80&w=800&auto=format&fit=crop');
   const [newCourseDesc, setNewCourseDesc] = useState('');
   const [newCourseInstructor, setNewCourseInstructor] = useState('إدارة المنصة');
-  const [newCourseType, setNewCourseType] = useState<CourseType>('integrated');
+  const [newDeliveryMode, setNewDeliveryMode] = useState<CourseDeliveryMode>('recorded');
   const [managingLessonsCourse, setManagingLessonsCourse] = useState<Course | null>(null);
 
   // --- Manual Exam Creation State ---
@@ -569,7 +569,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editingCourseAdmin, setEditingCourseAdmin] = useState<Course | null>(null);
   const [isEditCourseModalOpen, setIsEditCourseModalOpen] = useState(false);
   const [editCourseTitle, setEditCourseTitle] = useState('');
-  const [editCourseType, setEditCourseType] = useState<CourseType>('integrated');
+  const [editDeliveryMode, setEditDeliveryMode] = useState<CourseDeliveryMode>('recorded');
   const [editCoursePrice, setEditCoursePrice] = useState(0);
   const [editCourseDesc, setEditCourseDesc] = useState('');
   const [editCourseSchoolYear, setEditCourseSchoolYear] = useState('الصف الأول الثانوي');
@@ -774,7 +774,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleOpenEditCourseAdmin = (course: Course) => {
     setEditingCourseAdmin(course);
     setEditCourseTitle(course.title || '');
-    setEditCourseType(course.courseType || 'integrated');
+    setEditDeliveryMode(course.deliveryMode || 'recorded');
     setEditCoursePrice(course.price ?? 0);
     setEditCoursePaymentPhone(course.paymentPhone || '');
     setEditCoursePaymentQrCode(course.paymentQrCode || '');
@@ -789,6 +789,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveEditCourseAdmin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCourseAdmin) return;
+    if (editDeliveryMode === 'live' && ((editingCourseAdmin.lessons || []).length || (editingCourseAdmin.exams || []).length)) {
+      showFeedback('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر؛ أنشئي كورساً مباشراً مستقلاً.', 'error');
+      return;
+    }
     if (!editCourseTitle.trim()) {
       showFeedback('يرجى إدخال اسم الكورس', 'error');
       return;
@@ -806,7 +810,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return {
         ...c,
         title: editCourseTitle.trim(),
-        courseType: editCourseType,
+        deliveryMode: editDeliveryMode,
         price: newNumericPrice,
         originalPrice: keepDiscount ? c.originalPrice : undefined,
         discountPercentage: keepDiscount ? recalcPercent : undefined,
@@ -1062,7 +1066,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       instructor: 'أ/ سوزان كريم فهمي',
       instructorId: 'teacher-1791139743075',
       teacherName: 'أ/ سوزان كريم فهمي',
-      courseType: newCourseType,
+      deliveryMode: newDeliveryMode,
       isLocked: true, // المغلق افتراضياً ويتطلب كود
       isPublished: true,
       createdAt: new Date().toISOString().split('T')[0],
@@ -2483,7 +2487,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-100">
-                            {course.courseType === 'exams_only' ? 'بنك امتحانات فقط' : 'شرح متكامل (دروس + وسائط)'}
+                            {course.deliveryMode === 'live' ? 'كورس مباشر (Agora)' : 'كورس مسجل'}
                           </span>
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
                             {course.lessons?.length || 0} دروس
@@ -2504,13 +2508,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       {/* Course Card Actions: Manage Lessons, Apply Discount, Edit, Exam, Delete */}
                       <div className="pt-3 border-t border-slate-100 space-y-2">
-                        <button
+                        {course.deliveryMode !== 'live' && <button
                           onClick={() => setManagingLessonsCourse(course)}
                           className="w-full py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" />
                           <span>إدارة الدروس والفيديوهات والـ PDF 🎥</span>
                         </button>
+                        }
 
                         {/* Button to apply or edit course discount after adding the course */}
                         <div className="flex items-center gap-1.5">
@@ -2775,13 +2780,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">نوع الكورس الأكاديمي *:</label>
                     <select
-                      value={newCourseType}
-                      onChange={(e) => setNewCourseType(e.target.value as CourseType)}
+                      value={newDeliveryMode}
+                      onChange={(e) => setNewDeliveryMode(e.target.value as CourseDeliveryMode)}
                       className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-black text-indigo-700"
                     >
-                      <option value="integrated">كورس متكامل (شرح + دروس + فيديوهات لا نهائية + PDF + امتحانات) 🎥📄📝</option>
-                      <option value="exams_only">كورس بنك امتحانات فقط (امتحانات تسلسلية مشروطة) 📝</option>
-                      <option value="revision">كورس مراجعات نهائية مكثفة ⚡</option>
+                      <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
+                      <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
                     </select>
                   </div>
 
@@ -3016,13 +3020,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">نوع الكورس الأكاديمي *:</label>
                     <select
-                      value={editCourseType}
-                      onChange={(e) => setEditCourseType(e.target.value as CourseType)}
+                      value={editDeliveryMode}
+                      onChange={(e) => setEditDeliveryMode(e.target.value as CourseDeliveryMode)}
                       className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-black text-indigo-700"
                     >
-                      <option value="integrated">كورس متكامل (شرح + دروس + فيديوهات لا نهائية + PDF + امتحانات) 🎥📄📝</option>
-                      <option value="exams_only">كورس بنك امتحانات فقط (امتحانات تسلسلية مشروطة) 📝</option>
-                      <option value="revision">كورس مراجعات نهائية مكثفة ⚡</option>
+                      <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
+                      <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
                     </select>
                   </div>
 

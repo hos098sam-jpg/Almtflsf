@@ -92,7 +92,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
           <p className="max-w-2xl text-xs leading-relaxed text-neutral-300 sm:text-sm">
             {selectedYear === 'my_grade'
               ? `يتم الآن عرض الكورسات والامتحانات المقررة لصفك الدراسي (${currentUser.schoolYear}).`
-              : 'تصفح كافة الكورسات المتكاملة وبنوك الامتحانات المتاحة على منصة المتفلسفة التعليمية.'}
+              : 'تصفح الكورسات المسجلة والكورسات المباشرة المتاحة على منصة المتفلسفة التعليمية.'}
           </p>
         </div>
       )}
@@ -167,11 +167,11 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     <div className="grid grid-cols-3 gap-2 pt-1">
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <Video className="h-3.5 w-3.5 text-[#E31B23] shrink-0" />
-                        <span className="truncate">{videosCount > 0 ? `${videosCount} فيديو` : `${lessonsCount} حصة`}</span>
+                        <span className="truncate">{course.deliveryMode === 'live' ? 'حصص مباشرة' : videosCount > 0 ? `${videosCount} فيديو` : `${lessonsCount} درس`}</span>
                       </div>
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <FileText className="h-3.5 w-3.5 text-[#1769D2] shrink-0" />
-                        <span className="truncate">{pdfsCount > 0 ? `${pdfsCount} مذكرة` : 'مذكرة PDF'}</span>
+                        <span className="truncate">{course.deliveryMode === 'live' ? 'جدول حصص' : pdfsCount > 0 ? `${pdfsCount} مذكرة` : 'مذكرة PDF'}</span>
                       </div>
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <ClipboardCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />

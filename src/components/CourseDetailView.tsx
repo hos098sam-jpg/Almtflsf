@@ -1053,7 +1053,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     (course.exams?.length || 0) +
     (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
 
-  const isCourseIntegrated = course.courseType === 'integrated' || hasLessons;
+  const isLiveCourse = course.deliveryMode === 'live';
+  const isCourseIntegrated = !isLiveCourse && (course.courseType === 'integrated' || hasLessons);
 
   // Calculate Course Total Progress
   let totalCourseSteps = 0;
@@ -2132,15 +2133,18 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             ) : null}
           </div>
 
-          {/* LIVE SESSIONS FOR THIS COURSE */}
-          <LiveSessionsHub
-            mode={isAdminOrTeacher ? 'teacher' : 'student'}
-            currentUser={currentUser}
-            courses={[course]}
-            filterCourseId={course.id}
-            onRequireAuth={onOpenAuth}
-            compact
-          />
+          {/* Live courses use the Agora schedule only; recorded courses never show the live hub. */}
+          {isLiveCourse ? (
+            <LiveSessionsHub
+              mode={isAdminOrTeacher ? 'teacher' : 'student'}
+              currentUser={currentUser}
+              courses={[course]}
+              filterCourseId={course.id}
+              onRequireAuth={onOpenAuth}
+              compact
+            />
+          ) : (
+          <>
 
           {/* VIEW 1: INTEGRATED LESSONS VIEW */}
           {hasLessons && (
@@ -3005,6 +3009,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
         </div>
       )}

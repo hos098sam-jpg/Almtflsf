@@ -189,6 +189,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {currentUser ? (
             <>
               <NotificationBell
+                currentUser={currentUser}
                 onNavigateToForum={() => navigateAndClose('forum')}
                 onNavigateToNotifications={() => navigateAndClose('notifications')}
                 isActive={currentView === 'notifications'}
@@ -337,6 +338,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2 lg:hidden">
           {currentUser && (
             <NotificationBell
+              currentUser={currentUser}
               onNavigateToForum={() => navigateAndClose('forum')}
               onNavigateToNotifications={() => navigateAndClose('notifications')}
               isActive={currentView === 'notifications'}

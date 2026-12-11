@@ -13313,48 +13313,42 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
     const uid = String(u?.uid || u?.id || `guest_${Date.now()}`);
     const isTeacher = u?.role === "teacher" || u?.role === "admin" || u?.role === "assistant" || u?.admin === true;
 
-    if (!isTeacher && courseId) {
-      const diskCourses = readDiskCourses();
-      const targetCourse = diskCourses.find((c: any) => c.id === courseId);
-      const isFreeCourse = targetCourse && Number(targetCourse.price || 0) === 0;
-
-      let enrolled = Array.isArray(u.enrolledCourseIds) && u.enrolledCourseIds.includes(courseId);
-      if (!enrolled && !isFreeCourse) {
-        const lookupKey = String(u.email || u.phone_number || u.uid || "").trim();
-        const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
-        if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(courseId)) {
-          enrolled = true;
-        }
-        if (!enrolled) {
-          const diskUsers = readDiskUsers();
-          const matched = diskUsers.find(
-            (item: any) =>
-              (u.uid && (item.id === u.uid || item.auth_uid === u.uid)) ||
-              (u.email && String(item.email || "").toLowerCase() === String(u.email).toLowerCase()) ||
-              (u.phone_number && matchesPhone(u.phone_number, item.phone))
-          );
-          if (matched && Array.isArray(matched.enrolledCourseIds) && matched.enrolledCourseIds.includes(courseId)) {
-            enrolled = true;
-          }
-        }
-      }
-
-      if (!enrolled && !isFreeCourse) {
-        return res.status(403).json({ success: false, error: "هذا البث المباشر متاح للمشتركين في الكورس فقط." });
+    if (!courseId || !sessionId) {
+      return res.status(400).json({ success: false, error: 'معرّف الحصة والكورس مطلوبان.' });
+    }
+    const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
+    const matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId);
+    if (!matchedSession || String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
+      return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+    }
+    if (!isTeacher && matchedSession.status !== 'live') {
+      return res.status(403).json({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' });
+    }
+    const targetCourse = readDiskCourses().find((c: any) => String(c.id) === courseId);
+    if (!targetCourse || targetCourse.deliveryMode !== 'live') {
+      return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
+    }
+    if (!isTeacher) {
+      const lookupKey = String(u.email || u.phone_number || u.uid || '').trim();
+      const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
+      const diskUsers = readDiskUsers();
+      const matchedUser = diskUsers.find((item: any) =>
+        (u.uid && (item.id === u.uid || item.auth_uid === u.uid)) ||
+        (u.email && String(item.email || '').toLowerCase() === String(u.email).toLowerCase()) ||
+        (u.phone_number && matchesPhone(u.phone_number, item.phone))
+      );
+      const enrolledIds = [u.enrolledCourseIds, fullUser?.enrolledCourseIds, matchedUser?.enrolledCourseIds]
+        .filter(Array.isArray).flat();
+      if (!enrolledIds.some((id: any) => String(id) === courseId)) {
+        return res.status(403).json({ success: false, error: 'هذا البث متاح للطلاب المشتركين في الكورس فقط.' });
       }
     }
 
     let isApprovedSpeaker = false;
-    if (!isTeacher && sessionId) {
-      try {
-        const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
-        const matchedSession = allSessions.find((s: any) => s.id === sessionId);
-        if (matchedSession && Array.isArray(matchedSession.approvedSpeakerIds)) {
-          isApprovedSpeaker = matchedSession.approvedSpeakerIds.some(
-            (spId: any) => String(spId) === uid || (u?.id && String(spId) === String(u.id))
-          );
-        }
-      } catch {}
+    if (!isTeacher && Array.isArray(matchedSession.approvedSpeakerIds)) {
+      isApprovedSpeaker = matchedSession.approvedSpeakerIds.some(
+        (spId: any) => String(spId) === uid || (u?.id && String(spId) === String(u.id))
+      );
     }
 
     const role = isTeacher || isApprovedSpeaker ? "publisher" : "subscriber";

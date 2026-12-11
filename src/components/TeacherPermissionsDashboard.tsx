@@ -31,7 +31,7 @@ import type {
   AppView,
   AssistantSpecialty,
   Course,
-  CourseType,
+  CourseDeliveryMode,
   SchoolYearGrade,
   EssayGradingResult,
   LessonQAItem,
@@ -162,7 +162,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const teacherSpecialty = currentTeacher.specialty || 'عام لجميع الشعب';
 
   const [courseTitle, setCourseTitle] = useState('');
-  const [courseType, setCourseType] = useState<CourseType>('integrated');
+  const [deliveryMode, setDeliveryMode] = useState<CourseDeliveryMode>('recorded');
   const [courseYear, setCourseYear] = useState<SchoolYearGrade>('الصف الأول الثانوي');
   const [courseDivision, setCourseDivision] = useState<string>(teacherSpecialty);
   const [coursePrice, setCoursePrice] = useState<number>(0);
@@ -275,7 +275,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const handleOpenAddCourse = () => {
     setEditingCourse(null);
     setCourseTitle('');
-    setCourseType('integrated');
+    setDeliveryMode('recorded');
     setCourseYear('الصف الأول الثانوي');
     setCourseDivision(teacherSpecialty);
     setCoursePrice(0);
@@ -289,7 +289,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const handleOpenEditCourse = (course: Course) => {
     setEditingCourse(course);
     setCourseTitle(course.title || '');
-    setCourseType(course.courseType || 'integrated');
+    setDeliveryMode(course.deliveryMode || 'recorded');
     setCourseYear((course.schoolYear || 'الصف الأول الثانوي') as SchoolYearGrade);
     setCourseDivision(course.division || teacherSpecialty || 'عام لجميع الشعب');
     setCoursePrice(course.price ?? 0);
@@ -304,6 +304,10 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       showToast('يرجى إدخال اسم الكورس', 'error');
       return;
     }
+    if (deliveryMode === 'live' && editingCourse && ((editingCourse.lessons || []).length || (editingCourse.exams || []).length)) {
+      showToast('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر؛ أنشئي كورساً مباشراً مستقلاً حتى لا يختلط المحتوى.', 'error');
+      return;
+    }
 
     const effectiveDivision =
       teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب'
@@ -316,7 +320,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           ? {
               ...c,
               title: courseTitle.trim(),
-              courseType,
+              deliveryMode,
               schoolYear: courseYear,
               division: effectiveDivision,
               price: Number(coursePrice) || 0,
@@ -335,7 +339,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const newCourse: Course = {
         id: `course-teacher-${Date.now()}`,
         title: courseTitle.trim(),
-        courseType,
+        deliveryMode,
         schoolYear: courseYear,
         division: effectiveDivision,
         price: Number(coursePrice) || 0,
@@ -358,7 +362,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const updated = [newCourse, ...allCourses];
       onUpdateCourses?.(updated);
       saveCourses(updated);
-      showToast('تم إنشاء الكورس بنجاح وسيظهر للطلاب فوراً ✅');
+      showToast(deliveryMode === 'live' ? 'تم إنشاء الكورس المباشر. أضيفي مواعيده من مركز البث المباشر.' : 'تم إنشاء الكورس المسجل وسيظهر للطلاب فوراً ✅');
     }
 
     setIsAddCourseModalOpen(false);
@@ -1851,12 +1855,12 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 <div>
                   <label className="block mb-1">نوع الكورس:</label>
                   <select
-                    value={courseType}
-                    onChange={(e) => setCourseType(e.target.value as CourseType)}
+                    value={deliveryMode}
+                    onChange={(e) => setDeliveryMode(e.target.value as CourseDeliveryMode)}
                     className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
                   >
-                    <option value="integrated">كورس متكامل (شرح + مذكرات + امتحانات) 🎥📄</option>
-                    <option value="exams_only">كورس بنك امتحانات فقط 📝</option>
+                    <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
+                    <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
                   </select>
                 </div>
 

@@ -418,7 +418,13 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       const staff = isUserStaff(u);
 
       const all = await loadAllLiveSessions(deps);
-      const filtered = courseId ? all.filter((s) => s.courseId === courseId) : all;
+      const liveCourseIds = new Set(deps.readDiskCourses().filter((c: any) => c.deliveryMode === 'live').map((c: any) => String(c.id)));
+      let filtered = courseId ? all.filter((s) => String(s.courseId) === courseId) : all;
+      filtered = filtered.filter((s) => liveCourseIds.has(String(s.courseId || '')));
+      if (!staff) {
+        const enrolled = Array.isArray(u?.enrolledCourseIds) ? u.enrolledCourseIds.map(String) : [];
+        filtered = filtered.filter((s) => enrolled.includes(String(s.courseId || '')));
+      }
       const output = filtered.map((s) => sanitizeSessionForCaller(s, uid, staff));
 
       return res.json({ success: true, sessions: output });
@@ -438,6 +444,15 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         return res.status(400).json({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' });
       }
 
+      const course = deps.readDiskCourses().find((c: any) => String(c.id) === courseId);
+      if (!course || course.deliveryMode !== 'live') {
+        return res.status(403).json({ success: false, error: 'يمكن جدولة الحصص في كورس مباشر فقط.' });
+      }
+      const isAdmin = u?.role === 'admin' || u?.admin === true;
+      const teacherId = String(u?.uid || u?.id || '');
+      if (!isAdmin && course.instructorId && String(course.instructorId) !== teacherId && course.instructor !== u?.name && course.teacherName !== u?.name) {
+        return res.status(403).json({ success: false, error: 'يمكنك جدولة حصص الكورسات التابعة لك فقط.' });
+      }
       const sessions = await loadAllLiveSessions(deps);
       const existingIdx = body.id ? sessions.findIndex((s) => s.id === String(body.id)) : -1;
       const nowIso = new Date().toISOString();
@@ -529,14 +544,55 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       const idx = sessions.findIndex((s) => s.id === id);
       if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
 
+      const session = sessions[idx];
+      if (status === 'live') {
+        const course = deps.readDiskCourses().find((c: any) => String(c.id) === String(session.courseId));
+        if (!course || course.deliveryMode !== 'live') {
+          return res.status(403).json({ success: false, error: 'لا يمكن بدء بث لحصة غير مرتبطة بكورس مباشر.' });
+        }
+      }
       sessions[idx] = {
-        ...sessions[idx],
+        ...session,
         status,
         ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
         updatedAt: new Date().toISOString(),
       };
       await saveAllLiveSessions(deps, sessions);
       broadcastRoomEvent(id, { type: 'session:status', status });
+      if (status === 'live' && session.status !== 'live') {
+        try {
+          const [diskUsers, cloudUsers, storedNotifications] = await Promise.all([
+            Promise.resolve(deps.readDiskUsers()),
+            deps.fetchCloudDocData('users').catch(() => null),
+            deps.fetchCloudDocData('notifications').catch(() => null),
+          ]);
+          const users = [...(Array.isArray(diskUsers) ? diskUsers : []), ...(Array.isArray(cloudUsers) ? cloudUsers : [])];
+          const recipientUserIds = Array.from(new Set(users
+            .filter((user: any) => user && user.role === 'student' && user.status !== 'rejected')
+            .filter((user: any) => Array.isArray(user.enrolledCourseIds) && user.enrolledCourseIds.some((cid: any) => String(cid) === String(session.courseId)))
+            .flatMap((user: any) => [user.id, user.uid, user.auth_uid].filter(Boolean).map(String))));
+          if (recipientUserIds.length) {
+            const previous = Array.isArray(storedNotifications) ? storedNotifications : [];
+            const notification = {
+              id: `live-start-${session.id}-${Date.now()}`,
+              title: `بدأت الحصة المباشرة: ${session.title}`,
+              message: `بدأ بث حصة ${session.title} في كورس ${session.courseTitle || ''}. افتح الكورس للانضمام الآن.`,
+              senderName: session.teacherName || 'المعلمة',
+              timestamp: new Date().toISOString(),
+              priority: 'urgent',
+              target: 'course',
+              courseId: session.courseId,
+              liveSessionId: session.id,
+              recipientUserIds,
+              readByUserIds: [],
+              read: false,
+            };
+            await deps.syncToCloudRest('notifications', [notification, ...previous].slice(0, 500));
+          }
+        } catch (notificationError) {
+          console.warn('Could not persist course-specific live notification:', notificationError);
+        }
+      }
       return res.json({ success: true, session: sessions[idx] });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'فشل تحديث حالة البث.' });
@@ -586,19 +642,21 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       const session = sessions[idx];
       const staff = isUserStaff(u);
 
-      if (!staff && session.courseId) {
-        const diskCourses = deps.readDiskCourses();
-        const targetCourse = diskCourses.find((c: any) => c.id === session.courseId);
-        const isFreeCourse = targetCourse && Number(targetCourse.price || 0) === 0;
-        let enrolled = Array.isArray(u.enrolledCourseIds) && u.enrolledCourseIds.includes(session.courseId);
-        if (!enrolled && !isFreeCourse) {
+      if (!session.courseId) return res.status(400).json({ success: false, error: 'الحصة غير مرتبطة بكورس.' });
+      const targetCourse = deps.readDiskCourses().find((c: any) => String(c.id) === String(session.courseId));
+      if (!targetCourse || targetCourse.deliveryMode !== 'live') {
+        return res.status(403).json({ success: false, error: 'الحجز متاح لحصص الكورسات المباشرة فقط.' });
+      }
+      if (!staff) {
+        let enrolled = Array.isArray(u.enrolledCourseIds) && u.enrolledCourseIds.some((cid: any) => String(cid) === String(session.courseId));
+        if (!enrolled) {
           const lookupKey = String(u.email || u.phone_number || uid).trim();
           const fullUser = lookupKey ? await deps.findUserByPhoneOrEmail(lookupKey) : null;
-          if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(session.courseId)) {
+          if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.some((cid: any) => String(cid) === String(session.courseId))) {
             enrolled = true;
           }
         }
-        if (!enrolled && !isFreeCourse) {
+        if (!enrolled) {
           return res.status(403).json({ success: false, error: 'الحجز متاح للمشتركين في هذا الكورس فقط.' });
         }
       }
