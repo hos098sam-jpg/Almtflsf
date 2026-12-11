@@ -535,6 +535,7 @@ export default function App() {
   }, []);
 
   const isLoggingOutRef = useRef<boolean>(false);
+  const concurrentLogoutCheckInFlightRef = useRef<boolean>(false);
 
   // Helper to force logout immediately when another device logs into the same student account
   const triggerConcurrentDeviceLogout = (customMessage?: string) => {
@@ -554,12 +555,61 @@ export default function App() {
       }
     } catch {}
 
-    console.warn('🚨 [Single-Device Guard] تم تسجيل الدخول من جهاز آخر — طرد الجلسة القديمة فوراً...');
-    setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
-    // This browser was evicted by a newer login. Clean up locally only;
-    // calling the authoritative logout endpoint here would clear the new
-    // device's active session as well.
-    performLogout('login', { remoteCleanup: false });
+    if (concurrentLogoutCheckInFlightRef.current) return;
+    concurrentLogoutCheckInFlightRef.current = true;
+
+    // A force_logout event can be delayed in transit. Confirm the authoritative
+    // token before evicting this browser; otherwise a delayed event can eject
+    // the newly-established device itself.
+    void (async () => {
+      try {
+        const localSessionId =
+          getSessionToken() ||
+          activeMe.current_session_token ||
+          activeMe.activeSessionId ||
+          '';
+        const authHeaders = await getClientAuthHeaders();
+        if (!authHeaders.Authorization || !localSessionId) return;
+
+        const fp = getStableBrowserFingerprint();
+        const verifyRes = await fetch(
+          `/api/auth/check-session/${encodeURIComponent(activeMe.id)}?phone=${encodeURIComponent(activeMe.phone || '')}&email=${encodeURIComponent(activeMe.email || '')}&sessionId=${encodeURIComponent(localSessionId)}&role=${encodeURIComponent(activeMe.role || '')}&fingerprint=${encodeURIComponent(fp)}`,
+          { headers: authHeaders }
+        ).catch(() => null);
+
+        if (!verifyRes) return;
+
+        const verifyData = await verifyRes.json().catch(() => null);
+        if (verifyRes.ok) {
+          const authoritativeToken = verifyData?.current_session_token || verifyData?.activeSessionId || '';
+          if (authoritativeToken && authoritativeToken === localSessionId && !verifyData?.sessionKilled) {
+            console.warn('[Single-Device Guard] Ignoring stale eviction: this browser owns the active session.');
+            return;
+          }
+          // A successful but incomplete response is not proof that this device
+          // was evicted. Let the normal periodic check try again later.
+          return;
+        }
+
+        const confirmedEviction =
+          verifyRes.status === 401 &&
+          Boolean(
+            verifyData?.forceLogout ||
+              verifyData?.sessionKilled ||
+              verifyData?.code === 'FORCE_LOGOUT'
+          );
+        if (!confirmedEviction) return;
+
+        if (isLoggingOutRef.current || currentUserRef.current?.id !== activeMe.id) return;
+        console.warn('🚨 [Single-Device Guard] تم تأكيد انتهاء الجلسة القديمة — تسجيل خروج هذا الجهاز فقط...');
+        setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
+        // This browser was confirmed as evicted. Clean up locally only;
+        // never call the authoritative logout endpoint from the old device.
+        await performLogout('login', { remoteCleanup: false });
+      } finally {
+        concurrentLogoutCheckInFlightRef.current = false;
+      }
+    })();
   };
 
   const triggerConcurrentLogoutRef = useRef(triggerConcurrentDeviceLogout);
