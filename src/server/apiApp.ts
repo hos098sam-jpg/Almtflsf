@@ -10438,6 +10438,16 @@ app.all("/api/fawaterak/webhook", async (req, res) => {
           invoiceId,
         });
 
+        // The disk-only unlock helper is retained for legacy integrations, but
+        // course access is checked against platform_users. Only sync when this
+        // server has the original invoice record or an already existing account.
+        await persistConfirmedPaymentEnrollment(
+          String(studentId),
+          String(courseId),
+          invoice?.studentPhone || String(payload.studentPhone || payload.data?.customer?.phone || ""),
+          invoice?.studentName || "طالب المنصة"
+        );
+
         if (invoice) {
           invoice.status = "paid";
           invoice.paidAt = new Date().toISOString();
@@ -10600,6 +10610,12 @@ app.all("/api/fawaterak/callback", async (req, res) => {
         amount: invoice.finalAmount,
         invoiceId: String(invoiceId),
       });
+      await persistConfirmedPaymentEnrollment(
+        String(invoice.studentId),
+        String(courseId),
+        invoice.studentPhone || "",
+        invoice.studentName || "طالب المنصة"
+      );
     }
   }
 
@@ -11091,25 +11107,20 @@ async function resolveStudentAccountRecordFromDB(
   const diskUsers = readDiskUsers();
   const cleanPhone = String(studentPhone || "").replace(/\D/g, "");
 
-  let uIdx = diskUsers.findIndex((u: any) => {
+  const matchesIdentity = (u: any) => {
     if (!u) return false;
-    const uPhone = String(u.phone || "").replace(/\D/g, "");
-    return u.id === studentId || (cleanPhone.length >= 10 && uPhone === cleanPhone);
-  });
+    const identifiers = [u.id, u.uid, u.auth_uid, u.authUid].filter(Boolean).map(String);
+    return identifiers.includes(String(studentId)) ||
+      (cleanPhone.length >= 10 && matchesPhone(studentPhone, String(u.phone || u.phone_number || "")));
+  };
+  let uIdx = diskUsers.findIndex(matchesIdentity);
 
-  // Check Supabase Cloud users if not yet on disk
+  // Always merge the authoritative platform_users row, even when an older local row exists.
   let cloudUserFromList: any = null;
-  if (uIdx === -1) {
-    try {
-      const cloudUsers = await fetchPlatformUsersFromCloud();
-      cloudUserFromList = cloudUsers.find(
-        (u: any) =>
-          u &&
-          (u.id === studentId ||
-            (cleanPhone.length >= 10 && String(u.phone || "").replace(/\D/g, "") === cleanPhone))
-      );
-    } catch {}
-  }
+  try {
+    const cloudUsers = await fetchPlatformUsersFromCloud();
+    cloudUserFromList = cloudUsers.find(matchesIdentity) || null;
+  } catch {}
 
   const diskUser = uIdx !== -1 ? diskUsers[uIdx] : null;
   const hasDiskBalance = diskUser && typeof diskUser.walletBalance === "number";
@@ -11138,7 +11149,8 @@ async function resolveStudentAccountRecordFromDB(
   if (uIdx === -1) {
     const newStudentRecord = {
       ...(cloudUserFromList || {}),
-      id: studentId,
+      id: String(cloudUserFromList?.id || studentId),
+      uid: String(cloudUserFromList?.uid || studentId),
       name: cloudUserFromList?.name || studentName || "طالب المنصة",
       phone: cloudUserFromList?.phone || studentPhone || "",
       role: cloudUserFromList?.role || "student",
@@ -11152,8 +11164,12 @@ async function resolveStudentAccountRecordFromDB(
     diskUsers.push(newStudentRecord);
     uIdx = diskUsers.length - 1;
   } else {
-    diskUsers[uIdx].walletBalance = resolvedBalance;
-    diskUsers[uIdx].enrolledCourseIds = mergedEnrolled;
+    diskUsers[uIdx] = {
+      ...(cloudUserFromList || {}),
+      ...diskUsers[uIdx],
+      walletBalance: resolvedBalance,
+      enrolledCourseIds: mergedEnrolled,
+    };
   }
 
   return {
@@ -11163,6 +11179,60 @@ async function resolveStudentAccountRecordFromDB(
     resolvedBalance,
     hasServerBalanceRecord,
   };
+}
+
+async function persistStudentEnrollmentToCloud(diskUsers: any[], studentRecord: any): Promise<void> {
+  const savedToPlatformUsers = await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
+  if (!savedToPlatformUsers) {
+    throw new Error('تعذر حفظ اشتراك الطالب في قاعدة البيانات السحابية. تحقق من إعدادات Supabase وصلاحية الكتابة إلى platform_users.');
+  }
+  writeDiskUsers(diskUsers);
+  // Keep the legacy platform_store snapshot in sync as a secondary source.
+  await syncToCloudRest('users', diskUsers).catch(() => false);
+}
+
+async function persistConfirmedPaymentEnrollment(
+  studentId: string,
+  courseId: string,
+  studentPhone = "",
+  studentName = "طالب المنصة"
+): Promise<void> {
+  const cleanId = String(studentId || "").trim();
+  const cleanCourseId = String(courseId || "").trim();
+  if (!cleanId || !cleanCourseId) throw new Error("بيانات الطالب أو الكورس غير مكتملة.");
+
+  // A gateway callback may grant access only to an account already present in
+  // the platform; never create a new student from callback-provided metadata.
+  const [diskUsers, cloudUsers] = await Promise.all([
+    Promise.resolve(readDiskUsers()),
+    fetchPlatformUsersFromCloud(),
+  ]);
+  const cleanPhone = String(studentPhone || "");
+  const isSameAccount = (user: any) => {
+    if (!user) return false;
+    const ids = [user.id, user.uid, user.auth_uid, user.authUid].filter(Boolean).map(String);
+    return ids.includes(cleanId) || (cleanPhone && matchesPhone(cleanPhone, String(user.phone || user.phone_number || "")));
+  };
+  const matched = [...diskUsers, ...cloudUsers].find(isSameAccount);
+  if (!matched || (matched.role && matched.role !== "student")) {
+    throw new Error("تعذر مطابقة الفاتورة مع حساب طالب موجود في المنصة.");
+  }
+
+  const resolved = await resolveStudentAccountRecordFromDB(
+    cleanId,
+    cleanPhone,
+    matched.name || studentName
+  );
+  const student = resolved.studentRecord;
+  if (!student || (student.role && student.role !== "student")) {
+    throw new Error("تعذر تأكيد حساب الطالب قبل تفعيل الكورس.");
+  }
+  student.enrolledCourseIds = Array.from(
+    new Set([...(Array.isArray(student.enrolledCourseIds) ? student.enrolledCourseIds : []), cleanCourseId])
+  );
+  student.updatedAt = new Date().toISOString();
+  resolved.diskUsers[resolved.uIdx] = student;
+  await persistStudentEnrollmentToCloud(resolved.diskUsers, student);
 }
 
 app.get("/api/courses/:courseId/enrollment-status", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
@@ -11230,8 +11300,28 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
     if (!effectiveStudentId) {
       return res.status(401).json({ error: "يرجى تسجيل الدخول بحساب الطالب أولاً." });
     }
-    if (!isStaffUser(req.user) && req.user?.uid !== effectiveStudentId) {
-      return res.status(403).json({ error: "غير مصرح: لا يمكنك تفعيل اشتراك لحساب مستخدم آخر." });
+    if (!isStaffUser(req.user)) {
+      const authIds = new Set([req.user?.uid, req.user?.id].filter(Boolean).map(String));
+      const allowedIds = new Set(authIds);
+      const authEmail = String(req.user?.email || "").trim().toLowerCase();
+      const authPhone = String(req.user?.phone_number || req.user?.phone || "");
+      if (!allowedIds.has(String(effectiveStudentId))) {
+        const cloudUsers = await fetchPlatformUsersFromCloud().catch(() => []);
+        const candidates = [...readDiskUsers(), ...(Array.isArray(cloudUsers) ? cloudUsers : [])];
+        const ownRecords = candidates.filter((record: any) => {
+          if (!record) return false;
+          const recordIds = [record.id, record.uid, record.auth_uid, record.authUid].filter(Boolean).map(String);
+          return recordIds.some((id) => authIds.has(id)) ||
+            (authEmail && String(record.email || "").trim().toLowerCase() === authEmail) ||
+            (authPhone && matchesPhone(authPhone, String(record.phone || record.phone_number || "")));
+        });
+        ownRecords.forEach((record: any) =>
+          [record.id, record.uid, record.auth_uid, record.authUid].filter(Boolean).forEach((id: any) => allowedIds.add(String(id)))
+        );
+      }
+      if (!allowedIds.has(String(effectiveStudentId))) {
+        return res.status(403).json({ error: "غير مصرح: لا يمكنك تفعيل اشتراك لحساب مستخدم آخر." });
+      }
     }
 
     // 1. Fetch authoritative course price from the server database (Prevents any client-side price manipulation)
@@ -11295,9 +11385,7 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       studentRecord.enrolledCourseIds = nextEnrolled;
       studentRecord.updatedAt = nowIso;
       diskUsers[uIdx] = studentRecord;
-      writeDiskUsers(diskUsers);
-      syncToCloudRest("users", diskUsers).catch(() => {});
-      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
+      await persistStudentEnrollmentToCloud(diskUsers, studentRecord);
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,
@@ -11406,9 +11494,7 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       studentRecord.enrolledCourseIds = nextEnrolled;
       studentRecord.updatedAt = nowIso;
       diskUsers[uIdx] = studentRecord;
-      writeDiskUsers(diskUsers);
-      syncToCloudRest("users", diskUsers).catch(() => {});
-      upsertCloudPlatformUsers([studentRecord]).catch(() => {});
+      await persistStudentEnrollmentToCloud(diskUsers, studentRecord);
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,

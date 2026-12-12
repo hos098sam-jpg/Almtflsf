@@ -392,15 +392,11 @@ export default function App() {
 
   // === CLEAN URL ROUTER: RESOLVE PENDING DEEP LINKS & SYNC HISTORY STATE ===
   useEffect(() => {
-    if (pendingCourseId && courses.length > 0) {
-      const matched = courses.find((c) => matchesUrlId(c.id, pendingCourseId));
-      if (matched) {
-        setSelectedCourse(matched);
-        setPendingCourseId(null);
-      } else if (!isCloudLoading) {
-        setSelectedCourse(null);
-      }
-    }
+    if (!pendingCourseId || isCloudLoading) return;
+    const matched = courses.find((c) => matchesUrlId(c.id, pendingCourseId));
+    if (matched) setSelectedCourse(matched);
+    else setSelectedCourse(null);
+    setPendingCourseId(null);
   }, [courses, pendingCourseId, isCloudLoading]);
 
   useEffect(() => {
