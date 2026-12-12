@@ -961,6 +961,10 @@ export default function App() {
     };
 
     syncFromCloud();
+    const safetyTimer = setTimeout(() => {
+      if (isMounted) setIsCloudLoading(false);
+    }, 1500);
+
     const handleConfigured = () => {
       syncFromCloud();
     };
@@ -968,6 +972,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      clearTimeout(safetyTimer);
       window.removeEventListener('al_motafalsifa_supabase_configured', handleConfigured);
       unsubscribeRealtime();
     };

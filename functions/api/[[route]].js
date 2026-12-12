@@ -2237,10 +2237,33 @@ export const onRequest = async (context) => {
             if (codeRes.data.course_id && codeRes.data.course_id !== '*' && codeRes.data.course_id !== courseId) {
               return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
             }
-            if (!existingRow) {
-              return new Response(JSON.stringify({ error: 'حساب الطالب غير موجود في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
+            let resolvedExistingRow = existingRow;
+            if (!resolvedExistingRow) {
+              const newRowId = effectiveStudentId || user.id;
+              const newRecord = {
+                id: newRowId,
+                auth_uid: user.id,
+                email: user.email || `${newRowId}@al-motafalsifa.edu`,
+                phone: studentPhone || '',
+                name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+                role: 'student',
+                status: 'active',
+                wallet_balance: 0,
+                enrolled_course_ids: [courseId],
+                profile_data: {
+                  id: newRowId,
+                  name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+                  email: user.email || '',
+                  phone: studentPhone || '',
+                  role: 'student',
+                  enrolledCourseIds: [courseId],
+                },
+                updated_at: new Date().toISOString(),
+              };
+              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+              resolvedExistingRow = newRecord;
             }
-            const normUser = normalizePlatformUserRow(existingRow);
+            const normUser = normalizePlatformUserRow(resolvedExistingRow);
             const enrolled = Array.from(new Set([...(normUser.enrolledCourseIds || []), courseId]));
             normUser.enrolledCourseIds = enrolled;
             normUser.updatedAt = new Date().toISOString();
@@ -2252,7 +2275,7 @@ export const onRequest = async (context) => {
               updated_at: new Date().toISOString(),
             }).eq('code', codeRes.data.code);
 
-            const dbRecord = buildPlatformUserDbRecord(normUser, existingRow, isSelf ? user.id : null);
+            const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
             await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
 
             return new Response(JSON.stringify({
@@ -2271,8 +2294,31 @@ export const onRequest = async (context) => {
       }
 
       // Method C: Free course or validated 100% coupon
-      if (!existingRow) {
-        return new Response(JSON.stringify({ error: 'حساب الطالب غير موجود في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
+      let resolvedExistingRow = existingRow;
+      if (!resolvedExistingRow) {
+        const newRowId = effectiveStudentId || user.id;
+        const newRecord = {
+          id: newRowId,
+          auth_uid: user.id,
+          email: user.email || `${newRowId}@al-motafalsifa.edu`,
+          phone: studentPhone || '',
+          name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+          role: 'student',
+          status: 'active',
+          wallet_balance: 0,
+          enrolled_course_ids: [courseId],
+          profile_data: {
+            id: newRowId,
+            name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+            email: user.email || '',
+            phone: studentPhone || '',
+            role: 'student',
+            enrolledCourseIds: [courseId],
+          },
+          updated_at: new Date().toISOString(),
+        };
+        await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+        resolvedExistingRow = newRecord;
       }
 
       const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
@@ -2299,7 +2345,7 @@ export const onRequest = async (context) => {
         }), { status: 403, headers: corsHeaders });
       }
 
-      const studentRecord = normalizePlatformUserRow(existingRow);
+      const studentRecord = normalizePlatformUserRow(resolvedExistingRow);
       const currentEnrolled = studentRecord.enrolledCourseIds || [];
 
       if (currentEnrolled.includes(courseId)) {
@@ -2315,7 +2361,7 @@ export const onRequest = async (context) => {
       studentRecord.enrolledCourseIds = enrolled;
       studentRecord.updatedAt = new Date().toISOString();
 
-      const dbRecord = buildPlatformUserDbRecord(studentRecord, existingRow, isSelf ? user.id : null);
+      const dbRecord = buildPlatformUserDbRecord(studentRecord, resolvedExistingRow, isSelf ? user.id : null);
       const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
