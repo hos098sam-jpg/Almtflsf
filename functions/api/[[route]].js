@@ -633,6 +633,394 @@ export const onRequest = async (context) => {
   const muxJson = (data, status = 200) => new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
+
+  const persistStoreList = async (key, list) => {
+    const result = await serverSupabase.from('platform_store').upsert({
+      key,
+      data: list,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' });
+    if (result.error) throw new Error(result.error.message || `تعذر حفظ ${key}.`);
+  };
+
+  const loadStoreList = async (key) => {
+    const result = await serverSupabase.from('platform_store').select('data').eq('key', key).maybeSingle();
+    if (result.error) throw new Error(result.error.message || `تعذر تحميل ${key}.`);
+    return Array.isArray(result.data?.data) ? result.data.data : [];
+  };
+
+  // Course access cards: these routes are called by TeacherAccessCodesTab.
+  if ((path === '/api/access-codes' && request.method === 'GET') ||
+      (path === '/api/access-codes/save' && request.method === 'POST')) {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!['admin', 'teacher'].includes(authRes.staff.role)) return muxJson({ success: false, error: 'هذه الخدمة للمعلمة أو إدارة المنصة فقط.' }, 403);
+    try {
+      if (request.method === 'GET') {
+        return muxJson({ success: true, codes: await loadStoreList('access_codes') });
+      }
+      const body = await request.json().catch(() => ({}));
+      const codes = body?.codes;
+      if (!Array.isArray(codes) || codes.length > 5000 || codes.some((c) => !c || !String(c.code || '').trim())) {
+        return muxJson({ success: false, error: 'صيغة أكواد الكورسات غير صالحة.' }, 400);
+      }
+      const normalized = codes.map((c) => ({ ...c, code: String(c.code).trim().toUpperCase() }));
+      await persistStoreList('access_codes', normalized);
+      // Keep the normalized table used by card redemption in sync where it exists.
+      if (sbServiceKey) {
+        const rows = normalized.map((c) => ({
+          code: c.code,
+          course_id: c.courseId || '*',
+          is_used: Boolean(c.isUsed),
+          used_by: c.usedByStudentId || null,
+          payload: c,
+          updated_at: new Date().toISOString(),
+        }));
+        const existing = await serverSupabase.from('access_codes').select('code');
+        if (!existing.error && Array.isArray(existing.data)) {
+          const keep = new Set(normalized.map((c) => c.code));
+          for (const row of existing.data) {
+            if (row?.code && !keep.has(String(row.code).toUpperCase())) {
+              await serverSupabase.from('access_codes').delete().eq('code', row.code);
+            }
+          }
+        }
+        if (rows.length) {
+          const saved = await serverSupabase.from('access_codes').upsert(rows, { onConflict: 'code' });
+          // platform_store remains the fallback source if the optional table is not provisioned.
+          if (saved.error) console.warn('[access-codes] optional access_codes table sync failed:', saved.error.message);
+        }
+      }
+      return muxJson({ success: true, codes: normalized });
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر حفظ أكواد الاشتراك.' }, 500);
+    }
+  }
+
+  // Staff coupon administration and the public price-preview validation route.
+  const couponCodeMatch = path.match(/^\/api\/coupons\/([^/]+)(?:\/toggle)?$/);
+  const couponRoute = path === '/api/coupons' || path === '/api/coupons/validate' || Boolean(couponCodeMatch);
+  if (couponRoute) {
+    const isValidation = path === '/api/coupons/validate' && request.method === 'POST';
+    let staff = null;
+    if (!isValidation) {
+      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+      if (!authRes.ok) return authRes.response;
+      staff = authRes.staff;
+      if (!staff.isStaff) return muxJson({ success: false, error: 'هذه الخدمة مخصصة للمعلمين والإدارة فقط.' }, 403);
+    }
+    try {
+      let coupons = await loadStoreList('coupons');
+      if (isValidation) {
+        const body = await request.json().catch(() => ({}));
+        const code = String(body?.code || '').trim().toUpperCase();
+        const courseId = String(body?.courseId || '');
+        const courseRes = courseId
+          ? await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle()
+          : { data: null, error: null };
+        if (courseRes.error) throw new Error(courseRes.error.message);
+        const originalPrice = Number(courseRes.data?.catalog_data?.price);
+        if (!Number.isFinite(originalPrice) || originalPrice < 0) {
+          return muxJson({ valid: false, error: 'تعذر التحقق من سعر الكورس.' }, 400);
+        }
+        const coupon = coupons.find((c) => String(c?.code || '').trim().toUpperCase() === code);
+        const fail = (error) => muxJson({ valid: false, error, originalPrice, discountAmount: 0, finalAmount: originalPrice }, 400);
+        if (!coupon || coupon.isActive === false) return fail('كود الخصم غير صالح أو غير مفعل.');
+        if (coupon.expiresAt && Date.now() > new Date(coupon.expiresAt).getTime()) return fail('انتهت صلاحية كود الخصم.');
+        if (Number(coupon.maxUses) > 0 && Number(coupon.usedCount || 0) >= Number(coupon.maxUses)) return fail('تم الوصول إلى الحد الأقصى لاستخدام هذا الكود.');
+        if (Array.isArray(coupon.courseIds) && coupon.courseIds.length && !coupon.courseIds.includes(courseId) && !coupon.courseIds.includes('*')) return fail('كود الخصم غير مخصص لهذا الكورس.');
+        if (Number(coupon.minCoursePrice) > 0 && originalPrice < Number(coupon.minCoursePrice)) return fail(`الحد الأدنى لسعر الكورس هو ${coupon.minCoursePrice} ج.م.`);
+        const discountAmount = coupon.discountType === 'percentage'
+          ? Math.round(originalPrice * Number(coupon.discountValue || 0) / 100)
+          : Math.min(originalPrice, Number(coupon.discountValue || 0));
+        return muxJson({ valid: true, coupon, originalPrice, authoritativePrice: originalPrice, discountAmount, finalAmount: Math.max(0, originalPrice - discountAmount), isFree100Percent: originalPrice - discountAmount <= 0 });
+      }
+
+      if (path === '/api/coupons' && request.method === 'GET') return muxJson({ success: true, coupons });
+      if (path === '/api/coupons' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const code = String(body?.code || '').trim().toUpperCase();
+        const discountValue = Number(body?.discountValue);
+        if (!code || code.length > 64 || !Number.isFinite(discountValue) || discountValue <= 0 || (body?.discountType === 'percentage' && discountValue > 100)) {
+          return muxJson({ success: false, error: 'يرجى إدخال كود وقيمة خصم صحيحة.' }, 400);
+        }
+        if (coupons.some((c) => String(c?.code || '').toUpperCase() === code)) return muxJson({ success: false, error: 'كود الخصم موجود بالفعل.' }, 409);
+        const coupon = {
+          id: `coupon_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+          code,
+          discountType: body?.discountType === 'fixed' ? 'fixed' : 'percentage',
+          discountValue,
+          maxUses: Number(body?.maxUses) > 0 ? Number(body.maxUses) : undefined,
+          usedCount: 0,
+          courseIds: Array.isArray(body?.courseIds) ? body.courseIds : [],
+          minCoursePrice: Number(body?.minCoursePrice) > 0 ? Number(body.minCoursePrice) : undefined,
+          expiresAt: body?.expiresAt || undefined,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+          note: String(body?.note || '').slice(0, 300),
+        };
+        coupons = [...coupons, coupon];
+        await persistStoreList('coupons', coupons);
+        return muxJson({ success: true, coupon });
+      }
+      if (couponCodeMatch && request.method === 'PATCH' && path.endsWith('/toggle')) {
+        const code = decodeURIComponent(couponCodeMatch[1]).trim().toUpperCase();
+        const coupon = coupons.find((c) => String(c?.code || '').toUpperCase() === code);
+        if (!coupon) return muxJson({ success: false, error: 'كود الخصم غير موجود.' }, 404);
+        coupon.isActive = !coupon.isActive;
+        await persistStoreList('coupons', coupons);
+        return muxJson({ success: true, isActive: coupon.isActive });
+      }
+      if (couponCodeMatch && request.method === 'DELETE' && !path.endsWith('/toggle')) {
+        const code = decodeURIComponent(couponCodeMatch[1]).trim().toUpperCase();
+        coupons = coupons.filter((c) => String(c?.code || '').toUpperCase() !== code);
+        await persistStoreList('coupons', coupons);
+        return muxJson({ success: true });
+      }
+      return muxJson({ success: false, error: 'طريقة الطلب غير مدعومة.' }, 405);
+    } catch (err) {
+      return muxJson({ success: false, error: err?.message || 'تعذر تنفيذ عملية الكوبون.' }, 500);
+    }
+  }
+
+  const isGatewayPath = path.startsWith('/api/gateway/');
+  if (isGatewayPath) {
+    const gatewayConfigResult = await serverSupabase.from('platform_store').select('data').eq('key', 'wallet_gateway_config').maybeSingle();
+    const gatewayConfig = gatewayConfigResult.data?.data && typeof gatewayConfigResult.data.data === 'object' && !Array.isArray(gatewayConfigResult.data.data)
+      ? gatewayConfigResult.data.data
+      : {};
+    const gatewayOrders = await loadStoreList('wallet_gateway_orders').catch(() => []);
+    const gatewayJson = (data, status = 200) => muxJson(data, status);
+    const gatewayAdminAuth = async () => {
+      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+      if (!authRes.ok) return { error: authRes.response };
+      if (!['admin', 'teacher'].includes(authRes.staff.role)) return { error: gatewayJson({ error: 'هذه الخدمة للمعلمة أو إدارة المنصة فقط.' }, 403) };
+      return { auth: authRes };
+    };
+    const persistOrders = async (orders) => persistStoreList('wallet_gateway_orders', orders);
+    const safeGatewayConfig = (config = gatewayConfig) => ({
+      receivingWalletNumber: String(config.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || '01040672314'),
+      receivingWalletName: String(config.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية'),
+      webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
+      taskerPayloadTemplate: JSON.stringify({ sender: '%SMSRF', message: '%SMSRB' }),
+    });
+    const normalizeDigits = (value) => String(value || '').replace(/[٠۰]/g, '0').replace(/[١۱]/g, '1').replace(/[٢۲]/g, '2').replace(/[٣۳]/g, '3').replace(/[٤۴]/g, '4').replace(/[٥۵]/g, '5').replace(/[٦۶]/g, '6').replace(/[٧۷]/g, '7').replace(/[٨۸]/g, '8').replace(/[٩۹]/g, '9');
+    const enrollGatewayOrder = async (order) => {
+      const row = await findPlatformUserRow(serverSupabase, { id: order.studentId, phone: order.studentPhone });
+      if (!row || (row.role && row.role !== 'student')) throw new Error('تعذر العثور على حساب الطالب المرتبط بطلب الدفع.');
+      const profile = normalizePlatformUserRow(row);
+      const courseIds = Array.isArray(order.bundleCourseIds) && order.bundleCourseIds.length ? order.bundleCourseIds : [order.courseId];
+      profile.enrolledCourseIds = Array.from(new Set([...(profile.enrolledCourseIds || []), ...courseIds]));
+      profile.updatedAt = new Date().toISOString();
+      const dbRecord = buildPlatformUserDbRecord(profile, row, row.auth_uid || null);
+      const saved = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      if (saved.error) throw new Error(saved.error.message || 'تعذر حفظ اشتراك الطالب.');
+      return profile;
+    };
+    const markOrderCouponUsed = async (order) => {
+      if (!order?.couponCode || order.couponCountedAt) return;
+      const coupons = await loadStoreList('coupons');
+      const coupon = coupons.find((c) => String(c?.code || '').toUpperCase() === String(order.couponCode).toUpperCase());
+      if (!coupon) return;
+      coupon.usedCount = Number(coupon.usedCount || 0) + 1;
+      await persistStoreList('coupons', coupons);
+      order.couponCountedAt = new Date().toISOString();
+    };
+
+    if (path === '/api/gateway/config' && request.method === 'GET') return gatewayJson(safeGatewayConfig());
+    if (path === '/api/gateway/config' && request.method === 'POST') {
+      const gate = await gatewayAdminAuth();
+      if (gate.error) return gate.error;
+      const body = await request.json().catch(() => ({}));
+      const phone = String(body.receivingWalletNumber || '').replace(/\D/g, '');
+      if (phone && phone.length < 10) return gatewayJson({ error: 'رقم المحفظة غير صالح.' }, 400);
+      const nextConfig = {
+        ...gatewayConfig,
+        ...(phone ? { receivingWalletNumber: phone } : {}),
+        ...(body.receivingWalletName ? { receivingWalletName: String(body.receivingWalletName).slice(0, 120) } : {}),
+        ...(body.webhookSecret && String(body.webhookSecret).length >= 8 ? { webhookSecret: String(body.webhookSecret).slice(0, 200) } : {}),
+      };
+      await persistStoreList('wallet_gateway_config', nextConfig);
+      return gatewayJson({ success: true, config: safeGatewayConfig(nextConfig) });
+    }
+
+    if (path === '/api/gateway/orders' && request.method === 'GET') {
+      const gate = await gatewayAdminAuth();
+      if (gate.error) return gate.error;
+      const orders = [...gatewayOrders].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
+      return gatewayJson({ orders, unmatchedSmsCount: unmatched.length, unmatchedSms: unmatched.slice(-10), config: safeGatewayConfig() });
+    }
+
+    if (path === '/api/gateway/create-order' && request.method === 'POST') {
+      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+      if (!authRes.ok) return authRes.response;
+      const body = await request.json().catch(() => ({}));
+      const studentId = String(body.studentId || authRes.user.id);
+      const studentRow = await findPlatformUserRow(serverSupabase, { id: studentId, authUid: authRes.user.id, email: authRes.user.email, phone: body.studentPhone });
+      const ownsStudent = studentRow && (studentRow.auth_uid === authRes.user.id || studentRow.id === authRes.user.id || (authRes.user.email && String(studentRow.email || '').toLowerCase() === String(authRes.user.email).toLowerCase()));
+      if (!authRes.staff.isStaff && !ownsStudent) return gatewayJson({ error: 'غير مصرح بإنشاء طلب لحساب طالب آخر.' }, 403);
+      const courseId = String(body.courseId || '');
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      if (courseRes.error || !courseRes.data) return gatewayJson({ error: 'الكورس غير موجود.' }, 404);
+      const course = courseRes.data.catalog_data || {};
+      const originalPrice = Number(course.price);
+      if (!Number.isFinite(originalPrice) || originalPrice < 0) return gatewayJson({ error: 'سعر الكورس غير مضبوط في قاعدة البيانات.' }, 500);
+      let discountAmount = 0;
+      let coupon = null;
+      if (body.couponCode) {
+        const couponList = await loadStoreList('coupons');
+        coupon = couponList.find((c) => String(c?.code || '').trim().toUpperCase() === String(body.couponCode).trim().toUpperCase() && c.isActive !== false);
+        if (!coupon) return gatewayJson({ error: 'كود الخصم غير صالح أو غير مفعل.' }, 400);
+        if ((Number(coupon.maxUses) > 0 && Number(coupon.usedCount || 0) >= Number(coupon.maxUses)) || (coupon.expiresAt && Date.now() > new Date(coupon.expiresAt).getTime()) || (Array.isArray(coupon.courseIds) && coupon.courseIds.length && !coupon.courseIds.includes(courseId) && !coupon.courseIds.includes('*')) || (Number(coupon.minCoursePrice) > originalPrice)) return gatewayJson({ error: 'شروط استخدام كود الخصم غير مستوفاة.' }, 400);
+        discountAmount = coupon.discountType === 'percentage' ? Math.round(originalPrice * Number(coupon.discountValue || 0) / 100) : Math.min(originalPrice, Number(coupon.discountValue || 0));
+      }
+      const finalAmount = Math.max(0, originalPrice - discountAmount);
+      const trx = normalizeDigits(body.transactionId || '').trim();
+      const senderPhone = String(body.senderPhone || '').replace(/\D/g, '');
+      if (finalAmount > 0 && senderPhone.length < 10) return gatewayJson({ error: 'يرجى إدخال رقم المحفظة المحول منها بصورة صحيحة.' }, 400);
+      if (trx && gatewayOrders.some((o) => String(o.transactionId || '') === trx && ['Pending', 'Completed'].includes(o.status))) return gatewayJson({ error: 'رقم العملية مستخدم بالفعل في طلب آخر.' }, 409);
+      const now = new Date().toISOString();
+      const order = {
+        id: `ord_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+        studentId: studentRow?.id || studentId,
+        studentName: String(body.studentName || studentRow?.name || 'طالب المنصة').slice(0, 120),
+        studentPhone: String(studentRow?.phone || body.studentPhone || ''),
+        senderPhone: senderPhone.slice(0, 20),
+        targetWallet: String(gatewayConfig.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || '01040672314'),
+        courseId,
+        courseTitle: String(course.title || body.courseTitle || 'كورس تعليمي').slice(0, 200),
+        originalPrice,
+        discountAmount,
+        finalAmount,
+        ...(body.couponCode ? { couponCode: String(body.couponCode).trim().toUpperCase() } : {}),
+        ...(trx ? { transactionId: trx } : {}),
+        ...(body.receiptImageUrl ? { receiptImageUrl: String(body.receiptImageUrl).slice(0, 2000) } : {}),
+        paymentMethod: ['vodafone_cash', 'instapay'].includes(body.paymentMethod) ? body.paymentMethod : 'vodafone_cash',
+        status: finalAmount === 0 ? 'Completed' : 'Pending',
+        createdAt: now,
+        ...(finalAmount === 0 ? { paidAt: now, notes: 'تم اعتماد الطلب تلقائياً لكورس مجاني أو خصم كامل.' } : {}),
+      };
+      if (finalAmount === 0) {
+        try { await enrollGatewayOrder(order); } catch (err) { return gatewayJson({ error: err?.message || 'تعذر تفعيل الكورس.' }, 500); }
+        try { await markOrderCouponUsed(order); } catch (err) { return gatewayJson({ error: err?.message || 'تم التفعيل لكن تعذر تحديث استخدام الكوبون.' }, 500); }
+      }
+      await persistOrders([order, ...gatewayOrders]);
+      return gatewayJson({ success: true, instantActivated: finalAmount === 0, order, status: order.status, message: finalAmount === 0 ? 'تم تفعيل الكورس فوراً.' : 'تم تسجيل طلب الدفع وبانتظار المراجعة.' });
+    }
+
+    const orderStatusMatch = path.match(/^\/api\/gateway\/order-status\/([^/]+)$/);
+    if (orderStatusMatch && request.method === 'GET') {
+      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+      if (!authRes.ok) return authRes.response;
+      const order = gatewayOrders.find((o) => o.id === decodeURIComponent(orderStatusMatch[1]));
+      if (!order) return gatewayJson({ error: 'الطلب غير موجود.' }, 404);
+      if (!authRes.staff.isStaff) {
+        const ownerRow = await findPlatformUserRow(serverSupabase, { authUid: authRes.user.id, email: authRes.user.email });
+        const isOwner = order.studentId === authRes.user.id || ownerRow?.id === order.studentId || ownerRow?.auth_uid === authRes.user.id;
+        if (!isOwner) return gatewayJson({ error: 'غير مصرح.' }, 403);
+      }
+      return gatewayJson({ success: true, orderId: order.id, status: order.status, paidAt: order.paidAt, transactionId: order.transactionId, courseId: order.courseId, isCompleted: order.status === 'Completed' });
+    }
+
+    if (path === '/api/gateway/sms-webhook' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const expectedSecret = String(gatewayConfig.webhookSecret || env.SMS_GATEWAY_SECRET || '').trim();
+      const receivedSecret = String(body.secret || body.token || body.webhookSecret || '').trim();
+      if (!expectedSecret || receivedSecret.length !== expectedSecret.length || [...expectedSecret].reduce((n, ch, i) => n | (ch.charCodeAt(0) ^ receivedSecret.charCodeAt(i)), 0) !== 0) {
+        return gatewayJson({ success: false, error: 'توقيع بوابة الرسائل غير صالح.' }, 403);
+      }
+      const message = normalizeDigits(body.message || body.text || body.body || body.msg || body.sms || body.content || '');
+      if (!message) return gatewayJson({ success: false, error: 'نص الرسالة مطلوب.' }, 400);
+      const amountMatch = message.match(/(?:مبلغ|استقبال|استلام|تحويل|إيداع)\s*[:] ?\s*([\d.]+)/i) || message.match(/([\d.]+)\s*(?:جنيه|جنيها|جم)/i);
+      const phoneMatch = message.match(/01[0-25]\d{8}/);
+      const trxMatch = message.match(/(?:العملية|المعاملة|المرجعي|مرجع|كود|trx|ref)\s*[:#]?\s*([A-Za-z0-9]+)/i);
+      const amount = amountMatch ? Number(amountMatch[1]) : NaN;
+      const trx = trxMatch?.[1] || '';
+      if (!Number.isFinite(amount) || !phoneMatch || !trx) return gatewayJson({ success: false, error: 'تعذر التحقق من المبلغ ورقم المحول ورقم العملية.' }, 400);
+      if (trx && gatewayOrders.some((o) => o.status === 'Completed' && String(o.transactionId || '') === trx)) {
+        return gatewayJson({ success: true, duplicate: true, message: 'تمت معالجة رقم العملية مسبقاً.' });
+      }
+      const candidate = gatewayOrders.find((o) => o.status === 'Pending' && Math.abs(Number(o.finalAmount) - amount) < 0.5 && String(o.senderPhone).replace(/\D/g, '').endsWith(phoneMatch[0]) && (!o.transactionId || String(o.transactionId) === trx));
+      if (!candidate) {
+        const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
+        const next = [...unmatched, { sender: String(body.sender || body.from || 'SMS'), message, amount: Number.isFinite(amount) ? amount : 0, senderPhone: phoneMatch?.[0] || '', transactionId: trx, receivedAt: new Date().toISOString() }].slice(-100);
+        await persistStoreList('wallet_gateway_unmatched_sms', next);
+        return gatewayJson({ success: true, buffered: true, message: 'حُفظت الرسالة لمراجعتها عند وصول طلب مطابق.' });
+      }
+      try {
+        await enrollGatewayOrder(candidate);
+        await markOrderCouponUsed(candidate);
+        candidate.status = 'Completed';
+        candidate.paidAt = new Date().toISOString();
+        candidate.transactionId = trx || candidate.transactionId;
+        candidate.rawSmsText = message.slice(0, 1000);
+        candidate.notes = 'تم التحقق تلقائياً من رسالة المحفظة المطابقة.';
+        await persistOrders(gatewayOrders);
+        return gatewayJson({ success: true, activated: true, orderId: candidate.id });
+      } catch (err) {
+        return gatewayJson({ success: false, error: err?.message || 'تعذر تفعيل طلب الدفع.' }, 500);
+      }
+    }
+
+    const approveMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/approve$/);
+    const rejectMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/reject$/);
+    if ((approveMatch || rejectMatch) && request.method === 'POST') {
+      const gate = await gatewayAdminAuth();
+      if (gate.error) return gate.error;
+      const orderId = decodeURIComponent((approveMatch || rejectMatch)[1]);
+      const order = gatewayOrders.find((o) => o.id === orderId);
+      if (!order) return gatewayJson({ error: 'الطلب غير موجود.' }, 404);
+      if (order.status !== 'Pending') return gatewayJson({ error: 'تمت مراجعة هذا الطلب بالفعل.' }, 409);
+      const body = await request.json().catch(() => ({}));
+      if (approveMatch) {
+        try { await enrollGatewayOrder(order); await markOrderCouponUsed(order); } catch (err) { return gatewayJson({ error: err?.message || 'تعذر تفعيل الكورس.' }, 500); }
+        order.status = 'Completed';
+        order.paidAt = new Date().toISOString();
+        order.reviewedBy = String(body.reviewedBy || gate.auth.user.email || 'الإدارة').slice(0, 120);
+      } else {
+        order.status = 'Rejected';
+        order.rejectedAt = new Date().toISOString();
+        order.rejectionReason = String(body.reason || 'تم رفض الطلب بعد المراجعة.').slice(0, 300);
+      }
+      await persistOrders(gatewayOrders);
+      return gatewayJson({ success: true, order });
+    }
+
+    if (path === '/api/gateway/simulate-sms' && request.method === 'POST') {
+      const gate = await gatewayAdminAuth();
+      if (gate.error) return gate.error;
+      const body = await request.json().catch(() => ({}));
+      const message = normalizeDigits(body.message || '');
+      if (!message) return gatewayJson({ error: 'نص الرسالة مطلوب للمحاكاة.' }, 400);
+      const amountMatch = message.match(/(?:مبلغ|استقبال|استلام|تحويل|إيداع)\s*[:] ?\s*([\d.]+)/i) || message.match(/([\d.]+)\s*(?:جنيه|جنيها|جم)/i);
+      const phoneMatch = message.match(/01[0-25]\d{8}/);
+      const trxMatch = message.match(/(?:العملية|المعاملة|المرجعي|مرجع|كود|trx|ref)\s*[:#]?\s*([A-Za-z0-9]+)/i);
+      const amount = amountMatch ? Number(amountMatch[1]) : NaN;
+      const trx = trxMatch?.[1] || '';
+      if (!Number.isFinite(amount) || !phoneMatch || !trx) return gatewayJson({ simulation: true, result: { success: false, error: 'تعذر التحقق من المبلغ ورقم المحول ورقم العملية.' } }, 400);
+      const candidate = gatewayOrders.find((o) => o.status === 'Pending' && Math.abs(Number(o.finalAmount) - amount) < 0.5 && String(o.senderPhone).replace(/\D/g, '').endsWith(phoneMatch[0]) && (!o.transactionId || String(o.transactionId) === trx));
+      if (candidate) {
+        try {
+          await enrollGatewayOrder(candidate);
+          await markOrderCouponUsed(candidate);
+          candidate.status = 'Completed';
+          candidate.paidAt = new Date().toISOString();
+          candidate.transactionId = trx || candidate.transactionId;
+          candidate.notes = 'تم التحقق عبر محاكاة SMS بواسطة الإدارة.';
+          await persistOrders(gatewayOrders);
+          return gatewayJson({ simulation: true, result: { success: true, activated: true, order: candidate } });
+        } catch (err) { return gatewayJson({ simulation: true, result: { success: false, error: err?.message || 'تعذر تفعيل الطلب.' } }, 500); }
+      }
+      const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
+      const next = [...unmatched, { sender: String(body.sender || 'VF-Cash'), message, amount: Number.isFinite(amount) ? amount : 0, senderPhone: phoneMatch?.[0] || '', transactionId: trx, receivedAt: new Date().toISOString() }].slice(-100);
+      await persistStoreList('wallet_gateway_unmatched_sms', next);
+      return gatewayJson({ simulation: true, result: { success: true, buffered: true, error: 'لم يتم العثور على طلب مطابق؛ حُفظت الرسالة للمراجعة.' } });
+    }
+
+    return gatewayJson({ success: false, error: 'API endpoint not found' }, 404);
+  }
+
   const resolveMuxCreds = (idx) => {
     if (idx === 1) {
       return {
@@ -2230,11 +2618,29 @@ export const onRequest = async (context) => {
         // Fallback if codes live in access_codes table or platform_store (requires service role key for student writes)
         if (sbServiceKey) {
           const codeRes = await serverSupabase.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
-          if (codeRes.data) {
-            if (codeRes.data.is_used) {
+          let codeData = codeRes.data || null;
+          let codeStore = null;
+          if (!codeData) {
+            const storeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
+            if (!storeRes.error && Array.isArray(storeRes.data?.data)) {
+              codeStore = storeRes.data.data;
+              const storedCode = codeStore.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode);
+              if (storedCode) {
+                codeData = {
+                  code: storedCode.code,
+                  course_id: storedCode.courseId || '*',
+                  is_used: Boolean(storedCode.isUsed),
+                  used_by: storedCode.usedByStudentId || null,
+                  payload: storedCode,
+                };
+              }
+            }
+          }
+          if (codeData) {
+            if (codeData.is_used) {
               return new Response(JSON.stringify({ error: 'هذا الكارت تم استخدامه وتفعيله مسبقاً.' }), { status: 400, headers: corsHeaders });
             }
-            if (codeRes.data.course_id && codeRes.data.course_id !== '*' && codeRes.data.course_id !== courseId) {
+            if (codeData.course_id && codeData.course_id !== '*' && codeData.course_id !== courseId) {
               return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
             }
             let resolvedExistingRow = existingRow;
@@ -2268,12 +2674,21 @@ export const onRequest = async (context) => {
             normUser.enrolledCourseIds = enrolled;
             normUser.updatedAt = new Date().toISOString();
 
-            await serverSupabase.from('access_codes').update({
-              is_used: true,
-              used_by: normUser.id,
-              payload: { ...(codeRes.data.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedAt: new Date().toISOString() },
-              updated_at: new Date().toISOString(),
-            }).eq('code', codeRes.data.code);
+            const usedAt = new Date().toISOString();
+            const updatedCodePayload = { ...(codeData.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedByStudentName: normUser.name || '', usedByStudentPhone: normUser.phone || '', usedAt };
+            if (codeStore) {
+              const nextCodes = codeStore.map((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode ? updatedCodePayload : c);
+              const codeStoreSave = await serverSupabase.from('platform_store').upsert({ key: 'access_codes', data: nextCodes, updated_at: usedAt }, { onConflict: 'key' });
+              if (codeStoreSave.error) return new Response(JSON.stringify({ error: 'تعذر حفظ حالة استخدام كارت الاشتراك.' }), { status: 500, headers: corsHeaders });
+            } else {
+              const codeSave = await serverSupabase.from('access_codes').update({
+                is_used: true,
+                used_by: normUser.id,
+                payload: updatedCodePayload,
+                updated_at: usedAt,
+              }).eq('code', codeData.code);
+              if (codeSave.error) return new Response(JSON.stringify({ error: 'تعذر حفظ حالة استخدام كارت الاشتراك.' }), { status: 500, headers: corsHeaders });
+            }
 
             const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
             await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
@@ -2324,18 +2739,31 @@ export const onRequest = async (context) => {
       const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
       const courseCatalog = courseRes.data?.catalog_data || {};
       let serverFinalAmount = Math.max(0, Number(courseCatalog.price || 0));
+      let matchedCoupon = null;
+      let couponsList = [];
 
       if (couponCode && String(couponCode).trim()) {
         const cleanCoupon = String(couponCode).trim().toUpperCase();
         const couponsStoreRes = await serverSupabase.from('platform_store').select('data').eq('key', 'coupons').maybeSingle();
-        const couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
-        const matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
-        if (matchedCoupon) {
-          if (matchedCoupon.discountType === 'percentage') {
-            serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
-          } else {
-            serverFinalAmount = Math.max(0, serverFinalAmount - Number(matchedCoupon.discountValue || 0));
-          }
+        couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
+        matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
+        if (!matchedCoupon) return new Response(JSON.stringify({ error: 'كود الخصم غير صالح أو غير مفعل.' }), { status: 400, headers: corsHeaders });
+        if (matchedCoupon.expiresAt && Date.now() > new Date(matchedCoupon.expiresAt).getTime()) {
+          return new Response(JSON.stringify({ error: 'انتهت صلاحية كود الخصم.' }), { status: 400, headers: corsHeaders });
+        }
+        if (Number(matchedCoupon.maxUses) > 0 && Number(matchedCoupon.usedCount || 0) >= Number(matchedCoupon.maxUses)) {
+          return new Response(JSON.stringify({ error: 'تم الوصول إلى الحد الأقصى لاستخدام هذا الكود.' }), { status: 400, headers: corsHeaders });
+        }
+        if (Array.isArray(matchedCoupon.courseIds) && matchedCoupon.courseIds.length && !matchedCoupon.courseIds.includes(courseId) && !matchedCoupon.courseIds.includes('*')) {
+          return new Response(JSON.stringify({ error: 'كود الخصم غير مخصص لهذا الكورس.' }), { status: 400, headers: corsHeaders });
+        }
+        if (Number(matchedCoupon.minCoursePrice) > 0 && serverFinalAmount < Number(matchedCoupon.minCoursePrice)) {
+          return new Response(JSON.stringify({ error: `الحد الأدنى لسعر الكورس لتطبيق الكود هو ${matchedCoupon.minCoursePrice} ج.م.` }), { status: 400, headers: corsHeaders });
+        }
+        if (matchedCoupon.discountType === 'percentage') {
+          serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
+        } else {
+          serverFinalAmount = Math.max(0, serverFinalAmount - Number(matchedCoupon.discountValue || 0));
         }
       }
 
@@ -2365,6 +2793,14 @@ export const onRequest = async (context) => {
       const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
+      }
+
+      if (matchedCoupon) {
+        matchedCoupon.usedCount = Number(matchedCoupon.usedCount || 0) + 1;
+        const couponSaveRes = await serverSupabase.from('platform_store').upsert({
+          key: 'coupons', data: couponsList, updated_at: new Date().toISOString(),
+        }, { onConflict: 'key' });
+        if (couponSaveRes.error) console.error('[coupon] enrollment succeeded but usage count could not be persisted:', couponSaveRes.error.message);
       }
 
       return new Response(JSON.stringify({

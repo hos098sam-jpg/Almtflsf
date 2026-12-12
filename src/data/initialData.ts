@@ -1399,23 +1399,22 @@ export function getSavedAccessCodes(): CourseAccessCode[] {
   return INITIAL_ACCESS_CODES;
 }
 
-export function saveAccessCodes(codes: CourseAccessCode[]) {
+export async function saveAccessCodes(codes: CourseAccessCode[]): Promise<boolean> {
   const activeUser = getCurrentUser();
   if (!activeUser || activeUser.role === 'admin' || activeUser.role === 'teacher') {
     setSecureCache(STORAGE_KEYS.ACCESS_CODES, codes);
   }
-  saveToCloud("accessCodes", codes);
-  saveToCloud("access_codes", codes);
-  (async () => {
-    try {
-      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      await fetch('/api/access-codes/save', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ codes }),
-      });
-    } catch {}
-  })();
+  try {
+    const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+    const response = await fetch('/api/access-codes/save', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ codes }),
+    });
+    if (response.ok) return true;
+  } catch {}
+  // Retain a direct Supabase fallback for deployments without the API route.
+  return isSupabaseConfigured() ? saveToCloud('access_codes', codes) : false;
 }
 
 export async function fetchAccessCodesFromServer(): Promise<CourseAccessCode[]> {
@@ -1997,14 +1996,15 @@ export async function loadAllFromCloud() {
 
   try {
     const authHeaders = await getClientAuthHeaders();
-    const serverFetchPromise = supabaseActive
-      ? Promise.resolve(null)
-      : Promise.race([
-          fetch('/api/platform-data', { headers: authHeaders })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
-        ]);
+    // platform-data reads the authoritative platform_users table. Fetch it even
+    // when direct Supabase is configured so staff views do not rely only on the
+    // older platform_store users snapshot.
+    const serverFetchPromise = Promise.race([
+      fetch('/api/platform-data', { headers: authHeaders })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+    ]);
 
     const fbAllPromise = Promise.race([
       Promise.all([
@@ -2153,7 +2153,9 @@ export async function loadAllFromCloud() {
   try {
     const currentDeletedUserIds = getDeletedUserIds();
     if (supabaseActive && Array.isArray(fbUsers)) {
-      finalUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
+      const legacyUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
+      const authoritativeUsers = serverUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
+      finalUsers = mergeUsers(legacyUsers, authoritativeUsers);
     } else {
       const userMap = new Map<string, User>();
       if (serverUsers.length > 0) {
