@@ -29,7 +29,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion, User } from '../types';
-import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId } from '../data/initialData';
+import { saveExamToStore, deleteExamFromStore, saveCoursesAndAwait, getSavedCourses, addDeletedVideoId } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import {
@@ -79,6 +79,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
     course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null
   );
+  const [lessonSaveState, setLessonSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lessonSaveError, setLessonSaveError] = useState<string | null>(null);
 
   // New Lesson form state
   const [isAddingLesson, setIsAddingLesson] = useState(false);
@@ -952,43 +954,49 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   if (!isOpen) return null;
 
   // Persist updated lessons
-  const commitLessons = (updated: CourseLesson[], updatedGlobalExams: CourseExam[] = course.exams || []) => {
+  const commitLessons = (
+    updated: CourseLesson[],
+    updatedGlobalExams: CourseExam[] = course.exams || []
+  ): Promise<{ ok: boolean; error?: string }> => {
     setLessons(updated);
-    const nextRevision = Number((course as any).revision || 1) + 1;
     const updatedCourse: Course = {
       ...course,
       lessons: updated,
       exams: updatedGlobalExams,
       courseType: course.courseType || 'integrated',
       updatedAt: new Date().toISOString(),
-      ...({ revision: nextRevision } as any),
     };
     onSaveCourse(updatedCourse);
 
-    // Direct store, server disk & cloud persistence guarantee: saves immediately without relying solely on parent re-renders
+    setLessonSaveState('saving');
+    setLessonSaveError(null);
     try {
       const allSaved = getSavedCourses();
       const exists = allSaved.some((c) => c.id === updatedCourse.id);
       const nextSaved = exists
         ? allSaved.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
         : [updatedCourse, ...allSaved];
-      saveCourses(nextSaved);
-      getClientAuthHeaders({ 'Content-Type': 'application/json' })
-        .then((headers) =>
-          fetch('/api/courses/save', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ courses: nextSaved }),
-          })
-        )
-        .catch(() => {});
-    } catch (e) {
-      console.warn("Direct course save from lesson modal:", e);
+      return saveCoursesAndAwait(nextSaved).then((res) => {
+        if (res.ok) {
+          setLessonSaveState('saved');
+          setLessonSaveError(null);
+        } else {
+          setLessonSaveState('error');
+          setLessonSaveError(res.error || 'تعذر حفظ الدرس في قاعدة البيانات.');
+        }
+        return res;
+      });
+    } catch (e: any) {
+      const msg = e?.message || 'تعذر حفظ الدرس في قاعدة البيانات.';
+      setLessonSaveState('error');
+      setLessonSaveError(msg);
+      return Promise.resolve({ ok: false, error: msg });
     }
   };
 
-  const handleSafeClose = () => {
-    commitLessons(lessons);
+  const handleSafeClose = async () => {
+    const res = await commitLessons(lessons);
+    if (!res.ok) return;
     onClose();
   };
 
@@ -1594,6 +1602,49 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
         {/* Full Page Body */}
         <div className="max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-6 flex-1 text-xs">
+          {lessonSaveState !== 'idle' && (
+            <div
+              className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 font-bold text-xs ${
+                lessonSaveState === 'saving'
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : lessonSaveState === 'saved'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {lessonSaveState === 'saving' && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                {lessonSaveState === 'saved' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                {lessonSaveState === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>
+                  {lessonSaveState === 'saving'
+                    ? 'جاري حفظ الدرس والتعديلات في قاعدة البيانات...'
+                    : lessonSaveState === 'saved'
+                    ? 'تم حفظ الدرس والتعديلات في قاعدة البيانات بنجاح'
+                    : lessonSaveError || 'تعذر حفظ الدرس في قاعدة البيانات.'}
+                </span>
+              </div>
+              {lessonSaveState === 'error' && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void commitLessons(lessons)}
+                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] cursor-pointer"
+                  >
+                    إعادة المحاولة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-black text-[11px] cursor-pointer"
+                  >
+                    إغلاق بدون انتظار
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Top Bar: Add Lesson Trigger & Stats */}
           <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">

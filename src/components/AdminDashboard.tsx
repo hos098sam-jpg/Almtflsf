@@ -2138,7 +2138,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   );
                                   onUpdateStudents(updatedList);
                                   saveUsers(updatedList);
-                                  await saveSingleUserToServer(updatedStudent).catch(() => {});
+                                  const savedOk = await saveSingleUserToServer(updatedStudent);
+                                  if (!savedOk) {
+                                    showFeedback('تعذر حفظ إلغاء الاشتراك في قاعدة البيانات. تأكد من صلاحيات الإدارة وحاول مرة أخرى.', 'error');
+                                    return;
+                                  }
                                   showFeedback(`تم إلغاء اشتراك الطالب في كورس (${courseObj?.title || cId})`);
                                 }}
                                 className="w-4 h-4 rounded-full bg-indigo-200 hover:bg-rose-500 hover:text-white flex items-center justify-center text-[10px] text-indigo-800 transition-all cursor-pointer"
@@ -2195,7 +2199,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           );
                           onUpdateStudents(updatedList);
                           saveUsers(updatedList);
-                          await saveSingleUserToServer(updatedStudent).catch(() => {});
+                          const savedOk = await saveSingleUserToServer(updatedStudent);
+                          if (!savedOk) {
+                            showFeedback('تعذر تثبيت اشتراك الطالب في قاعدة البيانات. تأكد من تسجيل الدخول بحساب الإدارة وحاول مرة أخرى.', 'error');
+                            return;
+                          }
                           selectEl.value = '';
                           const cName = courses.find((c) => c.id === selectedCourseId)?.title;
                           showFeedback(`تم تثبيت اشتراك الطالب في (${cName || selectedCourseId}) بنجاح.`);

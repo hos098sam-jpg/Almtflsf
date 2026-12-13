@@ -262,6 +262,7 @@ export default function App() {
   const currentUserRef = useRef<User | null>(currentUser);
   currentUserRef.current = currentUser;
   const [isCloudLoading, setIsCloudLoading] = useState(true);
+  const [hasCloudHydrated, setHasCloudHydrated] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<CloudSyncState>(getCloudSyncStatus());
 
   // Realtime notification banner when status transitions to 'active'
@@ -392,12 +393,31 @@ export default function App() {
 
   // === CLEAN URL ROUTER: RESOLVE PENDING DEEP LINKS & SYNC HISTORY STATE ===
   useEffect(() => {
-    if (!pendingCourseId || isCloudLoading) return;
+    if (!pendingCourseId) return;
     const matched = courses.find((c) => matchesUrlId(c.id, pendingCourseId));
-    if (matched) setSelectedCourse(matched);
-    else setSelectedCourse(null);
-    setPendingCourseId(null);
-  }, [courses, pendingCourseId, isCloudLoading]);
+    if (matched) {
+      setSelectedCourse(matched);
+      setPendingCourseId(null);
+      return;
+    }
+    if (!isCloudLoading && hasCloudHydrated) {
+      setSelectedCourse(null);
+      setPendingCourseId(null);
+    }
+  }, [courses, pendingCourseId, isCloudLoading, hasCloudHydrated]);
+
+  useEffect(() => {
+    if (!selectedCourse?.id) return;
+    const fresh = courses.find(
+      (c) => c.id === selectedCourse.id || matchesUrlId(c.id, selectedCourse.id)
+    );
+    if (fresh && fresh !== selectedCourse) {
+      setSelectedCourse((prev) => {
+        if (!prev) return fresh;
+        return mergeCourses([prev], [fresh])[0] || fresh;
+      });
+    }
+  }, [courses, selectedCourse?.id]);
 
   useEffect(() => {
     if (pendingTeacherId && students.length > 0) {
@@ -952,7 +972,10 @@ export default function App() {
       } catch (e) {
         console.error("Cloud sync error", e);
       } finally {
-        if (isMounted) setIsCloudLoading(false);
+        if (isMounted) {
+          setIsCloudLoading(false);
+          setHasCloudHydrated(true);
+        }
       }
 
       if (isMounted) {
@@ -962,8 +985,11 @@ export default function App() {
 
     syncFromCloud();
     const safetyTimer = setTimeout(() => {
-      if (isMounted) setIsCloudLoading(false);
-    }, 1500);
+      if (isMounted) {
+        setIsCloudLoading(false);
+        setHasCloudHydrated(true);
+      }
+    }, 6000);
 
     const handleConfigured = () => {
       syncFromCloud();
@@ -2358,13 +2384,27 @@ export default function App() {
                 );
               }
 
-              if (isCloudLoading || pendingCourseId) {
+              if (isCloudLoading || (pendingCourseId && !hasCloudHydrated)) {
                 return (
-                  <div className="max-w-md mx-auto py-20 text-center space-y-3" dir="rtl">
+                  <div className="max-w-md mx-auto py-20 text-center space-y-4" dir="rtl">
                     <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
                     <p className="text-sm font-black text-slate-700 dark:text-slate-200">
                       جاري تحميل بيانات الكورس والتحقق من الصلاحيات...
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingCourseId(null);
+                        setActiveCourseMedia(null);
+                        setIsCloudLoading(false);
+                        setHasCloudHydrated(true);
+                        setCurrentView('courses');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span>العودة إلى قائمة الكورسات</span>
+                    </button>
                   </div>
                 );
               }

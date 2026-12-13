@@ -890,26 +890,36 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
       }
       const { error: mediaErr } = await client.from('protected_course_media').upsert(mergedMediaRows, { onConflict: 'course_id' });
       if (mediaErr) {
-        setLastSupabaseError(mediaErr.message);
+        setLastSupabaseError(
+          /row-level security|permission denied/i.test(mediaErr.message || '')
+            ? 'رفض RLS حفظ محتوى الدروس المحمي: تأكد من صلاحيات الحساب.'
+            : mediaErr.message
+        );
+        return false;
       }
     }
 
-    // Remove any course rows in Supabase that were deleted or cleared
+    // Remove course rows explicitly marked deleted (or all rows if caller explicitly cleared everything)
     try {
-      const { data: existingRows } = await client.from('courses').select('id');
-      if (Array.isArray(existingRows)) {
-        const toDelete = existingRows
-          .map((r: any) => r?.id)
-          .filter((id: string) => id && (deletedCourseIds.includes(id) || !activeIds.has(id)));
-        if (toDelete.length > 0) {
-          const { error: delErr } = await client.from('courses').delete().in('id', toDelete);
-          if (delErr) {
-            setLastSupabaseError(delErr.message);
-            return false;
+      const explicitDeletes = Array.isArray(deletedCourseIds) ? deletedCourseIds.filter(Boolean) : [];
+      if (explicitDeletes.length > 0) {
+        const { error: delErr } = await client.from('courses').delete().in('id', explicitDeletes);
+        if (delErr) {
+          setLastSupabaseError(delErr.message);
+          return false;
+        }
+      } else if (courses.length === 0) {
+        const { data: existingRows } = await client.from('courses').select('id');
+        if (Array.isArray(existingRows) && existingRows.length > 0) {
+          const allIds = existingRows.map((r: any) => r?.id).filter(Boolean);
+          if (allIds.length > 0) {
+            const { error: delErr } = await client.from('courses').delete().in('id', allIds);
+            if (delErr) {
+              setLastSupabaseError(delErr.message);
+              return false;
+            }
           }
         }
-      } else if (deletedCourseIds.length > 0) {
-        await client.from('courses').delete().in('id', deletedCourseIds);
       }
     } catch {}
 
@@ -1028,12 +1038,44 @@ export async function saveUsersToSupabase(users: User[]): Promise<boolean> {
   if (!client || !Array.isArray(users)) return false;
   if (users.length === 0) return true;
   try {
-    const rows = users.filter((u) => u?.id).map((u) => mapUserToRow(u));
-    if (rows.length === 0) return true;
+    const byId = new Map<string, ReturnType<typeof mapUserToRow>>();
+    for (const u of users) {
+      if (!u?.id) continue;
+      byId.set(String(u.id), mapUserToRow(u));
+    }
+    const dedupedRows = Array.from(byId.values());
+    if (dedupedRows.length === 0) return true;
+
+    const seenEmails = new Set<string>();
+    const rows = dedupedRows.map((r) => {
+      if (r.email) {
+        if (seenEmails.has(r.email)) {
+          return { ...r, email: null };
+        }
+        seenEmails.add(r.email);
+      }
+      return r;
+    });
+
     const { error } = await client.from('platform_users').upsert(rows, { onConflict: 'id' });
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في Supabase'));
-      return false;
+      // Retry per row so one conflicting row doesn't block other student subscriptions
+      let anySuccess = false;
+      for (const row of rows) {
+        const { error: singleErr } = await client.from('platform_users').upsert(row, { onConflict: 'id' });
+        if (!singleErr) {
+          anySuccess = true;
+        } else if (row.email && /unique|duplicate/i.test(singleErr.message || '')) {
+          const { error: retryErr } = await client
+            .from('platform_users')
+            .upsert({ ...row, email: null }, { onConflict: 'id' });
+          if (!retryErr) anySuccess = true;
+        }
+      }
+      if (!anySuccess) {
+        setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في Supabase'));
+        return false;
+      }
     }
     setLastSupabaseError(null);
     return true;

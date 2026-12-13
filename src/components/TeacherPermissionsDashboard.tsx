@@ -1240,7 +1240,11 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                                   onUpdateStudents?.(nextStudents);
                                   saveUsers(nextStudents);
                                   saveStudentEnrolledCourses(st.id, updatedCourses);
-                                  await saveSingleUserToServer(updatedUser).catch(() => {});
+                                  const savedOk = await saveSingleUserToServer(updatedUser);
+                                  if (!savedOk) {
+                                    showToast('تعذر حفظ اشتراك الطالب في قاعدة البيانات. يرجى المحاولة مرة أخرى.');
+                                    return;
+                                  }
                                   showToast(
                                     isEnrolled
                                       ? `تم إلغاء اشتراك ${c.title}`

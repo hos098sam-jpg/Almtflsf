@@ -276,7 +276,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     hasCourseDiscount && serverVerifiedPrice === course.originalPrice
       ? Math.max(0, Number(course.price ?? 0))
       : Math.max(Number(course.price ?? 0), serverVerifiedPrice);
-  const isCourseFree = courseRawPrice === 0 && ((course as any).isFree === true || hasCourseDiscount);
+  const isCourseFree = courseRawPrice === 0;
   const courseBasePrice = isCourseFree ? 0 : courseRawPrice;
   const currentDiscountAmount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const finalPayableAmount = appliedCoupon
@@ -322,7 +322,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      await saveSingleUserToServer(updatedUser).catch(() => {});
+      if (!data.updatedUser) {
+        await saveSingleUserToServer(updatedUser).catch(() => {});
+      }
 
       const allUsers = getSavedUsers();
       if (allUsers.some((u) => u.id === currentUser.id)) {
@@ -953,7 +955,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      await saveSingleUserToServer(updatedUser).catch(() => {});
+      if (!data.updatedUser) {
+        await saveSingleUserToServer(updatedUser).catch(() => {});
+      }
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -1006,7 +1010,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      await saveSingleUserToServer(updatedUser).catch(() => {});
+      if (!data.updatedUser) {
+        await saveSingleUserToServer(updatedUser).catch(() => {});
+      }
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));

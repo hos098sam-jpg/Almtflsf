@@ -602,6 +602,12 @@ export const onRequest = async (context) => {
     });
   }
 
+  const getWriteClient = (authToken) => (
+    sbServiceKey
+      ? serverSupabase
+      : (authToken ? (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase) : serverSupabase)
+  );
+
   // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
   const loadMediaActiveAccounts = async () => {
     try {
@@ -634,8 +640,8 @@ export const onRequest = async (context) => {
     status, headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
 
-  const persistStoreList = async (key, list) => {
-    const result = await serverSupabase.from('platform_store').upsert({
+  const persistStoreList = async (key, list, client = serverSupabase) => {
+    const result = await client.from('platform_store').upsert({
       key,
       data: list,
       updated_at: new Date().toISOString(),
@@ -643,8 +649,8 @@ export const onRequest = async (context) => {
     if (result.error) throw new Error(result.error.message || `تعذر حفظ ${key}.`);
   };
 
-  const loadStoreList = async (key) => {
-    const result = await serverSupabase.from('platform_store').select('data').eq('key', key).maybeSingle();
+  const loadStoreList = async (key, client = serverSupabase) => {
+    const result = await client.from('platform_store').select('data').eq('key', key).maybeSingle();
     if (result.error) throw new Error(result.error.message || `تعذر تحميل ${key}.`);
     return Array.isArray(result.data?.data) ? result.data.data : [];
   };
@@ -655,9 +661,10 @@ export const onRequest = async (context) => {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
     if (!['admin', 'teacher'].includes(authRes.staff.role)) return muxJson({ success: false, error: 'هذه الخدمة للمعلمة أو إدارة المنصة فقط.' }, 403);
+    const dbClient = getWriteClient(authRes.token);
     try {
       if (request.method === 'GET') {
-        return muxJson({ success: true, codes: await loadStoreList('access_codes') });
+        return muxJson({ success: true, codes: await loadStoreList('access_codes', dbClient) });
       }
       const body = await request.json().catch(() => ({}));
       const codes = body?.codes;
@@ -665,9 +672,8 @@ export const onRequest = async (context) => {
         return muxJson({ success: false, error: 'صيغة أكواد الكورسات غير صالحة.' }, 400);
       }
       const normalized = codes.map((c) => ({ ...c, code: String(c.code).trim().toUpperCase() }));
-      await persistStoreList('access_codes', normalized);
-      // Keep the normalized table used by card redemption in sync where it exists.
-      if (sbServiceKey) {
+      await persistStoreList('access_codes', normalized, dbClient);
+      {
         const rows = normalized.map((c) => ({
           code: c.code,
           course_id: c.courseId || '*',
@@ -676,18 +682,17 @@ export const onRequest = async (context) => {
           payload: c,
           updated_at: new Date().toISOString(),
         }));
-        const existing = await serverSupabase.from('access_codes').select('code');
+        const existing = await dbClient.from('access_codes').select('code');
         if (!existing.error && Array.isArray(existing.data)) {
           const keep = new Set(normalized.map((c) => c.code));
           for (const row of existing.data) {
             if (row?.code && !keep.has(String(row.code).toUpperCase())) {
-              await serverSupabase.from('access_codes').delete().eq('code', row.code);
+              await dbClient.from('access_codes').delete().eq('code', row.code);
             }
           }
         }
         if (rows.length) {
-          const saved = await serverSupabase.from('access_codes').upsert(rows, { onConflict: 'code' });
-          // platform_store remains the fallback source if the optional table is not provisioned.
+          const saved = await dbClient.from('access_codes').upsert(rows, { onConflict: 'code' });
           if (saved.error) console.warn('[access-codes] optional access_codes table sync failed:', saved.error.message);
         }
       }
@@ -703,14 +708,16 @@ export const onRequest = async (context) => {
   if (couponRoute) {
     const isValidation = path === '/api/coupons/validate' && request.method === 'POST';
     let staff = null;
+    let couponClient = serverSupabase;
     if (!isValidation) {
       const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
       if (!authRes.ok) return authRes.response;
       staff = authRes.staff;
       if (!staff.isStaff) return muxJson({ success: false, error: 'هذه الخدمة مخصصة للمعلمين والإدارة فقط.' }, 403);
+      couponClient = getWriteClient(authRes.token);
     }
     try {
-      let coupons = await loadStoreList('coupons');
+      let coupons = await loadStoreList('coupons', couponClient);
       if (isValidation) {
         const body = await request.json().catch(() => ({}));
         const code = String(body?.code || '').trim().toUpperCase();
@@ -760,7 +767,7 @@ export const onRequest = async (context) => {
           note: String(body?.note || '').slice(0, 300),
         };
         coupons = [...coupons, coupon];
-        await persistStoreList('coupons', coupons);
+        await persistStoreList('coupons', coupons, couponClient);
         return muxJson({ success: true, coupon });
       }
       if (couponCodeMatch && request.method === 'PATCH' && path.endsWith('/toggle')) {
@@ -768,13 +775,13 @@ export const onRequest = async (context) => {
         const coupon = coupons.find((c) => String(c?.code || '').toUpperCase() === code);
         if (!coupon) return muxJson({ success: false, error: 'كود الخصم غير موجود.' }, 404);
         coupon.isActive = !coupon.isActive;
-        await persistStoreList('coupons', coupons);
+        await persistStoreList('coupons', coupons, couponClient);
         return muxJson({ success: true, isActive: coupon.isActive });
       }
       if (couponCodeMatch && request.method === 'DELETE' && !path.endsWith('/toggle')) {
         const code = decodeURIComponent(couponCodeMatch[1]).trim().toUpperCase();
         coupons = coupons.filter((c) => String(c?.code || '').toUpperCase() !== code);
-        await persistStoreList('coupons', coupons);
+        await persistStoreList('coupons', coupons, couponClient);
         return muxJson({ success: true });
       }
       return muxJson({ success: false, error: 'طريقة الطلب غير مدعومة.' }, 405);
@@ -1764,12 +1771,12 @@ export const onRequest = async (context) => {
   }
 
   // 2c. Live Classroom Sessions & Studio API (Cloudflare Pages parity via Supabase platform_store)
-  const loadLiveSessionsStore = async () => {
-    const res = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+  const loadLiveSessionsStore = async (client = serverSupabase) => {
+    const res = await client.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
     return Array.isArray(res.data?.data) ? res.data.data : [];
   };
-  const saveLiveSessionsStore = async (list) => {
-    const { error } = await serverSupabase.from('platform_store').upsert({
+  const saveLiveSessionsStore = async (list, client = serverSupabase) => {
+    const { error } = await client.from('platform_store').upsert({
       key: 'live_sessions',
       data: list,
       updated_at: new Date().toISOString(),
@@ -1821,7 +1828,8 @@ export const onRequest = async (context) => {
       const normCaller = sessionCheck.normUser || normalizePlatformUserRow(
         await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
       );
-      const all = await loadLiveSessionsStore();
+      const dbClient = getWriteClient(authRes.token);
+      const all = await loadLiveSessionsStore(dbClient);
       let filtered = courseId ? all.filter((s) => s && String(s.courseId) === courseId) : all;
       if (!staff.isStaff) {
         const enrolled = Array.isArray(normCaller?.enrolledCourseIds) ? normCaller.enrolledCourseIds.map(String) : [];
@@ -1853,7 +1861,8 @@ export const onRequest = async (context) => {
       if (!title || !courseId) {
         return muxJson({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' }, 400);
       }
-      const sessions = await loadLiveSessionsStore();
+      const dbClient = getWriteClient(authRes.token);
+      const sessions = await loadLiveSessionsStore(dbClient);
       const existingIdx = body.id ? sessions.findIndex((s) => s && s.id === String(body.id)) : -1;
       const nowIso = new Date().toISOString();
 
@@ -1871,7 +1880,7 @@ export const onRequest = async (context) => {
           updatedAt: nowIso,
         };
         sessions[existingIdx] = updated;
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true, session: updated });
       }
 
@@ -1912,7 +1921,7 @@ export const onRequest = async (context) => {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      await saveLiveSessionsStore([created, ...sessions]);
+      await saveLiveSessionsStore([created, ...sessions], dbClient);
       return muxJson({ success: true, session: created });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' }, 500);
@@ -1926,9 +1935,10 @@ export const onRequest = async (context) => {
     const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
+      const dbClient = getWriteClient(authRes.token);
       const id = decodeURIComponent(liveSessionDeleteMatch[1]);
-      const sessions = await loadLiveSessionsStore();
-      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id));
+      const sessions = await loadLiveSessionsStore(dbClient);
+      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id), dbClient);
       return muxJson({ success: true });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الحصة.' }, 500);
@@ -1940,6 +1950,7 @@ export const onRequest = async (context) => {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
     const { user, staff, sessionCheck } = authRes;
+    const dbClient = getWriteClient(authRes.token);
     const auth = { user };
     const id = decodeURIComponent(liveSessionActionMatch[1]);
     const actionName = liveSessionActionMatch[2];
@@ -2014,19 +2025,19 @@ export const onRequest = async (context) => {
           uploadedAt: new Date().toISOString(),
         };
         if (id && id !== 'draft') {
-          const sessions = await loadLiveSessionsStore();
+          const sessions = await loadLiveSessionsStore(dbClient);
           const idx = sessions.findIndex((s) => s && s.id === id);
           if (idx >= 0) {
             const mats = Array.isArray(sessions[idx].materials) ? [...sessions[idx].materials] : [];
             mats.push(material);
             sessions[idx] = { ...sessions[idx], materials: mats, updatedAt: new Date().toISOString() };
-            await saveLiveSessionsStore(sessions);
+            await saveLiveSessionsStore(sessions, dbClient);
           }
         }
         return muxJson({ success: true, material });
       }
 
-      const sessions = await loadLiveSessionsStore();
+      const sessions = await loadLiveSessionsStore(dbClient);
       const idx = sessions.findIndex((s) => s && s.id === id);
       if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
       const session = sessions[idx];
@@ -2047,7 +2058,7 @@ export const onRequest = async (context) => {
           ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
           updatedAt: new Date().toISOString(),
         };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         if (status === 'live' && session.status !== 'live') {
           try {
             const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
@@ -2081,7 +2092,7 @@ export const onRequest = async (context) => {
                 readByUserIds: [],
                 read: false,
               };
-              await serverSupabase.from('platform_store').upsert({
+              await dbClient.from('platform_store').upsert({
                 key: 'notifications',
                 data: [notification, ...existingNotifications].slice(0, 500),
                 updated_at: new Date().toISOString(),
@@ -2099,7 +2110,7 @@ export const onRequest = async (context) => {
         if (!body?.syncState || typeof body.syncState !== 'object') return muxJson({ success: false, error: 'بيانات المزامنة مطلوبة.' }, 400);
         const merged = { ...(session.syncState || {}), ...body.syncState };
         sessions[idx] = { ...session, syncState: merged, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true, syncState: merged });
       }
 
@@ -2125,7 +2136,7 @@ export const onRequest = async (context) => {
           });
         }
         sessions[idx] = { ...session, bookings, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true, session: sanitizeLiveSessionForCaller(sessions[idx], auth.user.id, normCaller?.id, staff.isStaff) });
       }
 
@@ -2145,7 +2156,7 @@ export const onRequest = async (context) => {
           });
         }
         sessions[idx] = { ...session, raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true });
       }
 
@@ -2171,7 +2182,7 @@ export const onRequest = async (context) => {
           raiseHandRequests: nextReqs,
           updatedAt: new Date().toISOString(),
         };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true, approvedSpeakerIds: Array.from(approvedSet), raiseHandRequests: nextReqs });
       }
 
@@ -2188,7 +2199,7 @@ export const onRequest = async (context) => {
         };
         const prevQ = Array.isArray(session.privateQuestions) ? session.privateQuestions : [];
         sessions[idx] = { ...session, privateQuestions: [question, ...prevQ].slice(0, 200), updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions);
+        await saveLiveSessionsStore(sessions, dbClient);
         return muxJson({ success: true, question });
       }
     } catch (err) {
@@ -2203,15 +2214,16 @@ export const onRequest = async (context) => {
     const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
+      const dbClient = getWriteClient(authRes.token);
       const id = decodeURIComponent(liveMaterialDeleteMatch[1]);
       const materialId = decodeURIComponent(liveMaterialDeleteMatch[2]);
-      const sessions = await loadLiveSessionsStore();
+      const sessions = await loadLiveSessionsStore(dbClient);
       const idx = sessions.findIndex((s) => s && s.id === id);
       if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
       const mats = Array.isArray(sessions[idx].materials) ? sessions[idx].materials : [];
       const nextMats = mats.filter((m) => m && m.id !== materialId);
       sessions[idx] = { ...sessions[idx], materials: nextMats, updatedAt: new Date().toISOString() };
-      await saveLiveSessionsStore(sessions);
+      await saveLiveSessionsStore(sessions, dbClient);
       return muxJson({ success: true, materials: nextMats });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الملف.' }, 500);
@@ -2223,31 +2235,35 @@ export const onRequest = async (context) => {
     try {
       const authHeader = request.headers.get('Authorization');
       let callerUser = null;
+      let callerToken = null;
       let staffCheck = { isStaff: false, role: 'student' };
 
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
         if (!authRes.ok) return authRes.response;
         callerUser = authRes.user;
+        callerToken = authRes.token;
         staffCheck = authRes.staff;
       }
 
-      const coursesRes = await serverSupabase.from('courses').select('*');
+      const readClient = callerToken ? getWriteClient(callerToken) : serverSupabase;
+
+      const coursesRes = await readClient.from('courses').select('*');
       if (coursesRes.error) throw new Error(coursesRes.error.message);
 
-      const settingsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'settings').maybeSingle();
-      const examsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
+      const settingsRes = await readClient.from('platform_store').select('*').eq('key', 'settings').maybeSingle();
+      const examsRes = await readClient.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
 
       let usersList = [];
       let enrolledCourseIds = [];
       if (staffCheck.isStaff) {
-        const usersRes = await serverSupabase.from('platform_users').select('*');
+        const usersRes = await readClient.from('platform_users').select('*');
         if (!usersRes.error && usersRes.data) {
           usersList = usersRes.data.map(normalizePlatformUserRow).filter(Boolean);
         }
       } else if (callerUser) {
         const phone = extractPhoneFromAuthUser(callerUser);
-        const ownRow = await findPlatformUserRow(serverSupabase, {
+        const ownRow = await findPlatformUserRow(readClient, {
           id: callerUser.id,
           authUid: callerUser.id,
           email: callerUser.email,
@@ -2255,7 +2271,7 @@ export const onRequest = async (context) => {
         });
         if (ownRow) {
           if (!ownRow.auth_uid && callerUser.id) {
-            void serverSupabase.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
+            void readClient.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
           }
           const ownProfile = normalizePlatformUserRow(ownRow);
           if (ownProfile) {
@@ -2266,7 +2282,7 @@ export const onRequest = async (context) => {
       }
 
       const mediaMap = new Map();
-      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+      const mediaRes = await readClient.from('protected_course_media').select('course_id, media_payload');
       if (!mediaRes.error && Array.isArray(mediaRes.data)) {
         for (const row of mediaRes.data) {
           if (row?.course_id && row?.media_payload) {
@@ -2373,6 +2389,7 @@ export const onRequest = async (context) => {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
     const { user, staff: staffCheck } = authRes;
+    const dbClient = getWriteClient(authRes.token);
 
     try {
       const body = await request.json();
@@ -2391,7 +2408,7 @@ export const onRequest = async (context) => {
           return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدمين آخرين.' }), { status: 403, headers: corsHeaders });
         }
         const targetUser = incomingList[0];
-        const existingRow = await findPlatformUserRow(serverSupabase, {
+        const existingRow = await findPlatformUserRow(dbClient, {
           id: targetUser.id,
           authUid: user.id,
           email: user.email,
@@ -2415,7 +2432,7 @@ export const onRequest = async (context) => {
           enrolledCourseIds: prevRecord?.enrolledCourseIds || [],
         };
         const dbRecord = buildPlatformUserDbRecord(safeUserData, existingRow, user.id);
-        const upsertRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+        const upsertRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
         if (upsertRes.error) {
           return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
         }
@@ -2424,8 +2441,7 @@ export const onRequest = async (context) => {
         });
       }
 
-      // Staff batch / single save: preserve existing auth_uid per row and sync both enrolled_course_ids and wallet_balance
-      const existingAllRes = await serverSupabase.from('platform_users').select('id, auth_uid, email, role, status, wallet_balance, enrolled_course_ids, profile_data');
+      const existingAllRes = await dbClient.from('platform_users').select('id, auth_uid, email, role, status, wallet_balance, enrolled_course_ids, profile_data');
       const existingById = new Map();
       const existingByEmail = new Map();
       if (Array.isArray(existingAllRes.data)) {
@@ -2435,7 +2451,8 @@ export const onRequest = async (context) => {
         }
       }
 
-      const recordsToUpsert = [];
+      const recordsMap = new Map();
+      const seenEmails = new Map();
       for (const u of incomingList) {
         if (!u || !u.id) continue;
         const cleanEmail = String(u.email || '').trim().toLowerCase();
@@ -2459,11 +2476,22 @@ export const onRequest = async (context) => {
             sanitizedUser.lastLoginAt = prevNorm?.lastLoginAt || sanitizedUser.lastLoginAt;
           }
         }
-        recordsToUpsert.push(buildPlatformUserDbRecord(sanitizedUser, existingRow, null));
+        const rec = buildPlatformUserDbRecord(sanitizedUser, existingRow, null);
+        if (rec.email) {
+          const prevEmailOwner = seenEmails.get(rec.email);
+          const dbEmailOwner = existingByEmail.get(rec.email);
+          if ((prevEmailOwner && prevEmailOwner !== rec.id) || (dbEmailOwner && String(dbEmailOwner.id) !== rec.id)) {
+            rec.email = null;
+          } else {
+            seenEmails.set(rec.email, rec.id);
+          }
+        }
+        recordsMap.set(rec.id, rec);
       }
 
+      const recordsToUpsert = Array.from(recordsMap.values());
       if (recordsToUpsert.length > 0) {
-        const upsertRes = await serverSupabase.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
+        const upsertRes = await dbClient.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
         if (upsertRes.error) {
           return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
         }
@@ -2496,11 +2524,12 @@ export const onRequest = async (context) => {
       const requestedPhone = url.searchParams.get('studentPhone') || '';
       const effectiveId = staffCheck.isStaff ? requestedStudentId : user.id;
 
-      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      const readClient = getWriteClient(authRes.token);
+      const courseRes = await readClient.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
       const catalog = courseRes.data?.catalog_data || {};
       const authoritativePrice = Math.max(0, Number(catalog.price || 0));
 
-      const row = await findPlatformUserRow(serverSupabase, {
+      const row = await findPlatformUserRow(readClient, {
         id: effectiveId,
         authUid: staffCheck.isStaff ? undefined : user.id,
         email: staffCheck.isStaff ? undefined : user.email,
@@ -2615,13 +2644,14 @@ export const onRequest = async (context) => {
           }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
         }
 
-        // Fallback if codes live in access_codes table or platform_store (requires service role key for student writes)
-        if (sbServiceKey) {
-          const codeRes = await serverSupabase.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
+        // Fallback if codes live in access_codes table or platform_store (requires service role key or staff caller)
+        if (sbServiceKey || staffCheck.isStaff) {
+          const writeClient = getWriteClient(authToken);
+          const codeRes = await writeClient.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
           let codeData = codeRes.data || null;
           let codeStore = null;
           if (!codeData) {
-            const storeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
+            const storeRes = await writeClient.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
             if (!storeRes.error && Array.isArray(storeRes.data?.data)) {
               codeStore = storeRes.data.data;
               const storedCode = codeStore.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode);
@@ -2648,7 +2678,7 @@ export const onRequest = async (context) => {
               const newRowId = effectiveStudentId || user.id;
               const newRecord = {
                 id: newRowId,
-                auth_uid: user.id,
+                auth_uid: isSelf ? user.id : null,
                 email: user.email || `${newRowId}@al-motafalsifa.edu`,
                 phone: studentPhone || '',
                 name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
@@ -2666,7 +2696,8 @@ export const onRequest = async (context) => {
                 },
                 updated_at: new Date().toISOString(),
               };
-              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+              const insRes = await writeClient.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+              if (insRes.error) return new Response(JSON.stringify({ success: false, error: insRes.error.message }), { status: 500, headers: corsHeaders });
               resolvedExistingRow = newRecord;
             }
             const normUser = normalizePlatformUserRow(resolvedExistingRow);
@@ -2678,10 +2709,10 @@ export const onRequest = async (context) => {
             const updatedCodePayload = { ...(codeData.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedByStudentName: normUser.name || '', usedByStudentPhone: normUser.phone || '', usedAt };
             if (codeStore) {
               const nextCodes = codeStore.map((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode ? updatedCodePayload : c);
-              const codeStoreSave = await serverSupabase.from('platform_store').upsert({ key: 'access_codes', data: nextCodes, updated_at: usedAt }, { onConflict: 'key' });
+              const codeStoreSave = await writeClient.from('platform_store').upsert({ key: 'access_codes', data: nextCodes, updated_at: usedAt }, { onConflict: 'key' });
               if (codeStoreSave.error) return new Response(JSON.stringify({ error: 'تعذر حفظ حالة استخدام كارت الاشتراك.' }), { status: 500, headers: corsHeaders });
             } else {
-              const codeSave = await serverSupabase.from('access_codes').update({
+              const codeSave = await writeClient.from('access_codes').update({
                 is_used: true,
                 used_by: normUser.id,
                 payload: updatedCodePayload,
@@ -2691,7 +2722,8 @@ export const onRequest = async (context) => {
             }
 
             const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
-            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+            const saveRes = await writeClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+            if (saveRes.error) return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
 
             return new Response(JSON.stringify({
               success: true,
@@ -2709,6 +2741,7 @@ export const onRequest = async (context) => {
       }
 
       // Method C: Free course or validated 100% coupon
+      const writeClient = getWriteClient(authToken);
       let resolvedExistingRow = existingRow;
       if (!resolvedExistingRow) {
         const newRowId = effectiveStudentId || user.id;
@@ -2732,7 +2765,10 @@ export const onRequest = async (context) => {
           },
           updated_at: new Date().toISOString(),
         };
-        await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+        const createRes = await writeClient.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+        if (createRes.error) {
+          return new Response(JSON.stringify({ success: false, error: createRes.error.message }), { status: 500, headers: corsHeaders });
+        }
         resolvedExistingRow = newRecord;
       }
 
@@ -2790,14 +2826,24 @@ export const onRequest = async (context) => {
       studentRecord.updatedAt = new Date().toISOString();
 
       const dbRecord = buildPlatformUserDbRecord(studentRecord, resolvedExistingRow, isSelf ? user.id : null);
-      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      const saveRes = await writeClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
       }
+      if (!sbServiceKey && !staffCheck.isStaff) {
+        const verifyRow = await findPlatformUserRow(writeClient, { id: dbRecord.id, authUid: user.id, email: user.email });
+        const verifiedEnrolled = Array.isArray(verifyRow?.enrolled_course_ids) ? verifyRow.enrolled_course_ids : [];
+        if (!verifiedEnrolled.includes(courseId)) {
+          return new Response(JSON.stringify({
+            success: false,
+            error: 'تعذر تثبيت الاشتراك في قاعدة البيانات. تأكد من تفعيل صلاحية الكتابة في الخادم (SUPABASE_SERVICE_ROLE_KEY).',
+          }), { status: 500, headers: corsHeaders });
+        }
+      }
 
-      if (matchedCoupon) {
+      if (matchedCoupon && (sbServiceKey || staffCheck.isStaff)) {
         matchedCoupon.usedCount = Number(matchedCoupon.usedCount || 0) + 1;
-        const couponSaveRes = await serverSupabase.from('platform_store').upsert({
+        const couponSaveRes = await writeClient.from('platform_store').upsert({
           key: 'coupons', data: couponsList, updated_at: new Date().toISOString(),
         }, { onConflict: 'key' });
         if (couponSaveRes.error) console.error('[coupon] enrollment succeeded but usage count could not be persisted:', couponSaveRes.error.message);
@@ -3148,8 +3194,9 @@ export const onRequest = async (context) => {
         lastLogoutAt: nowIso,
         updatedAt: nowIso,
       };
+      const dbClient = getWriteClient(authRes.token);
       const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, row.auth_uid || null);
-      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      const saveRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
       }
@@ -3220,7 +3267,9 @@ export const onRequest = async (context) => {
             payload: s,
           }));
         if (rows.length > 0) {
-          await serverSupabase.from('exam_submissions').upsert(rows, { onConflict: 'id' });
+          const dbClient = getWriteClient(authRes.token);
+          const subSaveRes = await dbClient.from('exam_submissions').upsert(rows, { onConflict: 'id' });
+          if (subSaveRes.error) throw new Error(subSaveRes.error.message);
         }
       }
       return new Response(JSON.stringify({ success: true, count: allowed.length }), {
@@ -3235,7 +3284,7 @@ export const onRequest = async (context) => {
   if (path === '/api/courses/save' && request.method === 'POST') {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
-    const { user, staff: staffCheck } = authRes;
+    const { staff: staffCheck } = authRes;
     if (!staffCheck.isStaff) {
       return new Response(JSON.stringify({ error: 'صلاحية غير كافية: هذا الإجراء مخصص للمعلمين والإدارة فقط.' }), {
         status: 403,
@@ -3243,6 +3292,7 @@ export const onRequest = async (context) => {
       });
     }
     try {
+      const dbClient = getWriteClient(authRes.token);
       const body = await request.json().catch(() => ({}));
       const incomingCourses = Array.isArray(body.courses) ? body.courses : [];
       if (incomingCourses.length === 0) {
@@ -3252,7 +3302,7 @@ export const onRequest = async (context) => {
         });
       }
 
-      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+      const mediaRes = await dbClient.from('protected_course_media').select('course_id, media_payload');
       const mediaMap = new Map();
       if (!mediaRes.error && Array.isArray(mediaRes.data)) {
         for (const row of mediaRes.data) {
@@ -3262,59 +3312,125 @@ export const onRequest = async (context) => {
         }
       }
 
+      const nowIso = new Date().toISOString();
+      const catalogRows = [];
+      const mediaRows = [];
+
       for (const course of incomingCourses) {
         if (!course?.id) continue;
-        const prevMedia = mediaMap.get(course.id) || { videos: {}, pdfs: {} };
-        const nextMedia = { videos: { ...(prevMedia.videos || {}) }, pdfs: { ...(prevMedia.pdfs || {}) } };
+        const prevMedia = mediaMap.get(course.id) || { videos: {}, pdfs: {}, questionKeys: {} };
+        const nextMedia = {
+          videos: { ...(prevMedia.videos || {}) },
+          pdfs: { ...(prevMedia.pdfs || {}) },
+          questionKeys: { ...(prevMedia.questionKeys || {}) },
+        };
+
+        const sanitizeExamObj = (exam) => {
+          if (!exam) return exam;
+          const cleanQuestions = (exam.questions || []).map((q) => {
+            if (!q?.id) return q;
+            const prevKey = nextMedia.questionKeys[q.id] || {};
+            const hasNewKey = typeof q.correctOptionIndex === 'number' || Boolean(q.modelAnswer) || Boolean(q.modelAnswerImage);
+            if (hasNewKey) {
+              nextMedia.questionKeys[q.id] = {
+                ...(typeof q.correctOptionIndex === 'number' ? { correctOptionIndex: q.correctOptionIndex } : (typeof prevKey.correctOptionIndex === 'number' ? { correctOptionIndex: prevKey.correctOptionIndex } : {})),
+                ...(q.modelAnswer || prevKey.modelAnswer ? { modelAnswer: q.modelAnswer || prevKey.modelAnswer } : {}),
+                ...(q.modelAnswerImage || prevKey.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage || prevKey.modelAnswerImage } : {}),
+              };
+            }
+            return { ...q, correctOptionIndex: undefined, modelAnswer: undefined, modelAnswerImage: undefined };
+          });
+          return { ...exam, questions: cleanQuestions };
+        };
 
         const catalogLessons = (course.lessons || []).map((l) => ({
           ...l,
           videos: (l.videos || []).map((v) => {
+            const prevVid = v?.id ? (nextMedia.videos[v.id] || {}) : {};
+            const muxPlaybackId = v.muxPlaybackId || prevVid.muxPlaybackId || '';
+            const effectiveSourceType = v.sourceType && v.sourceType !== 'url'
+              ? v.sourceType
+              : (muxPlaybackId ? 'mux' : (prevVid.sourceType || v.sourceType));
+            const fallbackMux = muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : '';
             if (v?.id) {
               nextMedia.videos[v.id] = {
                 id: v.id,
-                title: v.title || '',
-                url: v.url || nextMedia.videos[v.id]?.url || '',
-                sourceType: v.sourceType || nextMedia.videos[v.id]?.sourceType || 'mux',
-                muxPlaybackId: v.muxPlaybackId || nextMedia.videos[v.id]?.muxPlaybackId || '',
-                muxAssetId: v.muxAssetId || nextMedia.videos[v.id]?.muxAssetId || '',
-                vcdnHlsUrl: v.vcdnHlsUrl || nextMedia.videos[v.id]?.vcdnHlsUrl || '',
-                vcdnEmbedUrl: v.vcdnEmbedUrl || nextMedia.videos[v.id]?.vcdnEmbedUrl || '',
-                vcdnVideoId: v.vcdnVideoId || nextMedia.videos[v.id]?.vcdnVideoId || '',
+                title: v.title || prevVid.title || '',
+                url: v.url || prevVid.url || fallbackMux || '',
+                ...(v.originalUrl || prevVid.originalUrl ? { originalUrl: v.originalUrl || prevVid.originalUrl } : {}),
+                ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+                ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                ...(v.muxAssetId || prevVid.muxAssetId ? { muxAssetId: v.muxAssetId || prevVid.muxAssetId } : {}),
+                ...(v.vcdnHlsUrl || prevVid.vcdnHlsUrl ? { vcdnHlsUrl: v.vcdnHlsUrl || prevVid.vcdnHlsUrl } : {}),
+                ...(v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl ? { vcdnEmbedUrl: v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl } : {}),
+                ...(v.vcdnVideoId || prevVid.vcdnVideoId ? { vcdnVideoId: v.vcdnVideoId || prevVid.vcdnVideoId } : {}),
               };
             }
             return {
               ...v,
-              url: v.muxPlaybackId ? `https://stream.mux.com/${v.muxPlaybackId}.m3u8` : (v.url || ''),
+              ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+              ...(muxPlaybackId ? { muxPlaybackId } : {}),
+              url: '',
+              originalUrl: undefined,
+              vcdnHlsUrl: undefined,
+              vcdnEmbedUrl: undefined,
+              vcdnVideoId: undefined,
+              ...(v.quiz ? { quiz: sanitizeExamObj(v.quiz) } : {}),
             };
           }),
+          pdfs: (l.pdfs || []).map((p) => {
+            if (p?.id) {
+              const prevPdf = nextMedia.pdfs[p.id] || {};
+              nextMedia.pdfs[p.id] = {
+                ...(p.fileUrl || prevPdf.fileUrl ? { fileUrl: p.fileUrl || prevPdf.fileUrl } : {}),
+              };
+            }
+            return { ...p, fileUrl: '' };
+          }),
+          exams: (l.exams || []).map(sanitizeExamObj),
         }));
 
         const catalogCourse = {
           ...course,
+          accessCode: undefined,
           lessons: catalogLessons,
+          exams: (course.exams || []).map(sanitizeExamObj),
         };
 
-        await serverSupabase.from('courses').upsert({
+        catalogRows.push({
           id: String(course.id),
-          title: course.title || 'كورس جديد',
-          instructor_id: course.instructorId || user.id,
           catalog_data: catalogCourse,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'id' });
-
-        await serverSupabase.from('protected_course_media').upsert({
+          updated_at: nowIso,
+        });
+        mediaRows.push({
           course_id: String(course.id),
           media_payload: nextMedia,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'course_id' });
+          updated_at: nowIso,
+        });
       }
 
-      return new Response(JSON.stringify({ success: true, count: incomingCourses.length, courses: incomingCourses }), {
+      if (catalogRows.length > 0) {
+        const catRes = await dbClient.from('courses').upsert(catalogRows, { onConflict: 'id' });
+        if (catRes.error) {
+          return new Response(JSON.stringify({ success: false, error: catRes.error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
+        const mediaSaveRes = await dbClient.from('protected_course_media').upsert(mediaRows, { onConflict: 'course_id' });
+        if (mediaSaveRes.error) {
+          return new Response(JSON.stringify({ success: false, error: mediaSaveRes.error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
+      }
+
+      return new Response(JSON.stringify({ success: true, count: catalogRows.length, courses: incomingCourses }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err?.message || 'فشل حفظ الكورسات.' }), {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل حفظ الكورسات.' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
@@ -3332,9 +3448,16 @@ export const onRequest = async (context) => {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     }
+    const dbClient = getWriteClient(authRes.token);
     const courseId = decodeURIComponent(courseDeleteMatch[1]);
-    await serverSupabase.from('courses').delete().eq('id', courseId);
-    await serverSupabase.from('protected_course_media').delete().eq('course_id', courseId);
+    const delCourseRes = await dbClient.from('courses').delete().eq('id', courseId);
+    if (delCourseRes.error) {
+      return new Response(JSON.stringify({ success: false, error: delCourseRes.error.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    await dbClient.from('protected_course_media').delete().eq('course_id', courseId);
     return new Response(JSON.stringify({ success: true, deletedCourseId: courseId }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });

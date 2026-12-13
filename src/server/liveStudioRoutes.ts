@@ -8,7 +8,7 @@ export interface LiveRoomDeps {
   requireRestrictedTeacher: express.RequestHandler;
   verifyBearerTokenStrict: (token: string) => Promise<any>;
   fetchCloudDocData: (docName: string) => Promise<any | null>;
-  syncToCloudRest: (docName: string, data: any) => Promise<boolean>;
+  syncToCloudRest: (docName: string, data: any, bearerToken?: string) => Promise<boolean>;
   getSupabaseServerConfig: () => { url: string; anonKey: string; serviceRoleKey: string; key: string };
   readDiskCourses: () => any[];
   readDiskUsers: () => any[];
@@ -87,14 +87,61 @@ export async function loadAllLiveSessions(
 }
 
 async function saveAllLiveSessions(
-  deps: Pick<LiveRoomDeps, 'syncToCloudRest'>,
-  list: any[]
+  deps: Pick<LiveRoomDeps, 'syncToCloudRest' | 'getSupabaseServerConfig'>,
+  list: any[],
+  bearerToken?: string
 ): Promise<void> {
-  const synced = await deps.syncToCloudRest('live_sessions', list).catch(() => false);
+  writeDiskLiveSessions(list);
+  const cfg = deps.getSupabaseServerConfig();
+  if (!cfg?.url || !cfg?.key) {
+    return;
+  }
+  const synced = await deps.syncToCloudRest('live_sessions', list, bearerToken).catch(() => false);
   if (!synced) {
     throw new Error('تعذر حفظ الحصص على السحابة. تحقق من اتصال قاعدة البيانات وإعدادات Supabase ثم أعد المحاولة.');
   }
-  writeDiskLiveSessions(list);
+}
+
+async function findCourseAcrossStores(
+  deps: Pick<LiveRoomDeps, 'readDiskCourses' | 'fetchCloudDocData' | 'getSupabaseServerConfig'>,
+  courseId: string,
+  bearerToken?: string
+): Promise<any | null> {
+  const cleanId = String(courseId || '').trim();
+  if (!cleanId) return null;
+
+  const diskCourse = deps.readDiskCourses().find((c: any) => String(c?.id || '') === cleanId);
+  if (diskCourse) return diskCourse;
+
+  try {
+    const cloudCourses = await deps.fetchCloudDocData('courses');
+    if (Array.isArray(cloudCourses)) {
+      const matched = cloudCourses.find((c: any) => String(c?.id || '') === cleanId);
+      if (matched) return matched;
+    }
+  } catch {}
+
+  try {
+    const cfg = deps.getSupabaseServerConfig();
+    const authJwt = cfg.serviceRoleKey || bearerToken || cfg.key;
+    if (cfg.url && cfg.key && authJwt) {
+      const res = await fetch(
+        `${cfg.url}/rest/v1/courses?id=eq.${encodeURIComponent(cleanId)}&select=id,catalog_data&limit=1`,
+        {
+          headers: { apikey: cfg.anonKey || cfg.key, Authorization: `Bearer ${authJwt}` },
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows[0]) {
+          return rows[0].catalog_data || rows[0];
+        }
+      }
+    }
+  } catch {}
+
+  return null;
 }
 
 export function sanitizeSessionForCaller(session: any, userId: string, isStaff: boolean) {
@@ -450,7 +497,9 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         return res.status(400).json({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' });
       }
 
-      const course = deps.readDiskCourses().find((c: any) => String(c.id) === courseId);
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+      const course = await findCourseAcrossStores(deps, courseId, bearerToken);
       if (!course || course.deliveryMode !== 'live') {
         return res.status(403).json({ success: false, error: 'يمكن جدولة الحصص في كورس مباشر فقط.' });
       }
@@ -477,7 +526,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
           updatedAt: nowIso,
         };
         sessions[existingIdx] = updated;
-        await saveAllLiveSessions(deps, sessions);
+        await saveAllLiveSessions(deps, sessions, bearerToken);
         return res.json({ success: true, session: updated });
       }
 
@@ -518,7 +567,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       };
 
       const next = [created, ...sessions];
-      await saveAllLiveSessions(deps, next);
+      await saveAllLiveSessions(deps, next, bearerToken);
       return res.json({ success: true, session: created });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' });
@@ -528,10 +577,12 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
   // 3. Delete scheduled live session (Teacher / Admin)
   app.delete('/api/live/sessions/:id', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
     try {
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       const id = String(req.params.id || '').trim();
       const sessions = await loadAllLiveSessions(deps);
       const next = sessions.filter((s) => s.id !== id);
-      await saveAllLiveSessions(deps, next);
+      await saveAllLiveSessions(deps, next, bearerToken);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'تعذر حذف الحصة.' });
@@ -541,6 +592,8 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
   // 4. Update session live status ('scheduled' | 'live' | 'ended') & syncState
   app.post('/api/live/sessions/:id/status', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
     try {
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       const id = String(req.params.id || '').trim();
       const status = req.body?.status;
       if (!['scheduled', 'live', 'ended'].includes(status)) {
@@ -552,7 +605,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
 
       const session = sessions[idx];
       if (status === 'live') {
-        const course = deps.readDiskCourses().find((c: any) => String(c.id) === String(session.courseId));
+        const course = await findCourseAcrossStores(deps, String(session.courseId), bearerToken);
         if (!course || course.deliveryMode !== 'live') {
           return res.status(403).json({ success: false, error: 'لا يمكن بدء بث لحصة غير مرتبطة بكورس مباشر.' });
         }
@@ -563,7 +616,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
         updatedAt: new Date().toISOString(),
       };
-      await saveAllLiveSessions(deps, sessions);
+      await saveAllLiveSessions(deps, sessions, bearerToken);
       broadcastRoomEvent(id, { type: 'session:status', status });
       if (status === 'live' && session.status !== 'live') {
         try {
@@ -593,7 +646,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
               readByUserIds: [],
               read: false,
             };
-            await deps.syncToCloudRest('notifications', [notification, ...previous].slice(0, 500));
+            await deps.syncToCloudRest('notifications', [notification, ...previous].slice(0, 500), bearerToken);
           }
         } catch (notificationError) {
           console.warn('Could not persist course-specific live notification:', notificationError);
@@ -625,7 +678,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
           syncState: { ...(sessions[idx].syncState || {}), ...merged },
           updatedAt: new Date().toISOString(),
         };
-        await saveAllLiveSessions(deps, sessions);
+        await saveAllLiveSessions(deps, sessions, String(req.headers?.authorization || '').startsWith('Bearer ') ? String(req.headers.authorization).slice(7).trim() : undefined);
       }
       return res.json({ success: true, syncState: merged });
     } catch (err: any) {
@@ -636,6 +689,8 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
   // 5. Book seat in upcoming session (Enrolled or free course student)
   app.post('/api/live/sessions/:id/book', deps.verifyCloudAuthToken, async (req: any, res) => {
     try {
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       const id = String(req.params.id || '').trim();
       const u = req.user;
       const uid = String(u?.uid || u?.id || '').trim();
@@ -649,7 +704,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       const staff = isUserStaff(u);
 
       if (!session.courseId) return res.status(400).json({ success: false, error: 'الحصة غير مرتبطة بكورس.' });
-      const targetCourse = deps.readDiskCourses().find((c: any) => String(c.id) === String(session.courseId));
+      const targetCourse = await findCourseAcrossStores(deps, String(session.courseId), bearerToken);
       if (!targetCourse || targetCourse.deliveryMode !== 'live') {
         return res.status(403).json({ success: false, error: 'الحجز متاح لحصص الكورسات المباشرة فقط.' });
       }
@@ -678,7 +733,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       }
 
       sessions[idx] = { ...session, bookings, updatedAt: new Date().toISOString() };
-      await saveAllLiveSessions(deps, sessions);
+      await saveAllLiveSessions(deps, sessions, bearerToken);
       return res.json({
         success: true,
         session: sanitizeSessionForCaller(sessions[idx], uid, staff),
@@ -741,13 +796,15 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         };
 
         if (id && id !== 'draft') {
+          const authHeader = String(req.headers?.authorization || '');
+          const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
           const sessions = await loadAllLiveSessions(deps);
           const idx = sessions.findIndex((s) => s.id === id);
           if (idx >= 0) {
             const mats = Array.isArray(sessions[idx].materials) ? [...sessions[idx].materials] : [];
             mats.push(material);
             sessions[idx] = { ...sessions[idx], materials: mats, updatedAt: new Date().toISOString() };
-            await saveAllLiveSessions(deps, sessions);
+            await saveAllLiveSessions(deps, sessions, bearerToken);
           }
         }
 
@@ -771,10 +828,12 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         const idx = sessions.findIndex((s) => s.id === id);
         if (idx < 0) return res.status(404).json({ success: false, error: 'الحصة غير موجودة.' });
 
+        const authHeader = String(req.headers?.authorization || '');
+        const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
         const mats = Array.isArray(sessions[idx].materials) ? sessions[idx].materials : [];
         const nextMats = mats.filter((m: any) => m.id !== materialId);
         sessions[idx] = { ...sessions[idx], materials: nextMats, updatedAt: new Date().toISOString() };
-        await saveAllLiveSessions(deps, sessions);
+        await saveAllLiveSessions(deps, sessions, bearerToken);
         return res.json({ success: true, materials: nextMats });
       } catch (err: any) {
         return res.status(500).json({ success: false, error: err?.message || 'تعذر حذف الملف.' });
@@ -855,8 +914,10 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         });
       }
 
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       sessions[idx] = { ...sessions[idx], raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
-      await saveAllLiveSessions(deps, sessions);
+      await saveAllLiveSessions(deps, sessions, bearerToken);
 
       broadcastRoomEvent(
         id,
@@ -907,13 +968,15 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
           : r
       );
 
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       sessions[idx] = {
         ...sessions[idx],
         approvedSpeakerIds: Array.from(approvedSet),
         raiseHandRequests: nextReqs,
         updatedAt: new Date().toISOString(),
       };
-      await saveAllLiveSessions(deps, sessions);
+      await saveAllLiveSessions(deps, sessions, bearerToken);
 
       broadcastRoomEvent(id, {
         type: 'hand:decision',
@@ -957,12 +1020,14 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       };
 
       const prevQ = Array.isArray(sessions[idx].privateQuestions) ? sessions[idx].privateQuestions : [];
+      const authHeader = String(req.headers?.authorization || '');
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
       sessions[idx] = {
         ...sessions[idx],
         privateQuestions: [question, ...prevQ].slice(0, 200),
         updatedAt: new Date().toISOString(),
       };
-      await saveAllLiveSessions(deps, sessions);
+      await saveAllLiveSessions(deps, sessions, bearerToken);
 
       broadcastRoomEvent(id, { type: 'qa:ask', question }, { teacherOnly: true });
       return res.json({ success: true, question });
