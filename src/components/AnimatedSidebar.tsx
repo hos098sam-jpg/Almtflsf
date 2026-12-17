@@ -47,6 +47,8 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
   onOpenHomeVisualEditor,
   onOpenThemeCustomizer,
 }) => {
+  if (!currentUser) return null;
+
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(COLLAPSED_KEY) === '1';
@@ -113,13 +115,19 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
     return (
       <div className="flex h-full flex-col overflow-y-auto px-3 py-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]">
         <div className="flex flex-1 flex-col gap-5">
-          <div className={`flex items-center ${compact ? 'justify-center' : 'justify-center px-1'}`}>
-            {!compact && (
-              <button type="button" onClick={() => navigate('home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
-                <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-16 w-auto max-w-full rounded-xl object-contain shadow-md" />
-              </button>
+          <div className="flex flex-col items-center gap-2">
+            {!compact ? (
+              <>
+                <button type="button" onClick={() => navigate('home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
+                  <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-16 w-auto max-w-full rounded-xl object-contain shadow-md" />
+                </button>
+                <div className="mt-1 w-full text-center px-1">
+                  <span className="text-[11px] font-black tracking-wider text-amber-400/90 dark:text-amber-600">أقسام المنصة</span>
+                </div>
+              </>
+            ) : (
+              <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-10 w-12 rounded-xl object-contain shadow-md" />
             )}
-            {compact && <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-10 w-12 rounded-xl object-contain shadow-md" />}
           </div>
 
           {isMobile && (
