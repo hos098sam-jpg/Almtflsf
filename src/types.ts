@@ -535,7 +535,11 @@ export interface StudentExamSubmission {
   essayReviews?: Record<string, EssayReviewItem>;
   startedAt?: string; // وقت وتاريخ الدخول
   submittedAt: string; // وقت وتاريخ الخروج / التسليم
+  submittedAtIso?: string;
+  createdAt?: string;
   attemptNumber?: number;
+  totalQuestions?: number;
+  isHomework?: boolean;
   durationMinutes?: number;
   durationTakenSeconds?: number;
   durationTakenFormatted?: string; // e.g. "18 دقيقة و 40 ثانية"

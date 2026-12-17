@@ -2283,6 +2283,7 @@ export default function App() {
       ...currentUser,
       examResults: updatedResults,
       ...(updatedGrants ? { examAttemptGrants: updatedGrants } : {}),
+      updatedAt: new Date().toISOString(),
     };
     setCurrentUser(updatedUser);
     saveCurrentUser(updatedUser);

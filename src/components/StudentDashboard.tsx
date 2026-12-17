@@ -22,6 +22,7 @@ import {
 import { Course, User, CourseExam, AppView } from '../types';
 import { getLessonProgressStats } from '../utils/lessonProgress';
 import { toCleanUrlId } from '../utils/urlRouter';
+import { ExamSubmissionsHistorySection } from './ExamSubmissionsHistorySection';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -483,109 +484,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* TAB 3: EXAM RESULTS */}
       {activeTab === 'exams' && (
-        <div className="space-y-6 animate-fadeIn">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-black text-slate-900 dark:text-white">
-              سجل نتائج الامتحانات والاختبارات التتابعية
-            </h3>
-            <span className="text-xs font-bold text-slate-500">
-              إجمالي الامتحانات المسجلة: {examResultsList.length}
-            </span>
-          </div>
-
-          {examResultsList.length === 0 ? (
-            <div className="p-10 rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-3">
-              <FileText className="w-12 h-12 text-slate-300 mx-auto" />
-              <h4 className="text-base font-black text-slate-800 dark:text-slate-200">
-                لم تقم بأداء أي امتحان إلكتروني حتى الآن
-              </h4>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                ابدأ بحل امتحانات المحاضرات من داخل الكورسات لتسجيل نتائجك واكتساب شهادات التفوق.
-              </p>
-              <button
-                onClick={() => onNavigate('courses')}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-700 cursor-pointer"
-              >
-                الدخول للامتحانات المتاحة
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {examResultsList.map((res, idx) => {
-                const isUnderReview = res.status === 'under_review';
-                const isPassed = !isUnderReview && (res.passed || res.percentage >= 60);
-                return (
-                  <div
-                    key={res.examId || idx}
-                    className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          isUnderReview
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400'
-                            : isPassed
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400'
-                            : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400'
-                        }`}
-                      >
-                        {isUnderReview ? (
-                          <Clock className="w-5 h-5" />
-                        ) : isPassed ? (
-                          <CheckCircle2 className="w-5 h-5" />
-                        ) : (
-                          <Percent className="w-5 h-5" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="font-black text-sm text-slate-900 dark:text-white">
-                          امتحان إلكتروني: {res.examId}
-                        </div>
-                        <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                          <span>التاريخ: {res.completedAt || res.submittedAt || 'مكتمل حديثاً'}</span>
-                          <span>•</span>
-                          <span
-                            className={
-                              isUnderReview
-                                ? 'text-amber-600 font-black'
-                                : isPassed
-                                ? 'text-emerald-600 font-bold'
-                                : 'text-rose-600 font-bold'
-                            }
-                          >
-                            {isUnderReview
-                              ? 'قيد التصحيح (بانتظار المدرس) ⏳'
-                              : isPassed
-                              ? 'ناجح بامتياز ✅'
-                              : 'بحاجة لإعادة المحاولة ⚠️'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <div className="text-left sm:text-right">
-                        {isUnderReview ? (
-                          <div className="text-xs font-black px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                            قيد التصحيح ⏳
-                          </div>
-                        ) : (
-                          <>
-                            <div className="text-lg font-black font-mono text-slate-900 dark:text-white">
-                              {res.score} / {res.maxScore || 10}
-                            </div>
-                            <div className="text-xs font-bold text-indigo-600 font-mono">
-                              {res.percentage}%
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        <div className="animate-fadeIn">
+          <ExamSubmissionsHistorySection
+            currentUser={currentUser}
+            allCourses={courses}
+            onBrowseCourses={() => onNavigate('courses')}
+            sectionId="dashboard-exam-results-history"
+          />
         </div>
       )}
 

@@ -68,6 +68,23 @@ export const FloatingSupportChat: React.FC<FloatingSupportChatProps> = ({
     }
   }, [currentUser]);
 
+  useEffect(() => {
+    const handleOpenSupport = () => {
+      const lowerEmail = String(currentUser?.email || '').toLowerCase();
+      if (
+        (currentUser?.role === 'admin' || lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com') &&
+        onOpenAdminSupport
+      ) {
+        onOpenAdminSupport();
+        return;
+      }
+      setIsOpen(true);
+      setUnreadCount(0);
+    };
+    window.addEventListener('al_motafalsifa_open_support', handleOpenSupport);
+    return () => window.removeEventListener('al_motafalsifa_open_support', handleOpenSupport);
+  }, [currentUser, onOpenAdminSupport]);
+
   const normalizePhone = (raw: string) =>
     String(raw || '')
       .replace(/\s+/g, '')

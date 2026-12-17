@@ -90,6 +90,11 @@ alter table public.exam_submissions add column if not exists percentage numeric 
 alter table public.exam_submissions add column if not exists passed boolean not null default false;
 alter table public.exam_submissions add column if not exists submitted_at timestamptz not null default now();
 
+-- Ensure every attempt for (student_id, exam_id, attempt_number) is an independent row (never overwrites prior attempts)
+create unique index if not exists idx_exam_submissions_unique_attempt
+  on public.exam_submissions(student_id, exam_id, attempt_number)
+  where exam_id is not null;
+
 -- 8. Dedicated Course Subscriptions (authoritative source of truth for enrollment & video access)
 create table if not exists public.course_subscriptions (
   id text primary key,

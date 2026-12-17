@@ -374,7 +374,8 @@ function mapRowToUser(row: any): User | null {
         ? row.wallet_balance
         : Number(row.wallet_balance ?? profile.walletBalance ?? 0) || 0,
     enrolledCourseIds: Array.from(new Set(resolvedEnrolled)),
-    updatedAt: profile.updatedAt || row.updated_at || undefined,
+    examAttemptGrants: {},
+    updatedAt: row.updated_at || profile.updatedAt || undefined,
     _enrolledSynced: true,
     registeredAt: profile.registeredAt || extracted.registeredAt || new Date().toISOString().split('T')[0],
     schoolYear: profile.schoolYear || extracted.schoolYear || 'الصف الأول الثانوي',
@@ -1390,33 +1391,158 @@ export async function saveWalletCodesToSupabase(codes: WalletRechargeCode[]): Pr
   }
 }
 
-export async function loadSubmissionsFromSupabase(): Promise<StudentExamSubmission[] | null> {
+function normalizeSupabaseSubmissionRow(r: any): StudentExamSubmission | null {
+  if (!r || typeof r !== 'object') return null;
+  const payload = r.payload && typeof r.payload === 'object' ? r.payload : {};
+  const createdIso = String(r.submitted_at || r.created_at || payload.submittedAtIso || payload.createdAt || '');
+  const id = String(r.id || payload.submissionId || payload.id || '');
+  if (!id) return null;
+  const totalScore = Number(payload.totalScore ?? payload.score ?? r.score ?? 0);
+  const maxScore = Number(payload.maxScore ?? r.max_score ?? 100);
+  const percentage = Number(payload.percentage ?? r.percentage ?? (maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0));
+  return {
+    ...payload,
+    id,
+    submissionId: String(payload.submissionId || id),
+    studentId: String(r.student_id || payload.studentId || ''),
+    courseId: String(r.course_id || payload.courseId || ''),
+    examId: String(r.exam_id || payload.examId || ''),
+    attemptNumber: Math.max(1, Number(r.attempt_number || payload.attemptNumber) || 1),
+    totalScore,
+    score: totalScore,
+    maxScore,
+    percentage,
+    passed: typeof payload.passed === 'boolean' ? payload.passed : Boolean(r.passed),
+    submittedAt: String(payload.submittedAt || createdIso),
+    submittedAtIso: createdIso,
+    createdAt: createdIso,
+    mcqAnswers: payload.mcqAnswers || {},
+    essayAnswers: payload.essayAnswers || {},
+    isSubmitted: payload.isSubmitted ?? true,
+  } as StudentExamSubmission;
+}
+
+export async function loadSubmissionsFromSupabase(studentIds?: string[]): Promise<StudentExamSubmission[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data, error } = await client.from('exam_submissions').select('payload');
+    const cleanIds = Array.isArray(studentIds)
+      ? Array.from(new Set(studentIds.map((v) => String(v || '').trim()).filter(Boolean)))
+      : [];
+    let query = client
+      .from('exam_submissions')
+      .select('id, student_id, course_id, exam_id, attempt_number, score, max_score, percentage, passed, submitted_at, created_at, payload')
+      .order('created_at', { ascending: false });
+    if (cleanIds.length > 0) {
+      query = query.in('student_id', cleanIds);
+    }
+    let { data, error } = await query;
+    if (error && /column .* does not exist/i.test(String(error.message || ''))) {
+      let fallback = client
+        .from('exam_submissions')
+        .select('id, student_id, course_id, exam_id, created_at, payload')
+        .order('created_at', { ascending: false });
+      if (cleanIds.length > 0) {
+        fallback = fallback.in('student_id', cleanIds);
+      }
+      const fbRes = await fallback;
+      data = fbRes.data as any;
+      error = fbRes.error;
+    }
     if (error || !Array.isArray(data)) return null;
-    return data.map((r: any) => r.payload).filter(Boolean);
+    return data.map(normalizeSupabaseSubmissionRow).filter((x): x is StudentExamSubmission => Boolean(x));
   } catch {
     return null;
   }
 }
 
-export async function saveSubmissionsToSupabase(submissions: StudentExamSubmission[]): Promise<boolean> {
+export async function saveSubmissionsToSupabase(
+  submissions: StudentExamSubmission[],
+  options?: { allowOverwrite?: boolean }
+): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client || !Array.isArray(submissions)) return false;
   try {
-    const rows = submissions
-      .filter((s) => s && (s.submissionId || (s as any).id))
-      .map((s) => ({
-        id: s.submissionId || (s as any).id,
-        student_id: s.studentId || '',
+    const allowOverwrite = Boolean(options?.allowOverwrite);
+    // Track highest attempt number per (student_id, exam_id) inside this batch so every row gets an ascending attempt_number
+    const highestAttemptByPair = new Map<string, number>();
+    const validSubs = submissions.filter((s) => s && (s.submissionId || (s as any).id || (s.studentId && s.examId)));
+    for (const s of validSubs) {
+      const pairKey = `${String(s.studentId || '')}::${String(s.examId || '')}`;
+      const num = Number(s.attemptNumber);
+      if (Number.isFinite(num) && num >= 1) {
+        highestAttemptByPair.set(pairKey, Math.max(highestAttemptByPair.get(pairKey) || 0, Math.floor(num)));
+      }
+    }
+
+    const fullRows: any[] = [];
+    const minimalRows: any[] = [];
+    for (const s of validSubs) {
+      const studentId = String(s.studentId || '').trim();
+      const examId = String(s.examId || '').trim();
+      const pairKey = `${studentId}::${examId}`;
+      let attemptNumber = Number(s.attemptNumber);
+      if (!Number.isFinite(attemptNumber) || attemptNumber < 1) {
+        attemptNumber = (highestAttemptByPair.get(pairKey) || 0) + 1;
+        highestAttemptByPair.set(pairKey, attemptNumber);
+      } else {
+        attemptNumber = Math.floor(attemptNumber);
+      }
+      const rawId = String(s.submissionId || (s as any).id || '').trim();
+      const safeStu = studentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'st';
+      const safeEx = examId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'ex';
+      const rowId = rawId || `sub_${safeStu}__${safeEx}__att_${attemptNumber}`;
+      const submittedIso = String(
+        (s as any).submittedAtIso || (s as any).createdAt || (s.submittedAt && !isNaN(Date.parse(s.submittedAt)) ? new Date(s.submittedAt).toISOString() : new Date().toISOString())
+      );
+      const totalScore = Number(s.totalScore ?? s.score ?? 0);
+      const maxScore = Number(s.maxScore ?? 100);
+      const percentage = Number(s.percentage ?? (maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0));
+      const payload = {
+        ...s,
+        id: rowId,
+        submissionId: rowId,
+        attemptNumber,
+        submittedAtIso: submittedIso,
+      };
+      fullRows.push({
+        id: rowId,
+        student_id: studentId,
         course_id: s.courseId || null,
-        exam_id: s.examId || null,
-        payload: s,
-      }));
-    if (rows.length === 0) return true;
-    const { error } = await client.from('exam_submissions').upsert(rows, { onConflict: 'id' });
+        exam_id: examId || null,
+        attempt_number: attemptNumber,
+        score: totalScore,
+        max_score: maxScore,
+        percentage,
+        passed: Boolean(s.passed),
+        submitted_at: submittedIso,
+        payload,
+      });
+      minimalRows.push({
+        id: rowId,
+        student_id: studentId,
+        course_id: s.courseId || null,
+        exam_id: examId || null,
+        payload,
+      });
+    }
+
+    if (fullRows.length === 0) return true;
+
+    const upsertOpts = allowOverwrite
+      ? { onConflict: 'id' }
+      : { onConflict: 'id', ignoreDuplicates: true };
+
+    let { error } = await client.from('exam_submissions').upsert(fullRows, upsertOpts);
+    if (error && /column .* does not exist/i.test(String(error.message || ''))) {
+      const fbRes = await client.from('exam_submissions').upsert(minimalRows, upsertOpts);
+      error = fbRes.error;
+    }
+    if (error && !allowOverwrite && (String(error.code || '') === '23505' || /duplicate key/i.test(String(error.message || '')))) {
+      // Unique (student_id, exam_id, attempt_number) already exists — never overwrite prior attempts
+      setLastSupabaseError(null);
+      return true;
+    }
     if (error) {
       setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ تسليمات الامتحانات في Supabase'));
       return false;

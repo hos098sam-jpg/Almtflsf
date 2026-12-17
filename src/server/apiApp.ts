@@ -10195,8 +10195,13 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       passingPercentage,
     } = req.body;
 
-    const studentUid = bodyStudentId || tokenUser.uid;
-    if (!isStaffUser(tokenUser) && studentUid !== tokenUser.uid) {
+    const diskUsers = readDiskUsers();
+    const callerDiskUser = diskUsers.find(
+      (u: any) => u && (u.id === tokenUser.uid || u.auth_uid === tokenUser.uid)
+    );
+    const callerCanonicalId = String(callerDiskUser?.id || tokenUser.uid);
+    const studentUid = bodyStudentId || callerCanonicalId;
+    if (!isStaffUser(tokenUser) && String(studentUid) !== String(tokenUser.uid) && String(studentUid) !== callerCanonicalId) {
       return res.status(403).json({ error: "غير مصرح: لا يمكنك تسليم امتحان نيابةً عن طالب آخر." });
     }
     if (!examId) {
@@ -10213,10 +10218,10 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
     let studentSchoolYear = bodyStudentSchoolYear || "الصف الأول الثانوي";
 
     // Also enrich from local disk users if available
-    const diskUsers = readDiskUsers();
-    const matchedDiskUser = diskUsers.find(
-      (u: any) => u && (u.id === studentUid || (studentPhone && u.phone === studentPhone))
-    );
+    const matchedDiskUser =
+      diskUsers.find((u: any) => u && (u.id === studentUid || u.auth_uid === studentUid)) ||
+      (String(studentUid) === callerCanonicalId || String(studentUid) === String(tokenUser.uid) ? callerDiskUser : undefined) ||
+      diskUsers.find((u: any) => u && studentPhone && u.phone === studentPhone);
     if (matchedDiskUser) {
       studentName = matchedDiskUser.name || studentName;
       studentPhone = matchedDiskUser.phone || studentPhone;
@@ -10241,42 +10246,90 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       return res.status(404).json({ error: "تعذر العثور على نموذج الامتحان المعتمد على الخادم للتصحيح." });
     }
 
+    const isStaffSelfPreview =
+      isStaffUser(tokenUser) &&
+      (!bodyStudentId || String(bodyStudentId) === String(tokenUser.uid) || String(bodyStudentId) === callerCanonicalId);
+
     const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
     const { url: submitSbUrl, key: submitSbKey } = getSupabaseServerConfig();
+    const studentIdSet = new Set([studentUid, tokenUser.uid, matchedDiskUser?.id, matchedDiskUser?.auth_uid].filter(Boolean).map(String));
+    const cleanStudentIds = Array.from(studentIdSet).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean);
     let extraAttempts = 0;
-    if (submitSbUrl && submitSbKey) {
-      try {
-        const cleanIds = Array.from(new Set([studentUid, tokenUser.uid, matchedDiskUser?.id].filter(Boolean).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean)));
-        if (cleanIds.length > 0) {
-          const gRes = await fetch(
-            `${submitSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanIds.map(encodeURIComponent).join(",")})`,
-            { headers: buildSupabaseRestHeaders(submitSbKey) }
-          );
-          if (gRes.ok) {
-            const rows = await gRes.json().catch(() => []);
-            if (Array.isArray(rows)) {
-              for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+    if (!isStaffSelfPreview) {
+      if (submitSbUrl && submitSbKey) {
+        try {
+          if (cleanStudentIds.length > 0) {
+            const gRes = await fetch(
+              `${submitSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanStudentIds.map(encodeURIComponent).join(",")})`,
+              { headers: buildSupabaseRestHeaders(submitSbKey) }
+            );
+            if (gRes.ok) {
+              const rows = await gRes.json().catch(() => []);
+              if (Array.isArray(rows)) {
+                for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+              }
             }
           }
-        }
-      } catch {}
-    } else {
-      extraAttempts = Math.max(0, Number(matchedDiskUser?.examAttemptGrants?.[examId]) || 0);
+        } catch {}
+      } else {
+        extraAttempts = Math.max(0, Number(matchedDiskUser?.examAttemptGrants?.[examId]) || 0);
+      }
     }
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
 
-    // Count existing attempts across disk & in-memory submissions
+    // Count existing attempts across disk, in-memory, AND Supabase exam_submissions when configured
     const seenSubIds = new Set<string>();
     const priorSubsList: any[] = [];
-    const studentIdSet = new Set([studentUid, tokenUser.uid, matchedDiskUser?.id].filter(Boolean).map(String));
-    for (const sub of [...readDiskSubmissions(), ...Array.from(inMemorySubmissionsStore.values())]) {
-      const sid = String(sub?.submissionId || sub?.id || "");
-      if (!sub || sub.examId !== examId || !studentIdSet.has(String(sub.studentId || "")) || (sid && seenSubIds.has(sid))) continue;
-      if (sid) seenSubIds.add(sid);
-      priorSubsList.push(sub);
+    let cloudProfileCount = 0;
+    if (!isStaffSelfPreview) {
+      for (const sub of [...readDiskSubmissions(), ...Array.from(inMemorySubmissionsStore.values())]) {
+        const sid = String(sub?.submissionId || sub?.id || "");
+        if (!sub || sub.examId !== examId || !studentIdSet.has(String(sub.studentId || "")) || (sid && seenSubIds.has(sid))) continue;
+        if (sid) seenSubIds.add(sid);
+        priorSubsList.push(sub);
+      }
+      if (submitSbUrl && submitSbKey && cleanStudentIds.length > 0) {
+        const sbSubRes = await fetch(
+          `${submitSbUrl}/rest/v1/exam_submissions?select=id,payload,attempt_number,score,max_score,percentage,created_at&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanStudentIds.map(encodeURIComponent).join(",")})&order=created_at.asc`,
+          { headers: buildSupabaseRestHeaders(submitSbKey) }
+        ).catch(() => null);
+        if (!sbSubRes || !sbSubRes.ok) {
+          return res.status(500).json({ success: false, error: "تعذر التحقق من سجل محاولاتك السابقة. يرجى إعادة المحاولة." });
+        }
+        const sbRows = await sbSubRes.json().catch(() => []);
+        if (Array.isArray(sbRows)) {
+          for (const r of sbRows) {
+            const sid = String(r?.id || r?.payload?.submissionId || "");
+            if (sid && seenSubIds.has(sid)) continue;
+            if (sid) seenSubIds.add(sid);
+            priorSubsList.push({
+              ...(r?.payload || {}),
+              id: r?.id,
+              submissionId: r?.payload?.submissionId || r?.id,
+              attemptNumber: r?.attempt_number || r?.payload?.attemptNumber || priorSubsList.length + 1,
+              totalScore: r?.payload?.totalScore ?? r?.score ?? 0,
+              maxScore: r?.payload?.maxScore ?? r?.max_score ?? 100,
+              percentage: r?.payload?.percentage ?? r?.percentage ?? 0,
+            });
+          }
+        }
+        const sbUserRes = await fetch(
+          `${submitSbUrl}/rest/v1/platform_users?select=profile_data&id=in.(${cleanStudentIds.map(encodeURIComponent).join(",")})&limit=3`,
+          { headers: buildSupabaseRestHeaders(submitSbKey) }
+        ).catch(() => null);
+        if (sbUserRes && sbUserRes.ok) {
+          const uRows = await sbUserRes.json().catch(() => []);
+          if (Array.isArray(uRows)) {
+            for (const ur of uRows) {
+              cloudProfileCount = Math.max(cloudProfileCount, Number(ur?.profile_data?.examResults?.[examId]?.attemptsCount) || 0);
+            }
+          }
+        }
+      }
     }
-    const savedProfileCount = Math.max(0, Number(matchedDiskUser?.examResults?.[examId]?.attemptsCount) || 0);
+    const savedProfileCount = Math.max(cloudProfileCount, Number(matchedDiskUser?.examResults?.[examId]?.attemptsCount) || 0);
     const totalPriorAttempts = Math.max(priorSubsList.length, savedProfileCount);
+    const maxPriorAttemptNum = priorSubsList.reduce((mx, s) => Math.max(mx, Number(s?.attemptNumber) || 0), 0);
     if (!isStaffUser(tokenUser) && totalPriorAttempts >= effectiveMaxAttempts) {
       const priorSub = priorSubsList[priorSubsList.length - 1] || {};
       return res.json({
@@ -10294,7 +10347,7 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
         effectiveMaxAttempts,
         maxAttempts: effectiveMaxAttempts,
         remainingAttempts: 0,
-        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
+        message: "لقد استنفدت جميع محاولاتك المتاحة لهذا الامتحان.",
       });
     }
 
@@ -10360,8 +10413,13 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       ? await deepSanitizeAndCompress(essayAnswerImages)
       : {};
 
-    const currentAttemptIndex = totalPriorAttempts + 1;
-    const submissionId = `sub-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const currentAttemptIndex = isStaffSelfPreview ? 0 : Math.max(totalPriorAttempts, maxPriorAttemptNum) + 1;
+    const safeStuPart = String(studentUid || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+    const safeExPart = String(examId || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+    const submissionId = isStaffSelfPreview
+      ? `preview-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      : `sub_${safeStuPart}__${safeExPart}__att_${currentAttemptIndex}`;
+    const submittedIso = new Date().toISOString();
     const nowFormatted = submittedAtFormatted || new Date().toLocaleString("ar-EG");
     const submissionData = {
       id: submissionId,
@@ -10384,8 +10442,10 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       essayGrades: {},
       status: submissionStatus,
       passingPercentage: effectivePassingPct,
-      attemptNumber: attemptNumber || currentAttemptIndex,
+      attemptNumber: currentAttemptIndex,
       maxAttempts: effectiveMaxAttempts,
+      baseMaxAttempts,
+      extraAttempts,
       mcqScore,
       totalPossibleMcq,
       essayScore,
@@ -10399,9 +10459,75 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       durationTakenFormatted: durationTakenFormatted || "",
       startedAt: startedAt || nowFormatted,
       submittedAt: nowFormatted,
+      submittedAtIso: submittedIso,
+      createdAt: submittedIso,
+      totalQuestions: Array.isArray(matchedExam.questions) ? matchedExam.questions.length : 0,
       isSubmitted: true,
       passed: isPassed,
     };
+
+    if (isStaffSelfPreview) {
+      return res.json({
+        success: true,
+        isPreview: true,
+        submission: { ...submissionData, isPreview: true },
+        questionSolutions,
+        totalScore: finalTotalScore,
+        maxScore: finalMaxScore,
+        percentage: finalPercentage,
+        passed: isPassed,
+        attemptNumber: 0,
+        attemptsUsed: 0,
+        baseMaxAttempts,
+        extraAttempts: 0,
+        effectiveMaxAttempts: baseMaxAttempts,
+        maxAttempts: baseMaxAttempts,
+        remainingAttempts: baseMaxAttempts,
+        message: "معاينة تجريبية للإدارة / المعلمة — لم يتم تسجيل محاولة في قاعدة البيانات.",
+      });
+    }
+
+    if (submitSbUrl && submitSbKey) {
+      const insertRes = await fetch(`${submitSbUrl}/rest/v1/exam_submissions`, {
+        method: "POST",
+        headers: buildSupabaseRestHeaders(submitSbKey, { "Content-Type": "application/json", Prefer: "return=minimal" }),
+        body: JSON.stringify({
+          id: submissionId,
+          student_id: String(studentUid),
+          course_id: courseId || null,
+          exam_id: examId,
+          attempt_number: currentAttemptIndex,
+          score: finalTotalScore,
+          max_score: finalMaxScore,
+          percentage: finalPercentage,
+          passed: isPassed,
+          submitted_at: submittedIso,
+          payload: submissionData,
+        }),
+      }).catch(() => null);
+      if (insertRes && insertRes.status === 409) {
+        return res.json({
+          success: true,
+          alreadySubmitted: true,
+          attemptsExhausted: currentAttemptIndex >= effectiveMaxAttempts,
+          submission: submissionData,
+          totalScore: finalTotalScore,
+          maxScore: finalMaxScore,
+          percentage: finalPercentage,
+          attemptNumber: currentAttemptIndex,
+          attemptsUsed: currentAttemptIndex,
+          baseMaxAttempts,
+          extraAttempts,
+          effectiveMaxAttempts,
+          maxAttempts: effectiveMaxAttempts,
+          remainingAttempts: Math.max(0, effectiveMaxAttempts - currentAttemptIndex),
+          message: "تم تسجيل هذه المحاولة مسبقاً.",
+        });
+      }
+      if (!insertRes || !insertRes.ok) {
+        return res.status(500).json({ success: false, error: "تعذر حفظ محاولة الامتحان في قاعدة البيانات. يرجى إعادة المحاولة." });
+      }
+    }
 
     // Save in memory store
     inMemorySubmissionsStore.set(submissionId, submissionData);
@@ -10414,14 +10540,12 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       );
       filteredSubs.unshift(submissionData);
       writeDiskSubmissions(filteredSubs);
-      syncToCloudRest("submissions", filteredSubs).catch(() => {});
-    } catch (diskErr) {}
+    } catch {}
 
     // Also update student's examResults in disk users.json so lesson locks & teacher reports update immediately
     try {
       if (matchedDiskUser) {
         const prevRes = matchedDiskUser.examResults?.[examId];
-        const nextAttempts = (Number(prevRes?.attemptsCount) || 0) + 1;
         matchedDiskUser.examResults = {
           ...(matchedDiskUser.examResults || {}),
           [examId]: {
@@ -10435,7 +10559,9 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
                   ? true
                   : isPassed,
             status: submissionStatus,
-            attemptsCount: nextAttempts,
+            attemptsCount: currentAttemptIndex,
+            extraAttempts,
+            effectiveMaxAttempts,
             completedAt: nowFormatted,
             startedAt: startedAt || prevRes?.startedAt || nowFormatted,
             submittedAt: nowFormatted,
@@ -10445,10 +10571,10 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
               durationTakenFormatted || prevRes?.durationTakenFormatted || "",
           },
         };
+        matchedDiskUser.updatedAt = new Date().toISOString();
         writeDiskUsers(diskUsers);
-        syncToCloudRest("users", diskUsers).catch(() => {});
       }
-    } catch (userUpdateErr) {}
+    } catch {}
 
     return res.json({
       success: true,
@@ -10498,28 +10624,66 @@ app.get("/api/exams/:examId/attempts", verifyCloudAuthToken, async (req: Authent
 
     const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
     const { url: attSbUrl, key: attSbKey } = getSupabaseServerConfig();
+    const cleanIds = Array.from(idSet).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean);
     let extraAttempts = 0;
-    if (attSbUrl && attSbKey) {
+    let cloudProfileCount = 0;
+    if (attSbUrl && attSbKey && cleanIds.length > 0) {
+      const sbSubRes = await fetch(
+        `${attSbUrl}/rest/v1/exam_submissions?select=id,payload,attempt_number,score,max_score,percentage,created_at&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanIds.map(encodeURIComponent).join(",")})&order=created_at.asc`,
+        { headers: buildSupabaseRestHeaders(attSbKey) }
+      ).catch(() => null);
+      if (!sbSubRes || !sbSubRes.ok) {
+        return res.status(500).json({ success: false, error: "تعذر التحقق من سجل محاولات الامتحان. يرجى المحاولة مرة أخرى." });
+      }
+      const sbRows = await sbSubRes.json().catch(() => []);
+      if (Array.isArray(sbRows)) {
+        for (const r of sbRows) {
+          const sid = String(r?.id || r?.payload?.submissionId || "");
+          if (sid && seen.has(sid)) continue;
+          if (sid) seen.add(sid);
+          submissions.push({
+            ...(r?.payload || {}),
+            id: r?.id,
+            submissionId: r?.payload?.submissionId || r?.id,
+            attemptNumber: r?.attempt_number || r?.payload?.attemptNumber || submissions.length + 1,
+            totalScore: r?.payload?.totalScore ?? r?.score ?? 0,
+            maxScore: r?.payload?.maxScore ?? r?.max_score ?? 100,
+            percentage: r?.payload?.percentage ?? r?.percentage ?? 0,
+          });
+        }
+        submissions.sort((a, b) => (Number(a.attemptNumber) || 0) - (Number(b.attemptNumber) || 0));
+      }
       try {
-        const cleanIds = Array.from(idSet).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean);
-        if (cleanIds.length > 0) {
-          const gRes = await fetch(
+        const [gRes, uRes] = await Promise.all([
+          fetch(
             `${attSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanIds.map(encodeURIComponent).join(",")})`,
             { headers: buildSupabaseRestHeaders(attSbKey) }
-          );
-          if (gRes.ok) {
-            const rows = await gRes.json().catch(() => []);
-            if (Array.isArray(rows)) {
-              for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+          ).catch(() => null),
+          fetch(
+            `${attSbUrl}/rest/v1/platform_users?select=profile_data&id=in.(${cleanIds.map(encodeURIComponent).join(",")})&limit=3`,
+            { headers: buildSupabaseRestHeaders(attSbKey) }
+          ).catch(() => null),
+        ]);
+        if (gRes && gRes.ok) {
+          const rows = await gRes.json().catch(() => []);
+          if (Array.isArray(rows)) {
+            for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+          }
+        }
+        if (uRes && uRes.ok) {
+          const uRows = await uRes.json().catch(() => []);
+          if (Array.isArray(uRows)) {
+            for (const ur of uRows) {
+              cloudProfileCount = Math.max(cloudProfileCount, Number(ur?.profile_data?.examResults?.[examId]?.attemptsCount) || 0);
             }
           }
         }
       } catch {}
-    } else {
+    } else if (!attSbUrl || !attSbKey) {
       extraAttempts = Math.max(0, Number(matchedUser?.examAttemptGrants?.[examId]) || 0);
     }
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
-    const savedProfileCount = Math.max(0, Number(matchedUser?.examResults?.[examId]?.attemptsCount) || 0);
+    const savedProfileCount = Math.max(cloudProfileCount, Number(matchedUser?.examResults?.[examId]?.attemptsCount) || 0);
     const attemptsUsed = Math.max(submissions.length, savedProfileCount);
     const remainingAttempts = Math.max(0, effectiveMaxAttempts - attemptsUsed);
     const hasExhaustedAttempts = !isStaffUser(tokenUser) && attemptsUsed >= effectiveMaxAttempts;
@@ -10666,28 +10830,56 @@ app.get("/api/exams/:examId/review-solutions", verifyCloudAuthToken, async (req:
     const staff = isStaffUser(req.user);
 
     if (!staff) {
-      const uid = req.user?.uid;
+      const uid = String(req.user?.uid || "");
+      const email = String(req.user?.email || "").trim().toLowerCase();
+      const userObj = readDiskUsers().find(
+        (u: any) =>
+          u &&
+          (String(u.id || "") === uid ||
+            String(u.auth_uid || "") === uid ||
+            (email && String(u.email || "").trim().toLowerCase() === email))
+      );
+      const ownIds = new Set(
+        [uid, userObj?.id, userObj?.auth_uid].filter(Boolean).map((v) => String(v))
+      );
+      const cleanOwnIds = Array.from(ownIds).map((v) => v.replace(/[,()]/g, "")).filter(Boolean);
       const hasInMem = Array.from(inMemorySubmissionsStore.values()).some(
-        (s: any) => s && s.examId === examId && s.studentId === uid
+        (s: any) => s && s.examId === examId && ownIds.has(String(s.studentId || ""))
       );
       const hasOnDisk = readDiskSubmissions().some(
-        (s: any) => s && s.examId === examId && s.studentId === uid
+        (s: any) => s && s.examId === examId && ownIds.has(String(s.studentId || ""))
       );
-      const userObj = readDiskUsers().find((u: any) => u && u.id === uid);
       const hasInProfile = Boolean(userObj?.examResults?.[examId]);
-      if (!hasInMem && !hasOnDisk && !hasInProfile) {
+      let hasInSupabase = false;
+      const revSbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
+      const revSbKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+      if (!hasInMem && !hasOnDisk && !hasInProfile && revSbUrl && revSbKey && cleanOwnIds.length > 0) {
+        try {
+          const sbCheck = await fetch(
+            `${revSbUrl}/rest/v1/exam_submissions?select=id&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanOwnIds.map(encodeURIComponent).join(",")})&limit=1`,
+            { headers: buildSupabaseRestHeaders(revSbKey) }
+          );
+          if (sbCheck.ok) {
+            const rows = await sbCheck.json().catch(() => []);
+            hasInSupabase = Array.isArray(rows) && rows.length > 0;
+          }
+        } catch {}
+      }
+      if (!hasInMem && !hasOnDisk && !hasInProfile && !hasInSupabase) {
         return res.status(403).json({ error: "غير مصرح: نموذج الإجابة متاح فقط بعد تسليم الامتحان." });
       }
     }
 
     const matchedExam = findExamLocally(examId, courseId);
     if (!matchedExam || !Array.isArray(matchedExam.questions)) {
-      return res.json({ success: true, questionSolutions: {} });
+      return res.json({ success: true, questionSolutions: {}, questions: [] });
     }
 
     const questionSolutions: Record<string, any> = {};
+    const questions: any[] = [];
     matchedExam.questions.forEach((q: any, idx: number) => {
       const qId = String(q.id || `q_${idx}`);
+      const isMCQ = q.type === "mcq" || (!q.type && Array.isArray(q.options) && q.options.length > 0);
       questionSolutions[qId] = {
         correctOptionIndex: q.correctOptionIndex,
         modelAnswer: q.modelAnswer,
@@ -10695,9 +10887,18 @@ app.get("/api/exams/:examId/review-solutions", verifyCloudAuthToken, async (req:
         rubricCriteria: q.rubricCriteria,
         explanation: q.explanation,
       };
+      questions.push({
+        id: qId,
+        type: isMCQ ? "mcq" : "essay",
+        questionText: q.questionText || "",
+        questionImage: q.questionImage || "",
+        marks: Number(q.marks) > 0 ? Number(q.marks) : 10,
+        options: Array.isArray(q.options) ? q.options : [],
+        optionImages: Array.isArray(q.optionImages) ? q.optionImages : [],
+      });
     });
 
-    return res.json({ success: true, questionSolutions });
+    return res.json({ success: true, questionSolutions, questions });
   } catch (err: any) {
     return res.status(500).json({ error: "تعذر استرجاع نموذج الحل." });
   }
@@ -10708,25 +10909,114 @@ app.get("/api/exams/:examId/review-solutions", verifyCloudAuthToken, async (req:
 // ----------------------------------------------------------------------------
 app.get("/api/submissions", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
   try {
-    const diskSubs = readDiskSubmissions();
+    const staff = isStaffUser(req.user);
+    const uid = String(req.user?.uid || "");
+    const email = String(req.user?.email || "").trim().toLowerCase();
+    const userObj = !staff
+      ? readDiskUsers().find(
+          (u: any) =>
+            u &&
+            (String(u.id || "") === uid ||
+              String(u.auth_uid || "") === uid ||
+              (email && String(u.email || "").trim().toLowerCase() === email))
+        )
+      : null;
+    const ownIds = new Set([uid, userObj?.id, userObj?.auth_uid].filter(Boolean).map((v) => String(v)));
+
     const byId = new Map<string, any>();
-    for (const s of diskSubs) {
+    const subSbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
+    const subSbKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+    if (subSbUrl && subSbKey) {
+      try {
+        if (!staff && uid) {
+          const cleanUid = uid.replace(/[,()]/g, "");
+          const uRes = await fetch(
+            `${subSbUrl}/rest/v1/platform_users?select=id,auth_uid&or=(id.eq.${encodeURIComponent(cleanUid)},auth_uid.eq.${encodeURIComponent(cleanUid)})&limit=2`,
+            { headers: buildSupabaseRestHeaders(subSbKey) }
+          );
+          if (uRes.ok) {
+            const uRows = await uRes.json().catch(() => []);
+            if (Array.isArray(uRows)) {
+              for (const ur of uRows) {
+                if (ur?.id) ownIds.add(String(ur.id));
+                if (ur?.auth_uid) ownIds.add(String(ur.auth_uid));
+              }
+            }
+          }
+        }
+        const cleanOwnIds = Array.from(ownIds).map((v) => v.replace(/[,()]/g, "")).filter(Boolean);
+        const queryUrl = staff
+          ? `${subSbUrl}/rest/v1/exam_submissions?select=*&order=created_at.desc&limit=1000`
+          : cleanOwnIds.length > 0
+          ? `${subSbUrl}/rest/v1/exam_submissions?select=*&student_id=in.(${cleanOwnIds.map(encodeURIComponent).join(",")})&order=created_at.desc`
+          : "";
+        if (queryUrl) {
+          const sbRes = await fetch(queryUrl, { headers: buildSupabaseRestHeaders(subSbKey) });
+          if (sbRes.ok) {
+            const sbRows = await sbRes.json().catch(() => []);
+            if (Array.isArray(sbRows)) {
+              for (const r of sbRows) {
+                const payload = r?.payload && typeof r.payload === "object" ? r.payload : {};
+                const sid = String(payload.submissionId || r?.id || "");
+                if (!sid) continue;
+                const createdIso = String(r?.submitted_at || r?.created_at || payload.submittedAtIso || payload.createdAt || "");
+                const totalScore = Number(payload.totalScore ?? payload.score ?? r?.score ?? 0);
+                const maxScore = Number(payload.maxScore ?? r?.max_score ?? 100);
+                const percentage = Number(payload.percentage ?? r?.percentage ?? (maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0));
+                byId.set(sid, {
+                  ...payload,
+                  id: r?.id || sid,
+                  submissionId: sid,
+                  studentId: String(r?.student_id || payload.studentId || ""),
+                  courseId: String(r?.course_id || payload.courseId || ""),
+                  examId: String(r?.exam_id || payload.examId || ""),
+                  attemptNumber: Math.max(1, Number(r?.attempt_number || payload.attemptNumber) || 1),
+                  totalScore,
+                  score: totalScore,
+                  maxScore,
+                  percentage,
+                  passed: typeof payload.passed === "boolean" ? payload.passed : Boolean(r?.passed),
+                  submittedAt: payload.submittedAt || createdIso,
+                  submittedAtIso: createdIso,
+                  createdAt: createdIso,
+                  mcqAnswers: payload.mcqAnswers || {},
+                  essayAnswers: payload.essayAnswers || {},
+                  isSubmitted: payload.isSubmitted ?? true,
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+
+    for (const s of [...readDiskSubmissions(), ...Array.from(inMemorySubmissionsStore.values())]) {
       const sid = String(s?.submissionId || s?.id || "");
-      if (sid) byId.set(sid, s);
+      if (!sid) continue;
+      if (!staff && !ownIds.has(String(s?.studentId || ""))) continue;
+      if (!byId.has(sid)) byId.set(sid, s);
     }
     try {
       const cloudSubs = await fetchCloudDocData("submissions");
       if (Array.isArray(cloudSubs)) {
         for (const s of cloudSubs) {
           const sid = String(s?.submissionId || s?.id || "");
-          if (sid && !byId.has(sid)) byId.set(sid, s);
+          if (!sid) continue;
+          if (!staff && !ownIds.has(String(s?.studentId || ""))) continue;
+          if (!byId.has(sid)) byId.set(sid, s);
         }
       }
     } catch {}
-    const allSubs = Array.from(byId.values());
-    const submissions = isStaffUser(req.user)
-      ? allSubs
-      : allSubs.filter((s: any) => s && s.studentId === req.user?.uid);
+    const parseTs = (item: any) => {
+      const raw = item?.submittedAtIso || item?.createdAt || item?.submittedAt || "";
+      const t = Date.parse(String(raw));
+      return Number.isFinite(t) ? t : 0;
+    };
+    const submissions = Array.from(byId.values()).sort((a, b) => {
+      const diff = parseTs(b) - parseTs(a);
+      if (diff !== 0) return diff;
+      return (Number(b?.attemptNumber) || 0) - (Number(a?.attemptNumber) || 0);
+    });
     return res.json({ success: true, submissions });
   } catch (err: any) {
     return res.json({ success: true, submissions: [] });

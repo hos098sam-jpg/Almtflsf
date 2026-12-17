@@ -199,7 +199,8 @@ function normalizePlatformUserRow(row) {
     status: row.status || profile.status || 'active',
     walletBalance,
     enrolledCourseIds,
-    examAttemptGrants: profile.examAttemptGrants && typeof profile.examAttemptGrants === 'object' ? profile.examAttemptGrants : {},
+    examAttemptGrants: {},
+    updatedAt: row.updated_at || profile.updatedAt || undefined,
     platform: 'al_motafalsifa',
   };
   delete merged.password;
@@ -531,6 +532,7 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
   if (cleanEmail) cleanProfile.email = cleanEmail;
   if (resolvedAuthUid) cleanProfile.auth_uid = resolvedAuthUid;
   const walletVal = Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0;
+  const nowIso = new Date().toISOString();
   return {
     id: String(existingRow?.id || userObj?.id),
     ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
@@ -546,8 +548,9 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
       id: String(existingRow?.id || userObj?.id),
       walletBalance: walletVal,
       name: resolvedName,
+      updatedAt: nowIso,
     },
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   };
 }
 
@@ -2337,7 +2340,7 @@ export const onRequest = async (context) => {
                   else if (s.status === 'revoked') set.delete(String(s.course_id));
                 }
               }
-              const mergedGrants = { ...(u.examAttemptGrants || {}) };
+              const mergedGrants = {};
               for (const k of [u.id, u.auth_uid, u.uid].filter(Boolean).map(String)) {
                 const g = grantsByKey.get(k);
                 if (g) {
@@ -2374,7 +2377,6 @@ export const onRequest = async (context) => {
                 getStudentExtraAttemptGrants(serverSupabase, {
                   studentId: ownRow.id,
                   authUid: callerUser.id,
-                  fallbackGrants: ownProfile.examAttemptGrants,
                 }),
               ]);
               ownProfile.enrolledCourseIds = mergedEnrolled;
@@ -3368,7 +3370,6 @@ export const onRequest = async (context) => {
         getStudentExtraAttemptGrants(dbClient, {
           studentId: row.id,
           authUid: auth.user.id,
-          fallbackGrants: norm.examAttemptGrants,
         }),
       ]);
       norm.enrolledCourseIds = enrolledCourseIds;
@@ -3457,7 +3458,6 @@ export const onRequest = async (context) => {
         getStudentExtraAttemptGrants(dbClient, {
           studentId: normBase.id,
           authUid: user.id,
-          fallbackGrants: normBase.examAttemptGrants,
         }),
       ]);
       normBase.enrolledCourseIds = mergedEnrolled;
@@ -3776,18 +3776,43 @@ export const onRequest = async (context) => {
     const { user, staff: staffCheck } = authRes;
     try {
       const map = new Map();
-      let ownStudentIds = [user.id];
-      if (!staffCheck.isStaff) {
-        const canonicalId = authRes.normUser?.id || authRes.userRow?.id;
-        if (canonicalId && !ownStudentIds.includes(String(canonicalId))) ownStudentIds.push(String(canonicalId));
-      }
-      const subRowsRes = staffCheck.isStaff
-        ? await serverSupabase.from('exam_submissions').select('*').order('created_at', { ascending: false }).limit(1000)
-        : await serverSupabase.from('exam_submissions').select('*').in('student_id', ownStudentIds).order('created_at', { ascending: false });
-      if (Array.isArray(subRowsRes.data)) {
-        for (const r of subRowsRes.data) {
-          const item = { ...(r.payload || {}), id: r.id, submissionId: r.payload?.submissionId || r.id };
-          map.set(String(item.submissionId || item.id), item);
+      const ownStudentIds = Array.from(
+        new Set([user.id, authRes.normUser?.id, authRes.userRow?.id, authRes.userRow?.auth_uid].filter(Boolean).map(String))
+      );
+      const examDb = sbServiceKey ? serverSupabase : createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token);
+      if (examDb) {
+        const subRowsRes = staffCheck.isStaff
+          ? await examDb.from('exam_submissions').select('*').order('created_at', { ascending: false }).limit(1000)
+          : await examDb.from('exam_submissions').select('*').in('student_id', ownStudentIds).order('created_at', { ascending: false });
+        if (Array.isArray(subRowsRes.data)) {
+          for (const r of subRowsRes.data) {
+            const payload = r.payload && typeof r.payload === 'object' ? r.payload : {};
+            const createdIso = String(r.submitted_at || r.created_at || payload.submittedAtIso || payload.createdAt || '');
+            const totalScore = Number(payload.totalScore ?? payload.score ?? r.score ?? 0);
+            const maxScore = Number(payload.maxScore ?? r.max_score ?? 100);
+            const percentage = Number(payload.percentage ?? r.percentage ?? (maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0));
+            const item = {
+              ...payload,
+              id: r.id,
+              submissionId: payload.submissionId || r.id,
+              studentId: String(r.student_id || payload.studentId || ''),
+              courseId: String(r.course_id || payload.courseId || ''),
+              examId: String(r.exam_id || payload.examId || ''),
+              attemptNumber: Math.max(1, Number(r.attempt_number || payload.attemptNumber) || 1),
+              totalScore,
+              score: totalScore,
+              maxScore,
+              percentage,
+              passed: typeof payload.passed === 'boolean' ? payload.passed : Boolean(r.passed),
+              submittedAt: payload.submittedAt || createdIso,
+              submittedAtIso: createdIso,
+              createdAt: createdIso,
+              mcqAnswers: payload.mcqAnswers || {},
+              essayAnswers: payload.essayAnswers || {},
+              isSubmitted: payload.isSubmitted ?? true,
+            };
+            map.set(String(item.submissionId || item.id), item);
+          }
         }
       }
       const storeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'submissions').maybeSingle();
@@ -3796,9 +3821,27 @@ export const onRequest = async (context) => {
         if (!s) continue;
         if (!staffCheck.isStaff && !ownStudentIds.includes(String(s.studentId || ''))) continue;
         const sid = String(s.submissionId || s.id || '');
-        if (sid && !map.has(sid)) map.set(sid, s);
+        if (sid && !map.has(sid)) {
+          const createdIso = String(s.submittedAtIso || s.createdAt || (s.submittedAt && !isNaN(Date.parse(s.submittedAt)) ? new Date(s.submittedAt).toISOString() : ''));
+          map.set(sid, {
+            ...s,
+            attemptNumber: Math.max(1, Number(s.attemptNumber) || 1),
+            submittedAtIso: createdIso,
+            createdAt: createdIso,
+          });
+        }
       }
-      return new Response(JSON.stringify({ success: true, submissions: Array.from(map.values()) }), {
+      const parseSubTs = (item) => {
+        const raw = item?.submittedAtIso || item?.createdAt || item?.submittedAt || '';
+        const t = Date.parse(String(raw));
+        return Number.isFinite(t) ? t : 0;
+      };
+      const sorted = Array.from(map.values()).sort((a, b) => {
+        const diff = parseSubTs(b) - parseSubTs(a);
+        if (diff !== 0) return diff;
+        return (Number(b.attemptNumber) || 0) - (Number(a.attemptNumber) || 0);
+      });
+      return new Response(JSON.stringify({ success: true, submissions: sorted }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     } catch {
@@ -3815,21 +3858,55 @@ export const onRequest = async (context) => {
     try {
       const body = await request.json().catch(() => ({}));
       const incoming = Array.isArray(body.submissions) ? body.submissions : [];
+      const ownStudentIds = Array.from(
+        new Set([user.id, authRes.normUser?.id, authRes.userRow?.id].filter(Boolean).map(String))
+      );
+      const canonicalStudentId = String(authRes.normUser?.id || authRes.userRow?.id || user.id);
       const allowed = staffCheck.isStaff
         ? incoming
-        : incoming.filter((s) => s && (s.studentId === user.id || !s.studentId));
-      if (allowed.length > 0) {
-        const rows = allowed
-          .filter((s) => s && (s.submissionId || s.id))
-          .map((s) => ({
-            id: String(s.submissionId || s.id),
-            student_id: String(s.studentId || user.id),
+        : incoming.filter((s) => s && (!s.studentId || ownStudentIds.includes(String(s.studentId))));
+      const examDb = sbServiceKey ? serverSupabase : createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token);
+      if (allowed.length > 0 && examDb) {
+        const fullRows = [];
+        const minimalRows = [];
+        for (const s of allowed) {
+          if (!s || !(s.submissionId || s.id)) continue;
+          const sid = String(s.submissionId || s.id);
+          const ownerId = staffCheck.isStaff ? String(s.studentId || user.id) : canonicalStudentId;
+          const attemptNum = Math.max(1, Number(s.attemptNumber) || 1);
+          const submittedIso = String(s.submittedAtIso || s.createdAt || new Date().toISOString());
+          const totalScore = Number(s.totalScore ?? s.score ?? 0);
+          const maxScore = Number(s.maxScore ?? 100);
+          const percentage = Number(s.percentage ?? (maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0));
+          const payload = { ...s, id: sid, submissionId: sid, studentId: ownerId, attemptNumber: attemptNum, submittedAtIso: submittedIso };
+          fullRows.push({
+            id: sid,
+            student_id: ownerId,
             course_id: s.courseId || null,
             exam_id: s.examId || null,
-            payload: s,
-          }));
-        if (rows.length > 0) {
-          await serverSupabase.from('exam_submissions').upsert(rows, { onConflict: 'id' });
+            attempt_number: attemptNum,
+            score: totalScore,
+            max_score: maxScore,
+            percentage,
+            passed: Boolean(s.passed),
+            submitted_at: submittedIso,
+            payload,
+          });
+          minimalRows.push({
+            id: sid,
+            student_id: ownerId,
+            course_id: s.courseId || null,
+            exam_id: s.examId || null,
+            payload,
+          });
+        }
+        if (fullRows.length > 0) {
+          // Staff may update rows (e.g. essay grading); students are strictly insert-only and can never overwrite prior attempts
+          const opts = staffCheck.isStaff ? { onConflict: 'id' } : { onConflict: 'id', ignoreDuplicates: true };
+          let saveRes = await examDb.from('exam_submissions').upsert(fullRows, opts);
+          if (saveRes.error && /column .* does not exist/i.test(String(saveRes.error.message || ''))) {
+            await examDb.from('exam_submissions').upsert(minimalRows, opts);
+          }
         }
       }
       return new Response(JSON.stringify({ success: true, count: allowed.length }), {
@@ -5399,15 +5476,23 @@ export const onRequest = async (context) => {
       const canonicalStudentId = String(studentRow?.id || requestedStudentId || user.id);
       const studentIdVariants = Array.from(new Set([canonicalStudentId, staffCheck.isStaff ? studentRow?.auth_uid : user.id].filter(Boolean).map(String)));
 
+      const examDb = sbServiceKey ? serverSupabase : createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token);
+      if (!examDb) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'تعذر تهيئة اتصال قاعدة البيانات للتحقق من المحاولات.' }),
+          { status: 503, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+        );
+      }
+
       const [matchedExam, subsRes, grants] = await Promise.all([
         findExamDefinitionWorker(examId, courseIdParam),
-        serverSupabase
+        examDb
           .from('exam_submissions')
           .select('*')
           .in('student_id', studentIdVariants)
           .eq('exam_id', examId)
           .order('created_at', { ascending: true }),
-        getStudentExtraAttemptGrants(serverSupabase, {
+        getStudentExtraAttemptGrants(examDb, {
           studentId: canonicalStudentId,
           authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
         }),
@@ -5568,7 +5653,6 @@ export const onRequest = async (context) => {
     const grants = await getStudentExtraAttemptGrants(staffDb, {
       studentId: String(studentRow?.id || studentId),
       authUid: studentRow?.auth_uid || null,
-      fallbackGrants: studentRow?.profile_data?.examAttemptGrants || {},
     });
     return new Response(JSON.stringify({ success: true, grants }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -5633,21 +5717,45 @@ export const onRequest = async (context) => {
       });
     }
 
+    const examDb = sbServiceKey ? serverSupabase : createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token);
+    if (!examDb) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'تعذر تهيئة اتصال قاعدة البيانات لتسليم الامتحان.' }),
+        { status: 503, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+
+    const isStaffSelfPreview =
+      staffCheck.isStaff &&
+      (!bodyStudentId || String(bodyStudentId) === String(user.id) || String(bodyStudentId) === canonicalStudentId);
+
     const baseMaxAttempts = Math.max(1, Number(matchedExam.maxAttempts) || 1);
-    const grants = await getStudentExtraAttemptGrants(serverSupabase, {
-      studentId: studentUid,
-      authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
-    });
+    const grants = isStaffSelfPreview
+      ? {}
+      : await getStudentExtraAttemptGrants(examDb, {
+          studentId: studentUid,
+          authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
+        });
     const extraAttempts = Math.max(0, Number(grants?.[examId]) || 0);
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
 
     const studentIdVariants = Array.from(new Set([studentUid, staffCheck.isStaff ? studentRow?.auth_uid : user.id].filter(Boolean).map(String)));
-    const prevSubsRes = await serverSupabase
-      .from('exam_submissions')
-      .select('id, payload, created_at')
-      .in('student_id', studentIdVariants)
-      .eq('exam_id', examId)
-      .order('created_at', { ascending: true });
+    let prevSubsRes = isStaffSelfPreview
+      ? { data: [], error: null }
+      : await examDb
+          .from('exam_submissions')
+          .select('id, attempt_number, payload, created_at')
+          .in('student_id', studentIdVariants)
+          .eq('exam_id', examId)
+          .order('created_at', { ascending: true });
+    if (prevSubsRes?.error && /column .* does not exist/i.test(String(prevSubsRes.error.message || ''))) {
+      prevSubsRes = await examDb
+        .from('exam_submissions')
+        .select('id, payload, created_at')
+        .in('student_id', studentIdVariants)
+        .eq('exam_id', examId)
+        .order('created_at', { ascending: true });
+    }
     if (prevSubsRes?.error) {
       return new Response(
         JSON.stringify({ success: false, error: 'تعذر التحقق من سجل محاولاتك السابقة. يرجى إعادة المحاولة.' }),
@@ -5657,6 +5765,7 @@ export const onRequest = async (context) => {
     const priorSubs = Array.isArray(prevSubsRes?.data) ? prevSubsRes.data : [];
     const savedProfileCount = Math.max(0, Number(resolvedStudentNorm?.examResults?.[examId]?.attemptsCount) || 0);
     const totalPriorAttempts = Math.max(priorSubs.length, savedProfileCount);
+    const maxPriorAttemptNum = priorSubs.reduce((mx, r) => Math.max(mx, Number(r?.attempt_number || r?.payload?.attemptNumber) || 0), 0);
     if (!staffCheck.isStaff && totalPriorAttempts >= effectiveMaxAttempts) {
       const profilePrev = resolvedStudentNorm?.examResults?.[examId];
       const lastSub = priorSubs.length > 0
@@ -5741,8 +5850,11 @@ export const onRequest = async (context) => {
     const finalPercentage = finalMaxScore > 0 ? Math.round((finalTotalScore / finalMaxScore) * 100) : 0;
     const effectivePassingPct = Number(matchedExam?.passingPercentage) || Number(passingPercentage) || 60;
     const isPassed = submissionStatus === 'under_review' ? false : finalPercentage >= effectivePassingPct;
-    const currentAttemptIndex = totalPriorAttempts + 1;
-    const submissionId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const currentAttemptIndex = isStaffSelfPreview ? 0 : Math.max(totalPriorAttempts, maxPriorAttemptNum) + 1;
+    const submissionId = isStaffSelfPreview
+      ? `preview-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      : `${makeDeterministicId('sub', studentUid, examId)}__att_${currentAttemptIndex}`;
+    const submittedIso = new Date().toISOString();
     const nowFormatted = submittedAtFormatted || new Date().toLocaleString('ar-EG');
 
     const resolvedStudentName = resolvePreferredPersonName(
@@ -5790,9 +5902,33 @@ export const onRequest = async (context) => {
       durationTakenFormatted: durationTakenFormatted || '',
       startedAt: startedAt || nowFormatted,
       submittedAt: nowFormatted,
+      submittedAtIso: submittedIso,
+      createdAt: submittedIso,
+      totalQuestions: Array.isArray(matchedExam.questions) ? matchedExam.questions.length : 0,
       isSubmitted: true,
       passed: isPassed,
     };
+
+    if (isStaffSelfPreview) {
+      return new Response(JSON.stringify({
+        success: true,
+        isPreview: true,
+        submission: { ...submissionData, isPreview: true },
+        questionSolutions,
+        totalScore: finalTotalScore,
+        maxScore: finalMaxScore,
+        percentage: finalPercentage,
+        passed: isPassed,
+        attemptNumber: 0,
+        attemptsUsed: 0,
+        baseMaxAttempts,
+        extraAttempts: 0,
+        effectiveMaxAttempts: baseMaxAttempts,
+        maxAttempts: baseMaxAttempts,
+        remainingAttempts: baseMaxAttempts,
+        message: 'معاينة تجريبية للإدارة / المعلمة — لم يتم تسجيل محاولة في قاعدة البيانات.',
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
 
     const fullSubRow = {
       id: submissionId,
@@ -5804,20 +5940,52 @@ export const onRequest = async (context) => {
       max_score: finalMaxScore,
       percentage: finalPercentage,
       passed: isPassed,
-      submitted_at: new Date().toISOString(),
+      submitted_at: submittedIso,
       payload: submissionData,
     };
-    let subSaveRes = await serverSupabase.from('exam_submissions').upsert(fullSubRow, { onConflict: 'id' });
+    let subSaveRes = await examDb.from('exam_submissions').insert(fullSubRow);
     if (subSaveRes.error && /column .* does not exist/i.test(String(subSaveRes.error.message || ''))) {
-      subSaveRes = await serverSupabase.from('exam_submissions').upsert({
+      subSaveRes = await examDb.from('exam_submissions').insert({
         id: submissionId,
         student_id: String(studentUid),
         course_id: courseId || matchedExam.courseId || null,
         exam_id: examId,
         payload: submissionData,
-      }, { onConflict: 'id' });
+      });
     }
     if (subSaveRes?.error) {
+      const errCode = String(subSaveRes.error.code || '');
+      const errMsg = String(subSaveRes.error.message || '');
+      if (errCode === '23505' || /duplicate key/i.test(errMsg)) {
+        let existingRes = await examDb.from('exam_submissions').select('payload').eq('id', submissionId).maybeSingle();
+        if (!existingRes?.data) {
+          existingRes = await examDb
+            .from('exam_submissions')
+            .select('payload')
+            .eq('student_id', String(studentUid))
+            .eq('exam_id', examId)
+            .eq('attempt_number', currentAttemptIndex)
+            .maybeSingle();
+        }
+        const savedSub = existingRes?.data?.payload || submissionData;
+        return new Response(JSON.stringify({
+          success: true,
+          alreadySubmitted: true,
+          attemptsExhausted: currentAttemptIndex >= effectiveMaxAttempts,
+          submission: savedSub,
+          totalScore: savedSub?.totalScore ?? finalTotalScore,
+          maxScore: savedSub?.maxScore ?? finalMaxScore,
+          percentage: savedSub?.percentage ?? finalPercentage,
+          attemptNumber: currentAttemptIndex,
+          attemptsUsed: currentAttemptIndex,
+          baseMaxAttempts,
+          extraAttempts,
+          effectiveMaxAttempts,
+          maxAttempts: effectiveMaxAttempts,
+          remainingAttempts: Math.max(0, effectiveMaxAttempts - currentAttemptIndex),
+          message: 'تم تسجيل هذه المحاولة مسبقاً.',
+        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
       return new Response(
         JSON.stringify({ success: false, error: 'تعذر حفظ محاولة الامتحان في قاعدة البيانات. يرجى إعادة المحاولة.' }),
         { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
@@ -5825,7 +5993,7 @@ export const onRequest = async (context) => {
     }
 
     try {
-      const targetUserRow = studentRow || await findPlatformUserRow(serverSupabase, {
+      const targetUserRow = studentRow || await findPlatformUserRow(examDb, {
         id: studentUid,
         authUid: staffCheck.isStaff ? undefined : user.id,
         phone: resolvedStudentNorm?.phone || bodyStudentPhone,
@@ -5851,8 +6019,9 @@ export const onRequest = async (context) => {
             durationTakenFormatted: durationTakenFormatted || prevRes?.durationTakenFormatted || '',
           },
         };
+        norm.updatedAt = new Date().toISOString();
         const dbRec = buildPlatformUserDbRecord(norm, targetUserRow, targetUserRow.auth_uid || (staffCheck.isStaff ? null : user.id));
-        await serverSupabase.from('platform_users').upsert(dbRec, { onConflict: 'id' });
+        await examDb.from('platform_users').upsert(dbRec, { onConflict: 'id' });
       }
     } catch {}
 
@@ -5957,12 +6126,18 @@ export const onRequest = async (context) => {
     const examId = decodeURIComponent(reviewSolutionsMatch[1]);
     const courseId = url.searchParams.get('courseId') || undefined;
     if (!authRes.staff.isStaff) {
-      const subCheck = await serverSupabase
-        .from('exam_submissions')
-        .select('id')
-        .eq('student_id', authRes.user.id)
-        .eq('exam_id', examId)
-        .limit(1);
+      const ownStudentIds = Array.from(
+        new Set([authRes.user.id, authRes.normUser?.id, authRes.userRow?.id, authRes.userRow?.auth_uid].filter(Boolean).map(String))
+      );
+      const examDb = sbServiceKey ? serverSupabase : createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token);
+      const subCheck = examDb
+        ? await examDb
+            .from('exam_submissions')
+            .select('id')
+            .in('student_id', ownStudentIds)
+            .eq('exam_id', examId)
+            .limit(1)
+        : { data: [] };
       const hasResult = Boolean(authRes.normUser?.examResults?.[examId]);
       if (!subCheck?.data?.length && !hasResult) {
         return new Response(JSON.stringify({ error: 'غير مصرح: نموذج الإجابة متاح فقط بعد تسليم الامتحان.' }), {
@@ -5973,13 +6148,15 @@ export const onRequest = async (context) => {
     }
     const matchedExam = await findExamDefinitionWorker(examId, courseId);
     if (!matchedExam || !Array.isArray(matchedExam.questions)) {
-      return new Response(JSON.stringify({ success: true, questionSolutions: {} }), {
+      return new Response(JSON.stringify({ success: true, questionSolutions: {}, questions: [] }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     }
     const questionSolutions = {};
+    const questions = [];
     matchedExam.questions.forEach((q, idx) => {
       const qId = String(q.id || `q_${idx}`);
+      const isMCQ = q.type === 'mcq' || (!q.type && Array.isArray(q.options) && q.options.length > 0);
       questionSolutions[qId] = {
         correctOptionIndex: q.correctOptionIndex,
         modelAnswer: q.modelAnswer,
@@ -5987,8 +6164,17 @@ export const onRequest = async (context) => {
         rubricCriteria: q.rubricCriteria,
         explanation: q.explanation,
       };
+      questions.push({
+        id: qId,
+        type: isMCQ ? 'mcq' : 'essay',
+        questionText: q.questionText || '',
+        questionImage: q.questionImage || '',
+        marks: Number(q.marks) > 0 ? Number(q.marks) : 10,
+        options: Array.isArray(q.options) ? q.options : [],
+        optionImages: Array.isArray(q.optionImages) ? q.optionImages : [],
+      });
     });
-    return new Response(JSON.stringify({ success: true, questionSolutions }), {
+    return new Response(JSON.stringify({ success: true, questionSolutions, questions }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }

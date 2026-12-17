@@ -1,49 +1,26 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   User as UserIcon,
   Phone,
   Calendar,
-  Award,
   ShieldCheck,
   CheckCircle2,
   Users,
-  Eye,
   BookOpen,
-  Clock,
-  FileText,
-  MessageCircle,
   GraduationCap,
-  MapPin,
-  Building,
-  ExternalLink,
   ChevronLeft,
   TrendingUp,
   TrendingDown,
   BarChart3,
   PieChart as PieChartIcon,
   Activity,
-  Sparkles,
-  ArrowUpRight,
   Filter,
-  Layers,
-  Flame,
   Target,
-  AlertCircle,
-  HelpCircle,
-  Check,
-  RotateCcw,
-  KeyRound,
-  X,
-  Lock,
-  Plus,
-  Edit,
-  Trash2,
-  Settings,
-  Upload,
   Smartphone,
-  Wallet,
-  Key,
-  Loader2,
+  Bell,
+  Headset,
+  ClipboardList,
+  LogOut,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -56,7 +33,6 @@ import {
   CartesianGrid,
   AreaChart,
   Area,
-  LineChart,
   Line,
   ComposedChart,
   ReferenceLine,
@@ -64,9 +40,12 @@ import {
   Pie,
   Cell,
 } from '../utils/rechartsShim';
-import { User, Course, AppView, PlatformSettings, SchoolYearGrade, CourseType } from '../types';
-import { getSavedSubmissions, getSavedUsers, saveUsers, saveCurrentUser, saveCourses, deleteCourseFromServer } from '../data/initialData';
-import { CourseLessonManagerModal } from './CourseLessonManagerModal';
+import { User, Course, AppView, PlatformSettings, StudentExamSubmission } from '../types';
+import { getSavedSubmissions, fetchAndMergeSubmissions } from '../data/initialData';
+import {
+  ExamSubmissionsHistorySection,
+  filterSubmissionsForStudent,
+} from './ExamSubmissionsHistorySection';
 
 // Custom Interactive Tooltip for Recharts Progression Chart
 const CustomProgressionTooltip: React.FC<any> = ({ active, payload }) => {
@@ -142,100 +121,66 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   const [progressionMetricMode, setProgressionMetricMode] = useState<'percentage' | 'score'>('percentage');
   const [selectedProgressionSubject, setSelectedProgressionSubject] = useState<string>('all');
 
-  // Guardian WhatsApp Verification Modal States
-  const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
-  const [verifyPhone, setVerifyPhone] = useState(
-    currentUser?.parentPhone || currentUser?.fatherPhone || currentUser?.motherPhone || ''
+  // Hydrate all independent student exam submissions from server + Supabase (newest-to-oldest)
+  const [allSubmissions, setAllSubmissions] = useState<StudentExamSubmission[]>(() =>
+    currentUser ? filterSubmissionsForStudent(getSavedSubmissions(), currentUser) : []
   );
-  const [verifySessionId, setVerifySessionId] = useState('');
-  const [verifyCode, setVerifyCode] = useState('');
-  const [verifyStep, setVerifyStep] = useState<'request' | 'verify'>('request');
-  const [verifyCooldown, setVerifyCooldown] = useState(0);
-  const [verifyMaskedPhone, setVerifyMaskedPhone] = useState('');
-  const [verifyDirectUrl, setVerifyDirectUrl] = useState('');
-  const [verifySimulatedOtp, setVerifySimulatedOtp] = useState('');
-  const [verifyError, setVerifyError] = useState<string | null>(null);
-  const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
-  const [isVerifySubmitting, setIsVerifySubmitting] = useState(false);
+  const [isLoadingSubmissions, setIsLoadingSubmissions] = useState<boolean>(Boolean(currentUser));
 
-  // Cooldown timer effect
-  React.useEffect(() => {
-    if (verifyCooldown <= 0) return;
-    const timer = setInterval(() => {
-      setVerifyCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [verifyCooldown]);
+  const currentStudentIds = useMemo(() => {
+    if (!currentUser) return [];
+    return Array.from(
+      new Set(
+        [currentUser.id, (currentUser as any).auth_uid, (currentUser as any).authUid]
+          .filter(Boolean)
+          .map((v) => String(v))
+      )
+    );
+  }, [currentUser]);
 
-  const handleOpenVerifyModal = () => {
-    setVerifyPhone(currentUser?.parentPhone || currentUser?.fatherPhone || currentUser?.motherPhone || '');
-    setVerifyStep('request');
-    setVerifyError(null);
-    setVerifySuccess(null);
-    setVerifyCode('');
-    setIsVerifyModalOpen(true);
-  };
-
-  const handleSendVerifyOtp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setVerifyError(null);
-    setVerifySuccess(null);
-
-    const clean = verifyPhone.trim().replace(/\s+/g, '');
-    if (!clean) {
-      setVerifyError('الرجاء إدخال رقم هاتف ولي الأمر (واتساب).');
+  const refreshSubmissions = useCallback(async () => {
+    if (!currentUser) {
+      setAllSubmissions([]);
+      setIsLoadingSubmissions(false);
       return;
     }
-
-    setIsVerifySubmitting(true);
+    setIsLoadingSubmissions(true);
     try {
-      setVerifyError('خدمة التحقق عبر واتساب غير مفعلة حالياً.');
-    } catch (err: any) {
-      setVerifyError(err?.message || 'تعذر إرسال كود التحقق إلى واتساب ولي الأمر.');
+      const merged = await fetchAndMergeSubmissions(currentStudentIds);
+      setAllSubmissions(filterSubmissionsForStudent(merged, currentUser));
     } finally {
-      setIsVerifySubmitting(false);
+      setIsLoadingSubmissions(false);
     }
-  };
+  }, [currentUser, currentStudentIds]);
 
-  const handleConfirmVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setVerifyError(null);
-    setVerifySuccess(null);
-
-    const cleanCode = verifyCode.trim();
-    if (!cleanCode || cleanCode.length < 4) {
-      setVerifyError('يرجى كتابة رمز التحقق المكون من 6 أرقام المرسل عبر واتساب.');
+  useEffect(() => {
+    if (!currentUser) {
+      setAllSubmissions([]);
+      setIsLoadingSubmissions(false);
       return;
     }
+    setAllSubmissions(filterSubmissionsForStudent(getSavedSubmissions(), currentUser));
+    refreshSubmissions();
 
-    setIsVerifySubmitting(true);
-    try {
-      const verifiedTimestamp = new Date().toISOString();
-      const updatedUser: User = {
-        ...currentUser!,
-        parentPhone: verifyPhone,
-        guardianVerified: true,
-        guardianVerifiedPhone: verifyPhone,
-        guardianVerifiedAt: verifiedTimestamp,
-      };
-
-      const allUsers = getSavedUsers();
-      saveUsers(allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
-      saveCurrentUser(updatedUser);
-
-      if (onUpdateUser) {
-        onUpdateUser(updatedUser);
+    const handleUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<StudentExamSubmission[]>).detail;
+      if (Array.isArray(detail)) {
+        setAllSubmissions(filterSubmissionsForStudent(detail, currentUser));
       }
+    };
+    window.addEventListener('al_motafalsifa_submissions_updated', handleUpdated);
+    return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleUpdated);
+  }, [currentUser, refreshSubmissions]);
 
-      setVerifySuccess('تم التحقق بنجاح من ولي الأمر وحفظ بيانات الطالب وتفعيل التوثيق الأبوي!');
-      setTimeout(() => {
-        setIsVerifyModalOpen(false); // ويخفي صفحته ولي الامر
-      }, 900);
-    } catch (err: any) {
-      setVerifyError(err?.message || 'رمز التحقق غير صحيح، يرجى التأكد من الرمز المرسل عبر واتساب.');
-    } finally {
-      setIsVerifySubmitting(false);
+  const scrollToHistorySection = () => {
+    const el = document.getElementById('exam-results-history');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+  };
+
+  const handleOpenSupportChat = () => {
+    window.dispatchEvent(new Event('al_motafalsifa_open_support'));
   };
 
   if (!currentUser) {
@@ -259,16 +204,8 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
     );
   }
 
-  // Exam stats calculations
   const examResults = currentUser.examResults || {};
   const examEntries = Object.entries(examResults);
-  const totalExamsTaken = examEntries.length;
-
-  const totalPercentage = totalExamsTaken > 0
-    ? Math.round(examEntries.reduce((sum, [, res]) => sum + (res.percentage || 0), 0) / totalExamsTaken)
-    : 0;
-
-  const passedCount = examEntries.filter(([, res]) => res.passed).length;
 
   // Enrolled courses (only actually enrolled or free courses)
   const enrolledCourses = allCourses.filter(
@@ -315,22 +252,23 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             passingPercentage: ex.passingPercentage || 60,
           });
         });
+        (lesson.videos || []).forEach((vid: any) => {
+          if (vid?.quiz?.id) {
+            map.set(vid.quiz.id, {
+              examTitle: vid.quiz.title || `واجب: ${vid.title || lesson.title}`,
+              courseTitle: course.title,
+              subject: course.subject || course.title,
+              passingPercentage: vid.quiz.passingPercentage || 60,
+            });
+          }
+        });
       });
     });
     return map;
   }, [allCourses]);
 
-  // 2. Extract submissions for current student
-  const studentSubmissions = useMemo(() => {
-    try {
-      const allSubs = getSavedSubmissions();
-      return allSubs.filter(
-        (s) => s.studentId === currentUser.id || (currentUser.phone && s.studentPhone === currentUser.phone)
-      );
-    } catch {
-      return [];
-    }
-  }, [currentUser.id, currentUser.phone]);
+  // 2. All independent submissions for current student (already sorted newest-to-oldest)
+  const studentSubmissions = allSubmissions;
 
   // 3. Real Progression Items from User's Account
   interface ExamProgressionItem {
@@ -349,25 +287,68 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   }
 
   const realProgressionItems = useMemo(() => {
-    const items: ExamProgressionItem[] = [];
+    const items: Array<ExamProgressionItem & { sortTs: number; attemptNumber: number }> = [];
+    const seenExamIds = new Set<string>();
+    const countsByExam = new Map<string, number>();
 
-    // From currentUser.examResults
-    examEntries.forEach(([examId, res], idx) => {
-      const meta = examMetadataMap.get(examId);
-      const sub = studentSubmissions.find((s) => s.examId === examId);
-      const examTitle = sub?.examTitle || meta?.examTitle || `امتحان #${idx + 1}`;
-      const courseTitle = sub?.courseTitle || meta?.courseTitle || 'مقرر دراسي';
+    studentSubmissions.forEach((sub) => {
+      if (!sub?.examId) return;
+      countsByExam.set(sub.examId, (countsByExam.get(sub.examId) || 0) + 1);
+    });
+
+    // Include every independent submission attempt (never collapse repeat attempts of the same exam)
+    studentSubmissions.forEach((sub, subIdx) => {
+      if (!sub?.examId) return;
+      seenExamIds.add(sub.examId);
+      const meta = examMetadataMap.get(sub.examId);
+      const baseTitle = sub.examTitle || meta?.examTitle || `امتحان #${subIdx + 1}`;
+      const attemptNum = Math.max(1, Number(sub.attemptNumber) || 1);
+      const hasMultiple = (countsByExam.get(sub.examId) || 0) > 1;
+      const examTitle = hasMultiple ? `${baseTitle} (محاولة #${attemptNum})` : baseTitle;
+      const courseTitle = sub.courseTitle || meta?.courseTitle || 'مقرر دراسي';
       const subject = meta?.subject || 'مقرر عام';
-      const date = res.submittedAt || res.completedAt || sub?.submittedAt || `2026-09-${String(idx + 1).padStart(2, '0')}`;
-      const score = res.score ?? 0;
-      const maxScore = res.maxScore ?? 100;
-      const percentage = res.percentage ?? (maxScore > 0 ? Math.round((score / maxScore) * 100) : 0);
-      const passed = res.passed ?? (percentage >= 60);
+      const score = Number(sub.totalScore ?? sub.score ?? 0);
+      const maxScore = Number(sub.maxScore ?? 100);
+      const percentage = Number(sub.percentage ?? (maxScore > 0 ? Math.round((score / maxScore) * 100) : 0));
+      const passed = typeof sub.passed === 'boolean' ? sub.passed : percentage >= 60;
+      const isoRaw = sub.submittedAtIso || sub.createdAt || sub.submittedAt || '';
+      const ts = Date.parse(String(isoRaw));
 
       items.push({
-        id: examId,
-        index: idx + 1,
-        shortName: `اختبار ${idx + 1}`,
+        id: String(sub.submissionId || (sub as any).id || `${sub.examId}-att${attemptNum}-${subIdx}`),
+        index: subIdx + 1,
+        shortName: `اختبار ${subIdx + 1}`,
+        examTitle,
+        courseTitle,
+        subject,
+        score,
+        maxScore,
+        percentage,
+        passed,
+        date: sub.submittedAt || isoRaw || '',
+        sortTs: Number.isFinite(ts) ? ts : 0,
+        attemptNumber: attemptNum,
+      });
+    });
+
+    // Legacy fallback from currentUser.examResults ONLY when zero submission rows exist for that examId
+    examEntries.forEach(([examId, res], idx) => {
+      if (seenExamIds.has(examId)) return;
+      const meta = examMetadataMap.get(examId);
+      const examTitle = meta?.examTitle || `امتحان #${idx + 1}`;
+      const courseTitle = meta?.courseTitle || 'مقرر دراسي';
+      const subject = meta?.subject || 'مقرر عام';
+      const date = res.submittedAt || res.completedAt || '';
+      const score = Number(res.score ?? 0);
+      const maxScore = Number(res.maxScore ?? 100);
+      const percentage = Number(res.percentage ?? (maxScore > 0 ? Math.round((score / maxScore) * 100) : 0));
+      const passed = typeof res.passed === 'boolean' ? res.passed : percentage >= 60;
+      const ts = Date.parse(String(date));
+
+      items.push({
+        id: `legacy_${examId}`,
+        index: items.length + 1,
+        shortName: `اختبار ${items.length + 1}`,
         examTitle,
         courseTitle,
         subject,
@@ -376,52 +357,36 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
         percentage,
         passed,
         date,
+        sortTs: Number.isFinite(ts) ? ts : 0,
+        attemptNumber: Math.max(1, Number(res.attemptsCount) || 1),
       });
     });
 
-    // Submissions not in examEntries
-    studentSubmissions.forEach((sub, subIdx) => {
-      if (!items.some((it) => it.id === sub.examId)) {
-        const meta = examMetadataMap.get(sub.examId);
-        const examTitle = sub.examTitle || meta?.examTitle || `امتحان #${items.length + 1}`;
-        const courseTitle = sub.courseTitle || meta?.courseTitle || 'مقرر دراسي';
-        const subject = meta?.subject || 'مقرر عام';
-        const score = sub.totalScore ?? 0;
-        const maxScore = sub.maxScore ?? 100;
-        const percentage = sub.percentage ?? (maxScore > 0 ? Math.round((score / maxScore) * 100) : 0);
-        const passed = sub.passed ?? (percentage >= 60);
-
-        items.push({
-          id: sub.submissionId ? `${sub.submissionId}-${subIdx}` : `${sub.examId || 'sub'}-${subIdx}`,
-          index: items.length + 1,
-          shortName: `اختبار ${items.length + 1}`,
-          examTitle,
-          courseTitle,
-          subject,
-          score,
-          maxScore,
-          percentage,
-          passed,
-          date: sub.submittedAt || '2026-09-10',
-        });
-      }
+    // Sort chronologically (oldest -> newest) for progression chart delta calculation
+    items.sort((a, b) => {
+      if (a.sortTs !== b.sortTs) return a.sortTs - b.sortTs;
+      return a.attemptNumber - b.attemptNumber;
     });
 
-    // Sort chronologically
-    items.sort((a, b) => a.date.localeCompare(b.date));
-
-    // Calculate progression delta
     return items.map((item, i) => {
       const prev = items[i - 1];
       const delta = prev !== undefined ? item.percentage - prev.percentage : undefined;
       return {
         ...item,
         index: i + 1,
-        shortName: `اختبار ${i + 1}`,
+        shortName: `محاولة ${i + 1}`,
         delta,
       };
     });
   }, [examEntries, examMetadataMap, studentSubmissions]);
+
+  // Top KPI stats derived from all recorded attempts (never stale after refresh)
+  const totalExamsTaken = realProgressionItems.length;
+  const totalPercentage =
+    totalExamsTaken > 0
+      ? Math.round(realProgressionItems.reduce((sum, item) => sum + (item.percentage || 0), 0) / totalExamsTaken)
+      : 0;
+  const passedCount = realProgressionItems.filter((item) => item.passed).length;
 
   
   // Active items: real exams by default (empty array when student has 0 exams)
@@ -564,7 +529,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                   ? 'الإدارة العامة والدعم الفني لمنصة المتفلسفة'
                   : isAssistantAccount
                   ? `مساحة عمل المساعد • ${currentUser.assistantSpecialty || 'إدارة ومراجعة'}`
-                  : `${currentUser.schoolYear} • دفعة 2027 تحت إشراف إدارة المنصة`}
+                  : `${currentUser.schoolYear || 'طالب بالمنصة'} • دفعة 2027 تحت إشراف إدارة المنصة`}
               </p>
 
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 pt-1">
@@ -608,18 +573,48 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 مساحة عمل المساعد 💼
               </button>
             ) : (
-              <button
-                onClick={() => onNavigate && onNavigate('my_courses')}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
-              >
-                كورساتي الحالية 📚
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate && onNavigate('my_courses')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>كورساتي الحالية</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={scrollToHistorySection}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <ClipboardList className="w-3.5 h-3.5" />
+                  <span>سجل النتائج</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate && onNavigate('notifications')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>الإشعارات</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenSupportChat}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Headset className="w-3.5 h-3.5" />
+                  <span>الدعم الفني</span>
+                </button>
+              </>
             )}
             <button
+              type="button"
               onClick={onLogout}
-              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-rose-300 border border-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-rose-300 border border-slate-700 text-xs font-bold transition-colors cursor-pointer"
             >
-              تسجيل الخروج
+              <LogOut className="w-3.5 h-3.5" />
+              <span>تسجيل الخروج</span>
             </button>
           </div>
         </div>
@@ -708,34 +703,60 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
           {/* Quick Academic Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+            <button
+              type="button"
+              onClick={() => onNavigate && onNavigate('my_courses')}
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+            >
               <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">الكورسات المشترك بها</div>
-              <div className="text-xl sm:text-2xl font-black text-indigo-600 dark:text-indigo-400">
+              <div className="text-xl sm:text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums">
                 {enrolledCourses.length} كورس
               </div>
-            </div>
+            </button>
 
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">الامتحانات المنجزة</div>
-              <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                {totalExamsTaken} امتحان
+            <button
+              type="button"
+              onClick={scrollToHistorySection}
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+            >
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">المحاولات المنجزة</div>
+              <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {totalExamsTaken} محاولة
               </div>
-            </div>
+            </button>
 
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+            <button
+              type="button"
+              onClick={scrollToHistorySection}
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+            >
               <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">متوسط الدرجات</div>
-              <div className="text-xl sm:text-2xl font-black text-amber-500">
+              <div className="text-xl sm:text-2xl font-black text-amber-500 tabular-nums">
                 {totalPercentage}%
               </div>
-            </div>
+            </button>
 
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">امتحانات تم اجتيازها</div>
-              <div className="text-xl sm:text-2xl font-black text-blue-600 dark:text-blue-400">
+            <button
+              type="button"
+              onClick={scrollToHistorySection}
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+            >
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">محاولات تم اجتيازها</div>
+              <div className="text-xl sm:text-2xl font-black text-blue-600 dark:text-blue-400 tabular-nums">
                 {passedCount} ناجح
               </div>
-            </div>
+            </button>
           </div>
+
+          {/* Detailed Exams & Homeworks Results History */}
+          <ExamSubmissionsHistorySection
+            currentUser={currentUser}
+            allCourses={allCourses}
+            submissions={studentSubmissions}
+            isLoadingExternal={isLoadingSubmissions}
+            onRefreshExternal={refreshSubmissions}
+            onBrowseCourses={() => onNavigate && onNavigate('courses')}
+          />
 
 
 
@@ -750,15 +771,15 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                   لوحة التحليل البياني والإحصاءات التعليمية للطالب 📈
                 </h3>
               </div>
-              <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-                مدعومة بمكتبة Recharts التفاعلية
+              <span className="text-[11px] font-bold px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/50">
+                تحديث تلقائي من سجل النتائج
               </span>
             </div>
 
             {/* Grid for Charts */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* ========================================================= */}
-              {/* EXAM SCORES PROGRESSION CHART (RECHARTS) */}
+              {/* EXAM SCORES PROGRESSION CHART */}
               {/* ========================================================= */}
               <div className="lg:col-span-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xs space-y-6">
                 {/* Header & Controls */}
@@ -769,11 +790,11 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         <TrendingUp className="w-4 h-4" />
                       </div>
                       <h4 className="font-black text-base text-slate-900 dark:text-white">
-                        مخطط تطور درجات الطالب في الاختبارات المختلفة 📈
+                        مخطط تطور درجات الطالب في الاختبارات المختلفة
                       </h4>
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      تحليل بياني تفاعلي باستخدام مكتبة Recharts لتتبع مسار درجات الطالب والتحسن الأكاديمي عبر مختلف الاختبارات
+                      تحليل بياني تفاعلي لتتبع مسار درجاتك والتحسن الأكاديمي عبر جميع محاولاتك
                     </p>
                   </div>
 
@@ -1368,7 +1389,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400 font-medium">الصف الدراسي:</span>
-                <span className="font-black text-indigo-600 dark:text-indigo-400">{currentUser.schoolYear}</span>
+                <span className="font-black text-indigo-600 dark:text-indigo-400">{currentUser.schoolYear || 'غير محدد'}</span>
               </div>
 
               {(currentUser.division || currentUser.educationSystem) && (
@@ -1400,222 +1421,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 </span>
               </div>
 
-              {/* Guardian WhatsApp Verification Row */}
-              <div className="md:col-span-2 p-4 rounded-2xl bg-indigo-50/70 dark:bg-slate-800/80 border border-indigo-200 dark:border-indigo-900/50 flex flex-col sm:flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-black text-slate-900 dark:text-white text-xs sm:text-sm flex items-center gap-1.5">
-                      <span>توثيق وحفظ بيانات الطالب مع ولي الأمر عبر الواتساب</span>
-                      {currentUser.guardianVerified ? (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-black border border-emerald-300">
-                          موثق بنجاح ✅
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[10px] font-black border border-amber-300">
-                          بانتظار التحقق ⚠️
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                      {currentUser.guardianVerified
-                        ? `تم تأكيد رقم ولي الأمر (${currentUser.guardianVerifiedPhone || currentUser.parentPhone}) وتوثيق بيانات الطالب برمز واتساب خاص.`
-                        : 'يتم إرسال رمز تحقق خاص إلى واتساب ولي الأمر لتأكيد البيانات وتفعيل المتابعة الأبوية وإخفاء شاشة التحقق.'}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={handleOpenVerifyModal}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors shadow-xs cursor-pointer shrink-0 flex items-center gap-1.5"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>{currentUser.guardianVerified ? 'تحديث وتأكيد رقم ولي الأمر' : 'توثيق الحساب برمز واتساب الآن 📲'}</span>
-                </button>
-              </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ======================================================== */}
-      {/* GUARDIAN WHATSAPP VERIFICATION MODAL */}
-      {/* ======================================================== */}
-      {!isStaffAccount && isVerifyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[32px] w-full max-w-lg shadow-2xl p-6 sm:p-7 relative space-y-4">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-white">
-                    توثيق بيانات الطالب برمز واتساب لولي الأمر
-                  </h3>
-                  <p className="text-[11px] text-slate-500">حفظ وتأكيد الربط الأبوي الرسمي 2027</p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setIsVerifyModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
-                title="إغلاق النافذة"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Error / Success Alerts */}
-            {verifyError && (
-              <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 text-rose-800 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{verifyError}</span>
-              </div>
-            )}
-            {verifySuccess && (
-              <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{verifySuccess}</span>
-              </div>
-            )}
-
-            {verifyStep === 'request' ? (
-              <form onSubmit={handleSendVerifyOtp} className="space-y-4 animate-fadeIn">
-                <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 text-xs space-y-1.5">
-                  <p className="text-emerald-900 dark:text-emerald-300 font-medium leading-relaxed">
-                    سترسل المنصة رمز تحقق خاص (OTP) إلى واتساب ولي الأمر لحفظ وتوثيق بيانات الطالب <strong>({currentUser.name})</strong>، وعند إدخال الرمز وتطبيقه يتم إخفاء هذه النافذة فوراً وتأكيد الحساب.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    رقم هاتف ولي الأمر (واتساب):
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="tel"
-                      required
-                      value={verifyPhone}
-                      onChange={(e) => setVerifyPhone(e.target.value)}
-                      placeholder="010XXXXXXXX أو 011XXXXXXXX"
-                      className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-left bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                      dir="ltr"
-                    />
-                    <Phone className="w-4 h-4 text-emerald-600 absolute right-3.5 top-3.5 pointer-events-none" />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsVerifyModalOpen(false)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-50 cursor-pointer"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isVerifySubmitting}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                  >
-                    {isVerifySubmitting ? (
-                      <span>جاري الإرسال...</span>
-                    ) : (
-                      <>
-                        <MessageCircle className="w-4 h-4" />
-                        <span>إرسال رمز التحقق لواتساب ولي الأمر 💬</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleConfirmVerifyOtp} className="space-y-4 animate-fadeIn">
-                <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 text-xs space-y-1 text-right">
-                  <div className="font-black text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
-                    <span>تم إرسال رمز التحقق لواتساب ولي الأمر بنجاح!</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300">
-                    الرمز أُرسل إلى: <strong className="font-mono" dir="ltr">{verifyMaskedPhone}</strong>
-                  </p>
-                </div>
-
-                {verifyDirectUrl && (
-                  <a
-                    href={verifyDirectUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-xs"
-                  >
-                    <MessageCircle className="w-4 h-4 fill-white/20" />
-                    <span>فتح محادثة واتساب لرؤية الرمز مباشرة 💬</span>
-                  </a>
-                )}
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    أدخل رمز التحقق (OTP) المكون من 6 أرقام:
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      required
-                      maxLength={6}
-                      value={verifyCode}
-                      onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, ''))}
-                      placeholder="••••••"
-                      className="w-full pl-4 pr-10 py-3 rounded-2xl border-2 border-emerald-500 text-center tracking-[0.5em] text-lg font-black font-mono focus:outline-none focus:ring-4 focus:ring-emerald-500/20 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                      dir="ltr"
-                      autoFocus
-                    />
-                    <KeyRound className="w-4 h-4 text-emerald-600 absolute right-3.5 top-3.5 pointer-events-none" />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1 text-xs">
-                  <button
-                    type="button"
-                    disabled={verifyCooldown > 0 || isVerifySubmitting}
-                    onClick={handleSendVerifyOtp}
-                    className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 cursor-pointer flex items-center gap-1"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>
-                      {verifyCooldown > 0
-                        ? `إعادة الإرسال بعد (${verifyCooldown} ثانية)`
-                        : 'إعادة إرسال الرمز'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setVerifyStep('request')}
-                    className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 font-bold cursor-pointer"
-                  >
-                    ← تغيير الرقم
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isVerifySubmitting || verifyCode.length < 4}
-                  className="w-full py-3.5 rounded-2xl text-slate-950 font-black text-sm bg-emerald-400 hover:bg-emerald-500 active:scale-[0.99] shadow-md shadow-emerald-200 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {isVerifySubmitting ? (
-                    <span>جاري تطبيق الرمز...</span>
-                  ) : (
-                    <>
-                      <span>تطبيق الرمز وحفظ وتوثيق بيانات الطالب 🚀</span>
-                      <CheckCircle2 className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            )}
           </div>
         </div>
       )}

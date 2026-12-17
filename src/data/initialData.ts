@@ -902,9 +902,18 @@ export function mergeUsers(existingUsers: User[], incomingUsers: User[]): User[]
       ? Array.from(new Set((base.enrolledCourseIds || []).filter(Boolean)))
       : Array.from(new Set([...(base.enrolledCourseIds || []), ...(inc.enrolledCourseIds || [])].filter(Boolean)));
 
-    const mergedExamResults = incIsNewer
+    const rawMergedExamResults = incIsNewer
       ? { ...(base.examResults || {}), ...(inc.examResults || {}) }
       : { ...(inc.examResults || {}), ...(base.examResults || {}) };
+    const mergedExamResults: NonNullable<User['examResults']> = { ...rawMergedExamResults };
+    for (const eid of Object.keys(mergedExamResults)) {
+      const bCount = Math.max(0, Number(base.examResults?.[eid]?.attemptsCount) || 0);
+      const iCount = Math.max(0, Number(inc.examResults?.[eid]?.attemptsCount) || 0);
+      const bestCount = Math.max(bCount, iCount);
+      if (bestCount > 0 && mergedExamResults[eid]) {
+        mergedExamResults[eid] = { ...mergedExamResults[eid], attemptsCount: bestCount };
+      }
+    }
 
     const mergedCompletedVideos = {
       ...(inc.completedVideos || {}),
@@ -1822,7 +1831,10 @@ export function deduplicateSubmissions(submissions: StudentExamSubmission[]): St
 
   for (const sub of submissions) {
     if (!sub) continue;
-    const idKey = sub.submissionId || (sub as any).id || `${sub.examId || 'ex'}-${sub.studentId || 'st'}-${sub.submittedAt || ''}`;
+    const idKey =
+      sub.submissionId ||
+      (sub as any).id ||
+      `${sub.examId || 'ex'}-${sub.studentId || 'st'}-att${sub.attemptNumber || ''}-${sub.submittedAtIso || sub.submittedAt || ''}`;
     const existing = byKey.get(idKey);
     if (!existing) {
       byKey.set(idKey, sub);
@@ -1831,14 +1843,29 @@ export function deduplicateSubmissions(submissions: StudentExamSubmission[]): St
 
     const existingGraded = existing.status === 'graded' ? 1 : 0;
     const incomingGraded = sub.status === 'graded' ? 1 : 0;
-    const existingReviewTs = getSafeUserTs(existing.reviewedAt || existing.submittedAt);
-    const incomingReviewTs = getSafeUserTs(sub.reviewedAt || sub.submittedAt);
+    const existingReviewTs = getSafeUserTs(existing.reviewedAt || existing.submittedAtIso || existing.createdAt || existing.submittedAt);
+    const incomingReviewTs = getSafeUserTs(sub.reviewedAt || sub.submittedAtIso || sub.createdAt || sub.submittedAt);
 
     if (incomingGraded > existingGraded || (incomingGraded === existingGraded && incomingReviewTs >= existingReviewTs)) {
       byKey.set(idKey, { ...existing, ...sub });
     }
   }
   return Array.from(byKey.values());
+}
+
+export function getSubmissionSortTimestamp(sub: StudentExamSubmission | null | undefined): number {
+  if (!sub) return 0;
+  const raw = sub.submittedAtIso || sub.createdAt || sub.submittedAt || '';
+  const ts = Date.parse(String(raw));
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+export function sortSubmissionsNewestFirst(submissions: StudentExamSubmission[]): StudentExamSubmission[] {
+  return [...submissions].sort((a, b) => {
+    const diff = getSubmissionSortTimestamp(b) - getSubmissionSortTimestamp(a);
+    if (diff !== 0) return diff;
+    return (Number(b?.attemptNumber) || 0) - (Number(a?.attemptNumber) || 0);
+  });
 }
 
 export function getSavedSubmissions(): StudentExamSubmission[] {
@@ -1849,25 +1876,27 @@ export function getSavedSubmissions(): StudentExamSubmission[] {
   return deduplicateSubmissions(INITIAL_SUBMISSIONS);
 }
 
-export function saveSubmissions(submissions: StudentExamSubmission[]) {
+export function saveSubmissions(submissions: StudentExamSubmission[], options?: { localOnly?: boolean }) {
   const deduped = deduplicateSubmissions(submissions);
   setSecureCache(STORAGE_KEYS.SUBMISSIONS, deduped);
-  getClientAuthHeaders({ 'Content-Type': 'application/json' })
-    .then((headers) =>
-      fetch('/api/submissions/save', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ submissions: deduped.slice(0, 100) }),
-      })
-    )
-    .catch(() => {});
-  saveToCloud("submissions", deduped);
+  if (!options?.localOnly) {
+    getClientAuthHeaders({ 'Content-Type': 'application/json' })
+      .then((headers) =>
+        fetch('/api/submissions/save', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ submissions: deduped.slice(0, 100) }),
+        })
+      )
+      .catch(() => {});
+    saveToCloud("submissions", deduped);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('al_motafalsifa_submissions_updated', { detail: deduped }));
   }
 }
 
-export async function fetchAndMergeSubmissions(): Promise<StudentExamSubmission[]> {
+export async function fetchAndMergeSubmissions(studentIds?: string[]): Promise<StudentExamSubmission[]> {
   const local = getSavedSubmissions();
   try {
     const headers = await getClientAuthHeaders();
@@ -1875,7 +1904,7 @@ export async function fetchAndMergeSubmissions(): Promise<StudentExamSubmission[
       fetch('/api/submissions', { headers })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-      isSupabaseConfigured() ? loadSubmissionsFromSupabase().catch(() => null) : Promise.resolve(null),
+      isSupabaseConfigured() ? loadSubmissionsFromSupabase(studentIds).catch(() => null) : Promise.resolve(null),
       isSupabaseConfigured() ? loadStoreKeyFromSupabase<StudentExamSubmission[]>('submissions').catch(() => null) : Promise.resolve(null),
     ]);
 
@@ -1883,14 +1912,14 @@ export async function fetchAndMergeSubmissions(): Promise<StudentExamSubmission[
     const sbList = Array.isArray(sbSubs) ? sbSubs : [];
     const storeList = Array.isArray(storeSubs) ? storeSubs : [];
 
-    const merged = deduplicateSubmissions([...local, ...storeList, ...sbList, ...apiList]);
+    const merged = sortSubmissionsNewestFirst(deduplicateSubmissions([...local, ...storeList, ...sbList, ...apiList]));
     setSecureCache(STORAGE_KEYS.SUBMISSIONS, merged);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('al_motafalsifa_submissions_updated', { detail: merged }));
     }
     return merged;
   } catch {
-    return local;
+    return sortSubmissionsNewestFirst(local);
   }
 }
 

@@ -179,6 +179,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   // Admin / Teacher preview bypass toggle
   const [adminBypassLocks, setAdminBypassLocks] = useState<boolean>(false);
   const isAdminOrTeacher = currentUser?.role === 'admin' || currentUser?.role === 'teacher';
+  const isStaffPreview = isAdminOrTeacher || currentUser?.role === 'assistant';
 
   // Completed videos local tracking & reactive state
   const [completedVideosMap, setCompletedVideosMap] = useState<Record<string, boolean>>(() =>
@@ -2895,7 +2896,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     const isPassed = Boolean(result && result.passed && !isUnderReview);
                     const maxAttempts = getEffectiveMaxAttempts(exam);
                     const attemptsCount = Number(result?.attemptsCount) || 0;
-                    const hasExhausted = !isAdminOrTeacher && attemptsCount >= maxAttempts;
+                    const hasExhausted = !isStaffPreview && attemptsCount >= maxAttempts;
 
                     return (
                       <>
@@ -2926,9 +2927,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                           <div className="p-4 rounded-2xl bg-white border border-amber-200/80 shadow-xs space-y-1 text-center">
                             <span className="text-2xl block">🔄</span>
-                            <span className="text-[11px] font-bold text-slate-500 block">المحاولات المتاحة</span>
+                            <span className="text-[11px] font-bold text-slate-500 block">
+                              {isStaffPreview ? 'حد المحاولات للطلاب' : 'المحاولات المستخدمة'}
+                            </span>
                             <span className={`text-base sm:text-lg font-black ${hasExhausted ? 'text-rose-600' : 'text-slate-900'}`}>
-                              {attemptsCount} من {maxAttempts}
+                              {isStaffPreview ? `${maxAttempts} (معاينة إدارة)` : `${attemptsCount} من ${maxAttempts}`}
                             </span>
                           </div>
                         </div>
@@ -2958,7 +2961,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                             >
                               <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>مراجعة الإجابات السابقة</span>
+                              <span>{hasExhausted ? 'عرض الدرجة المسجلة' : 'مراجعة النتيجة السابقة'}</span>
                             </button>
                           </div>
                         )}
@@ -2984,7 +2987,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm shadow-xl shadow-amber-500/25 flex items-center justify-center gap-2 cursor-pointer transition-all hover:scale-[1.01]"
                             >
                               <Play className="w-4 h-4 fill-current" />
-                              <span>🚀 أؤكد دخولي للامتحان وبدء الوقت الآن</span>
+                              <span>
+                                {isStaffPreview
+                                  ? '👁️ معاينة الامتحان (وضع الإدارة — لا تُحتسب محاولة)'
+                                  : '🚀 أؤكد دخولي للامتحان وبدء الوقت الآن'}
+                              </span>
                             </button>
                           ) : (
                             <div className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-200 text-slate-600 font-black text-xs sm:text-sm flex items-center justify-center gap-2">
@@ -3188,7 +3195,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     const isQuizPassed = Boolean(quizResult && quizResult.passed && !isQuizUnderReview);
                                     const maxAttempts = getEffectiveMaxAttempts(quiz);
                                     const attemptsCount = Number(quizResult?.attemptsCount) || 0;
-                                    const hasExhaustedAttempts = !isAdminOrTeacher && attemptsCount >= maxAttempts;
+                                    const hasExhaustedAttempts = !isStaffPreview && attemptsCount >= maxAttempts;
 
                                     return (
                                       <div
@@ -3475,9 +3482,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                   <span>{quiz.questions.length} أسئلة</span>
                                                   <span>•</span>
                                                   <span>نسبة النجاح: {quiz.passingPercentage}%</span>
-                                                  {attemptsCount > 0 && (
+                                                  {isStaffPreview ? (
+                                                    <span>• حد الطلاب: {maxAttempts} (معاينة إدارة)</span>
+                                                  ) : attemptsCount > 0 ? (
                                                     <span>• المحاولات: {attemptsCount} من {maxAttempts}</span>
-                                                  )}
+                                                  ) : null}
                                                 </div>
                                               </div>
                                             </div>
@@ -3498,13 +3507,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 </button>
                                               ) : (
                                                 <>
-                                                  {attemptsCount > 0 && (
+                                                  {attemptsCount > 0 && !isStaffPreview && (
                                                     <button
                                                       onClick={() => openExamScreen(quiz, true)}
                                                       className="px-3 py-2 rounded-xl bg-white border border-blue-900/20 hover:bg-blue-50 text-blue-950 font-bold text-xs flex items-center gap-1 cursor-pointer"
                                                     >
                                                       <Eye className="w-3.5 h-3.5 text-blue-900" />
-                                                      <span>مراجعة الإجابات</span>
+                                                      <span>{hasExhaustedAttempts ? 'عرض الدرجة' : 'مراجعة النتيجة'}</span>
                                                     </button>
                                                   )}
 
@@ -3514,15 +3523,15 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                         handleRequestExamConfirmation(quiz, lesson.title, vid.title, lesson.id);
                                                       }}
                                                       className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ${
-                                                        isQuizPassed
+                                                        isQuizPassed && !isStaffPreview
                                                           ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                                           : 'bg-blue-900 hover:bg-blue-950 text-white shadow-md shadow-blue-900/25 ring-1 ring-blue-800'
                                                       }`}
                                                     >
                                                       <Play className="w-3.5 h-3.5 fill-current" />
                                                       <span>
-                                                        {isQuizPassed
-                                                          ? 'تأكيد إعادة الكويز للتحسين ⏱️'
+                                                        {isStaffPreview
+                                                          ? 'معاينة الكويز (وضع الإدارة)'
                                                           : attemptsCount > 0
                                                           ? `تأكيد المحاولة (${attemptsCount + 1}/${maxAttempts}) ⏱️`
                                                           : 'تأكيد ودخول كويز الفيديو ⏱️'}
@@ -3623,7 +3632,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     const isExamPassed = Boolean(examResult && examResult.passed);
                                     const maxAttempts = getEffectiveMaxAttempts(lexam);
                                     const attemptsCount = Number(examResult?.attemptsCount) || 0;
-                                    const hasExhausted = !isAdminOrTeacher && attemptsCount >= maxAttempts;
+                                    const hasExhausted = !isStaffPreview && attemptsCount >= maxAttempts;
 
                                     return (
                                       <div
@@ -3633,7 +3642,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                         <div className="space-y-1.5">
                                           <h5 className="font-black text-xs sm:text-sm text-slate-900">{lexam.title}</h5>
                                           <span className="text-[11px] text-slate-500 font-medium block">
-                                            المدة: {lexam.durationMinutes} دقيقة • {lexam.questions.length} أسئلة • نسبة النجاح: {lexam.passingPercentage}% • المحاولات: {attemptsCount} من {maxAttempts}
+                                            المدة: {lexam.durationMinutes} دقيقة • {lexam.questions.length} أسئلة • نسبة النجاح: {lexam.passingPercentage}% • {isStaffPreview ? `حد الطلاب: ${maxAttempts} (معاينة إدارة)` : `المحاولات: ${attemptsCount} من ${maxAttempts}`}
                                           </span>
                                           {examResult && (
                                             <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
@@ -3651,28 +3660,28 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                          {attemptsCount > 0 && (
+                                          {attemptsCount > 0 && !isStaffPreview && (
                                             <button
                                               onClick={() => openExamScreen(lexam, true)}
                                               className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-slate-200"
                                             >
                                               <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                                              <span>مراجعة النتيجة</span>
+                                              <span>{hasExhausted ? 'عرض الدرجة' : 'مراجعة النتيجة'}</span>
                                             </button>
                                           )}
                                           {!hasExhausted ? (
                                             <button
                                               onClick={() => handleRequestExamConfirmation(lexam, lesson.title, undefined, lesson.id)}
                                               className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-xs cursor-pointer ${
-                                                isExamPassed
+                                                isExamPassed && !isStaffPreview
                                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                                   : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200'
                                               }`}
                                             >
                                               <Play className="w-3.5 h-3.5 fill-current" />
                                               <span>
-                                                {isExamPassed
-                                                  ? 'إعادة الامتحان للتحسين ⏱️'
+                                                {isStaffPreview
+                                                  ? 'معاينة الامتحان (وضع الإدارة)'
                                                   : attemptsCount > 0
                                                   ? `دخول المحاولة (${attemptsCount + 1}/${maxAttempts}) ⏱️`
                                                   : 'تأكيد ودخول الامتحان ⏱️'}
@@ -3747,7 +3756,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     const isPassed = Boolean(result && result.passed && !isUnderReview);
                     const maxAttempts = getEffectiveMaxAttempts(exam);
                     const attemptsCount = Number(result?.attemptsCount) || 0;
-                    const hasExhaustedAttempts = !isAdminOrTeacher && attemptsCount >= maxAttempts;
+                    const hasExhaustedAttempts = !isStaffPreview && attemptsCount >= maxAttempts;
 
                     return (
                       <div
@@ -3806,7 +3815,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                       : 'bg-slate-100 text-slate-600 border-slate-200'
                                   }`}
                                 >
-                                  المحاولات: {attemptsCount} من {maxAttempts}
+                                  {isStaffPreview
+                                    ? `حد الطلاب: ${maxAttempts} · معاينة إدارة`
+                                    : `المحاولات: ${attemptsCount} من ${maxAttempts}`}
                                 </span>
                               </div>
 
@@ -3857,13 +3868,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           <div className="shrink-0 pt-2 sm:pt-0">
                             {unlocked ? (
                               <div className="flex flex-col sm:flex-row items-center gap-2">
-                                {attemptsCount > 0 && (
+                                {attemptsCount > 0 && !isStaffPreview && (
                                   <button
                                     onClick={() => openExamScreen(exam, true)}
                                     className="w-full sm:w-auto px-5 py-3 rounded-2xl font-black text-xs sm:text-sm text-slate-700 bg-slate-100 hover:bg-slate-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200"
                                   >
                                     <Eye className="w-4 h-4 text-indigo-600" />
-                                    <span>عرض النتيجة والحل</span>
+                                    <span>{hasExhaustedAttempts ? 'عرض الدرجة المسجلة' : 'عرض النتيجة'}</span>
                                   </button>
                                 )}
 
@@ -3876,7 +3887,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                   >
                                     <Play className="w-4 h-4 fill-current" />
                                     <span>
-                                      {attemptsCount > 0
+                                      {isStaffPreview
+                                        ? 'معاينة الامتحان (وضع الإدارة)'
+                                        : attemptsCount > 0
                                         ? `تأكيد ودخول المحاولة (${attemptsCount + 1} من ${maxAttempts}) ⏱️`
                                         : 'تأكيد ودخول الامتحان ⏱️'}
                                     </span>

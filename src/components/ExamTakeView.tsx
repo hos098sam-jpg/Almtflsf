@@ -28,8 +28,6 @@ import confetti from 'canvas-confetti';
 import { CourseExam, ExamQuestion, StudentExamSubmission, EssayGradingResult, User } from '../types';
 import { getSavedSubmissions, saveSubmissions } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
-import { isSupabaseConfigured } from '../lib/supabase';
-import { saveSubmissionsToSupabase } from '../lib/supabaseSync';
 import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
 import { formatDetailedExamDuration, formatDetailedSubmissionDate } from '../utils/studentStats';
 import { CertificateModal } from './CertificateModal';
@@ -188,6 +186,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
   const [compressingQuestions, setCompressingQuestions] = useState<Record<string, boolean>>({});
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [revealedSolutions, setRevealedSolutions] = useState<
     Record<
@@ -258,24 +257,9 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
         const headers = await getClientAuthHeaders();
         if (!headers.Authorization) {
           if (!active) return;
-          const used = Math.max(localSubs.length, profileCount);
-          const exhausted = !isStaff && used >= baseFallback;
-          setAttemptInfo({
-            baseMaxAttempts: baseFallback,
-            extraAttempts: 0,
-            effectiveMaxAttempts: baseFallback,
-            attemptsUsed: used,
-            submissions: localSubs,
-            hydratedFromServer: false,
-          });
-          if (isReviewOnly || exhausted) {
-            setTimerActive(false);
-            if (localSubs.length > 0) loadSubmissionIntoView(localSubs[localSubs.length - 1]);
-          } else {
-            loadSubmissionIntoView(null);
-            setSecondsRemaining(totalSeconds);
-            setTimerActive(true);
-          }
+          // Fail closed: never open an exam without verifying attempts against the server
+          setTimerActive(false);
+          setAttemptsLoadError('تعذر التحقق من جلسة الدخول الحالية. يرجى تحديث الصفحة أو تسجيل الدخول مرة أخرى.');
           return;
         }
 
@@ -299,13 +283,14 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
           const map = new Map<string, StudentExamSubmission>();
           existing.forEach((s) => map.set(String(s.submissionId || (s as any).id), s));
           serverSubs.forEach((s) => map.set(String(s.submissionId || (s as any).id), s));
-          saveSubmissions(Array.from(map.values()));
+          saveSubmissions(Array.from(map.values()), { localOnly: true });
         }
 
         const base = Math.max(1, Number(data.baseMaxAttempts ?? exam.maxAttempts) || 1);
         const extra = Math.max(0, Number(data.extraAttempts) || 0);
         const effective = base + extra;
-        const used = Math.max(serverSubs.length, Number(data.attemptsUsed) || 0, localSubs.length, profileCount);
+        const pendingLocalCount = localSubs.filter((s) => s.status === 'pending_sync').length;
+        const used = Math.max(serverSubs.length, Number(data.attemptsUsed) || 0, pendingLocalCount, profileCount);
         const exhausted = !isStaff && used >= effective;
 
         setAttemptInfo({
@@ -423,6 +408,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     setShowSubmitConfirm(false);
+    setSubmitError(null);
 
     let totalScore = 0;
     let maxScore = 0;
@@ -510,6 +496,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
       extraAttempts?: number;
       effectiveMaxAttempts?: number;
       alreadySubmitted?: boolean;
+      isPreview?: boolean;
     } = {};
 
     try {
@@ -586,6 +573,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
           extraAttempts: resData.extraAttempts,
           effectiveMaxAttempts: resData.effectiveMaxAttempts ?? resData.maxAttempts,
           alreadySubmitted: false,
+          isPreview: Boolean(resData.isPreview || isStaff),
         };
         if (resData?.questionSolutions) {
           setRevealedSolutions((prev) => ({ ...prev, ...resData.questionSolutions }));
@@ -612,6 +600,12 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
           calculatedPercentage = finalSubmission.percentage ?? Math.round((totalScore / maxScore) * 100);
           passed = Boolean(finalSubmission.passed);
         }
+      } else if (res.status >= 400 && res.status < 500) {
+        // Explicit client/auth rejection: do NOT store a phantom pending_sync attempt
+        setSubmitError(resData?.error || 'تعذر تسليم الامتحان. يرجى التحقق من جلسة الدخول والمحاولة مرة أخرى.');
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
       } else {
         throw new Error(resData?.error || 'Server submission error');
       }
@@ -657,12 +651,23 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     }
 
     hasSubmittedThisSessionRef.current = true;
+    const isDryRunPreview = Boolean(isStaff || serverAttemptMeta.isPreview);
+
+    if (isDryRunPreview) {
+      setSubmission(finalSubmission);
+      setTimerActive(false);
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     const currentSubs = getSavedSubmissions();
     const finalId = finalSubmission.submissionId || (finalSubmission as any).id;
     saveSubmissions([
       finalSubmission,
       ...currentSubs.filter((s) => (s.submissionId || (s as any).id) !== finalId),
-    ]);
+    ], { localOnly: true });
 
     const nextBase = Math.max(1, Number(serverAttemptMeta.baseMaxAttempts ?? attemptInfo.baseMaxAttempts));
     const nextExtra = Math.max(0, Number(serverAttemptMeta.extraAttempts ?? attemptInfo.extraAttempts));
@@ -720,12 +725,6 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
         attemptsCount: nextAttemptsUsed,
       });
     }
-
-    try {
-      if (isSupabaseConfigured() && currentUser?.id && finalId && finalSubmission.status !== 'pending_sync') {
-        saveSubmissionsToSupabase([finalSubmission]).catch(() => {});
-      }
-    } catch {}
 
     isSubmittingRef.current = false;
     setIsSubmitting(false);
@@ -788,42 +787,73 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
         signal: AbortSignal.timeout(12000),
       });
 
-      if (res.ok) {
-        const resData = await res.json();
-        if (resData.submission) {
-          const syncedSub: StudentExamSubmission = {
-            ...resData.submission,
-            submissionId: resData.submission.submissionId || submission.submissionId,
-            status: resData.submission.status || 'graded',
-          };
-          delete queue[exam.id];
-          localStorage.setItem('al_motafalsifa_pending_sync_queue', JSON.stringify(queue));
+      const resData = await res.json().catch(() => ({}));
+      if (resData?.attemptsExhausted || resData?.alreadySubmitted || (res.ok && resData?.submission)) {
+        const syncedSub: StudentExamSubmission = {
+          ...(resData.submission || {}),
+          submissionId: resData.submission?.submissionId || submission.submissionId,
+          examId: exam.id,
+          status: resData.submission?.status || 'graded',
+          totalScore: resData.submission?.totalScore ?? resData.totalScore ?? 0,
+          maxScore: resData.submission?.maxScore ?? resData.maxScore ?? 100,
+          percentage: resData.submission?.percentage ?? resData.percentage ?? 0,
+          isSubmitted: true,
+        };
+        delete queue[exam.id];
+        localStorage.setItem('al_motafalsifa_pending_sync_queue', JSON.stringify(queue));
 
-          setSubmission(syncedSub);
-          const currentSubs = getSavedSubmissions();
-          saveSubmissions([
+        setSubmission(syncedSub);
+        const currentSubs = getSavedSubmissions();
+        const syncedId = String(syncedSub.submissionId || (syncedSub as any).id);
+        const mergedLocal = [
+          syncedSub,
+          ...currentSubs.filter(
+            (s) =>
+              String(s.submissionId || (s as any).id) !== String(submission.submissionId) &&
+              String(s.submissionId || (s as any).id) !== syncedId
+          ),
+        ];
+        saveSubmissions(mergedLocal, { localOnly: true });
+
+        const nextBase = Math.max(1, Number(resData.baseMaxAttempts ?? attemptInfo.baseMaxAttempts));
+        const nextExtra = Math.max(0, Number(resData.extraAttempts ?? attemptInfo.extraAttempts));
+        const nextEffective = nextBase + nextExtra;
+        const nextUsed = Math.max(Number(resData.attemptsUsed ?? priorAttemptsCount) || 1, resData.attemptsExhausted ? nextEffective : 1);
+        setAttemptInfo((prev) => ({
+          baseMaxAttempts: nextBase,
+          extraAttempts: nextExtra,
+          effectiveMaxAttempts: nextEffective,
+          attemptsUsed: nextUsed,
+          submissions: [
+            ...prev.submissions.filter(
+              (s) =>
+                String(s.submissionId || (s as any).id) !== String(submission.submissionId) &&
+                String(s.submissionId || (s as any).id) !== syncedId
+            ),
             syncedSub,
-            ...currentSubs.filter((s) => (s.submissionId || (s as any).id) !== submission.submissionId),
-          ]);
+          ],
+          hydratedFromServer: true,
+        }));
 
-          const score = resData.totalScore ?? syncedSub.totalScore ?? 0;
-          const max = resData.maxScore || syncedSub.maxScore || 100;
-          const pct = Math.round((score / max) * 100);
-          const isPass = syncedSub.status === 'under_review' ? false : (resData.passed ?? pct >= (exam.passingPercentage || 60));
+        const score = resData.totalScore ?? syncedSub.totalScore ?? 0;
+        const max = resData.maxScore || syncedSub.maxScore || 100;
+        const pct = Math.round((score / max) * 100);
+        const isPass = syncedSub.status === 'under_review' ? false : (resData.passed ?? pct >= (exam.passingPercentage || 60));
 
+        if (!isStaff && !resData.isPreview) {
           onExamCompleted(exam.id, score, max, pct, isPass, {
             startedAt: syncedSub.startedAt,
             submittedAt: syncedSub.submittedAt,
             durationTakenSeconds: syncedSub.durationTakenSeconds,
             durationTakenFormatted: syncedSub.durationTakenFormatted,
             status: syncedSub.status,
-            attemptsCount: resData.attemptsUsed ?? priorAttemptsCount,
-            extraAttempts: resData.extraAttempts ?? extraAttempts,
-            effectiveMaxAttempts: resData.effectiveMaxAttempts ?? maxAttempts,
+            attemptsCount: nextUsed,
+            extraAttempts: nextExtra,
+            effectiveMaxAttempts: nextEffective,
           });
         }
       } else {
-        setSyncFeedback('تعذر الاتصال بالخادم حالياً. يرجى المحاولة بعد قليل.');
+        setSyncFeedback(resData?.error || 'تعذر الاتصال بالخادم حالياً. يرجى المحاولة بعد قليل.');
       }
     } catch {
       setSyncFeedback('تعذر الاتصال بالخادم حالياً. يرجى التحقق من اتصال الإنترنت.');
@@ -1175,15 +1205,29 @@ ${rawQuestions
                 سجل درجاتك السابقة ({priorSubmissions.length}):
               </p>
               <div className="divide-y divide-neutral-200 dark:divide-neutral-800 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-neutral-50/60 dark:bg-[#0D0D0F]">
-                {priorSubmissions.map((sub, idx) => (
+                {[...priorSubmissions]
+                  .sort((a, b) => {
+                    const ta = Date.parse(String(a.submittedAtIso || a.createdAt || a.submittedAt || '')) || 0;
+                    const tb = Date.parse(String(b.submittedAtIso || b.createdAt || b.submittedAt || '')) || 0;
+                    if (tb !== ta) return tb - ta;
+                    return (Number(b.attemptNumber) || 0) - (Number(a.attemptNumber) || 0);
+                  })
+                  .map((sub, idx, arr) => (
                   <div
                     key={String(sub.submissionId || (sub as any).id || idx)}
-                    className="px-4 py-2.5 flex items-center justify-between text-xs"
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
                   >
-                    <span className="font-bold text-neutral-800 dark:text-neutral-200">
-                      المحاولة #{sub.attemptNumber || idx + 1}
-                    </span>
-                    <span className="font-extrabold text-neutral-900 dark:text-white tabular-nums">
+                    <div className="min-w-0">
+                      <span className="font-bold text-neutral-800 dark:text-neutral-200 block">
+                        المحاولة #{sub.attemptNumber || arr.length - idx}
+                      </span>
+                      {(sub.submittedAtIso || sub.createdAt || sub.submittedAt) && (
+                        <span className="text-[10px] text-neutral-500 dark:text-neutral-400 block truncate">
+                          {formatDetailedSubmissionDate(sub.submittedAtIso || sub.createdAt || sub.submittedAt)}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-extrabold text-neutral-900 dark:text-white tabular-nums shrink-0">
                       {sub.status === 'under_review'
                         ? 'قيد التصحيح'
                         : `${sub.totalScore ?? 0} / ${sub.maxScore ?? 100} (${sub.percentage ?? 0}%)`}
@@ -1324,7 +1368,7 @@ ${rawQuestions
               <span className="text-neutral-500 dark:text-neutral-400 font-bold block">الحالة</span>
               <span className="font-extrabold text-[#151515] dark:text-white block">
                 {isStaff
-                  ? 'معاينة المعلم / الإدارة'
+                  ? 'معاينة تجريبية للإدارة — لم تُسجَّل كمحاولة'
                   : remainingAttempts > 0
                   ? `متبقي ${remainingAttempts} محاولة من أصل ${maxAttempts}`
                   : 'تم استنفاد المحاولات'}
@@ -1452,7 +1496,11 @@ ${rawQuestions
               {exam.title}
               {headerSubtitle ? ` - ${headerSubtitle}` : ''}
             </h1>
-            {!isStaff && (
+            {isStaff ? (
+              <p className="hidden sm:block text-[11px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+                وضع معاينة الإدارة / المعلمة — لا تُحتسب كمحاولة (يُقفل تلقائياً للطالب بعد {maxAttempts})
+              </p>
+            ) : (
               <p className="hidden sm:block text-[11px] font-bold text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
                 المحاولة {currentAttemptNumber} من {maxAttempts}
                 {extraAttempts > 0 ? ` · تشمل +${extraAttempts} محاولة إضافية من الإدارة` : ''}
@@ -1505,6 +1553,22 @@ ${rawQuestions
               className="px-3 py-1 rounded-lg bg-[#E31B23] text-white text-xs font-extrabold cursor-pointer shrink-0"
             >
               فهمت
+            </button>
+          </div>
+        )}
+
+        {submitError && (
+          <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubmitError(null)}
+              className="px-3 py-1 rounded-lg bg-amber-500 text-neutral-950 text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              إغلاق
             </button>
           </div>
         )}
