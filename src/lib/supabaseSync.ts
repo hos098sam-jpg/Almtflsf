@@ -907,38 +907,44 @@ export async function loadCoursesFromSupabase(): Promise<Course[] | null> {
   if (!client) return null;
 
   try {
-    const { data: catalogRows, error } = await client
-      .from('courses')
-      .select('id, catalog_data, updated_at');
+    const fetchPromise = (async () => {
+      const { data: catalogRows, error } = await client
+        .from('courses')
+        .select('id, catalog_data, updated_at');
 
-    if (error || !Array.isArray(catalogRows)) {
-      if (error) setLastSupabaseError(error.message);
-      return null;
-    }
-    setLastSupabaseError(null);
-
-    // Fetch protected media (RLS automatically filters out any course the user is not enrolled in!)
-    const mediaMap = new Map<string, ProtectedCourseMediaPayload>();
-    try {
-      const { data: mediaRows } = await client
-        .from('protected_course_media')
-        .select('course_id, media_payload');
-      if (Array.isArray(mediaRows)) {
-        mediaRows.forEach((m: any) => {
-          if (m?.course_id && m?.media_payload) {
-            mediaMap.set(m.course_id, m.media_payload as ProtectedCourseMediaPayload);
-          }
-        });
+      if (error || !Array.isArray(catalogRows)) {
+        if (error) setLastSupabaseError(error.message);
+        return null;
       }
-    } catch {}
+      setLastSupabaseError(null);
 
-    return catalogRows
-      .map((row: any) => {
-        const cat = row?.catalog_data as Course | undefined;
-        if (!cat?.id) return null;
-        return hydrateCourseWithProtectedMedia(cat, mediaMap.get(cat.id) || null);
-      })
-      .filter(Boolean) as Course[];
+      // Fetch protected media (RLS automatically filters out any course the user is not enrolled in!)
+      const mediaMap = new Map<string, ProtectedCourseMediaPayload>();
+      try {
+        const { data: mediaRows } = await client
+          .from('protected_course_media')
+          .select('course_id, media_payload');
+        if (Array.isArray(mediaRows)) {
+          mediaRows.forEach((m: any) => {
+            if (m?.course_id && m?.media_payload) {
+              mediaMap.set(m.course_id, m.media_payload as ProtectedCourseMediaPayload);
+            }
+          });
+        }
+      } catch {}
+
+      return catalogRows
+        .map((row: any) => {
+          const cat = row?.catalog_data as Course | undefined;
+          if (!cat?.id) return null;
+          return hydrateCourseWithProtectedMedia(cat, mediaMap.get(cat.id) || null);
+        })
+        .filter(Boolean) as Course[];
+    })();
+
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
+    const result = await Promise.race([fetchPromise, timeoutPromise]);
+    return result;
   } catch (err: any) {
     setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من Supabase');
     return null;
