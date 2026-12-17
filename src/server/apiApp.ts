@@ -1494,11 +1494,27 @@ export function isSafePublicUrl(urlStr: string): boolean {
 // ============================================================================
 
 export const app = express();
+app.set("trust proxy", 1);
+
+const FRAME_ANCESTORS_CSP = [
+  "frame-ancestors 'self'",
+  "https://aistudio.google.com",
+  "https://*.aistudio.google.com",
+  "https://*.ai.studio",
+  "https://*.google.com",
+  "https://*.googleusercontent.com",
+  "https://*.scf.usercontent.goog",
+  "https://*.run.app",
+  ...(process.env.NODE_ENV !== "production" ? ["http://localhost:*", "http://127.0.0.1:*"] : []),
+  ...(process.env.ALLOWED_FRAME_ANCESTORS
+    ? process.env.ALLOWED_FRAME_ANCESTORS.split(",").map((s) => s.trim()).filter(Boolean)
+    : []),
+].join(" ");
 
 // Security Headers & Strict CORS
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", FRAME_ANCESTORS_CSP);
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-XSS-Protection", "1; mode=block");
 
@@ -5041,16 +5057,219 @@ app.delete("/api/users/:id", verifyCloudAuthToken, requireRestrictedTeacher, asy
       }
     }
 
-    addDeletedId("users", id);
+    if (id === caller?.uid || id === caller?.id) {
+      return res.status(400).json({ error: "لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول." });
+    }
+    if (targetUser && targetUser.role === "admin") {
+      return res.status(403).json({ error: "لا يمكن حذف حساب مدير نظام آخر من هذه الواجهة." });
+    }
 
-    const updated = existing.filter((u: any) => u.id !== id);
+    const qEmail = String(req.body?.email || req.query?.email || targetUser?.email || "").trim().toLowerCase();
+    const qPhone = String(req.body?.phone || req.query?.phone || targetUser?.phone || "").replace(/\D/g, "");
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const candidateAuthUid = String(req.body?.authUid || req.query?.authUid || targetUser?.auth_uid || (uuidRe.test(String(targetUser?.uid || "")) ? targetUser?.uid : "") || (uuidRe.test(id) ? id : "")).trim();
+
+    // Permanently delete from Supabase tables + Supabase Auth when service role key is configured
+    const { url: sbUrl, serviceRoleKey: sbServiceKey } = getSupabaseServerConfig();
+    if (sbUrl && sbServiceKey) {
+      const sbHeaders = buildSupabaseRestHeaders(sbServiceKey, { "Content-Type": "application/json" });
+      let authUidToDelete = uuidRe.test(candidateAuthUid) ? candidateAuthUid : "";
+
+      // Look up auth_uid by email if missing
+      if (!authUidToDelete && qEmail) {
+        try {
+          const listRes = await fetch(`${sbUrl}/auth/v1/admin/users?page=1&per_page=1000`, {
+            headers: sbHeaders,
+            signal: AbortSignal.timeout(5000),
+          });
+          if (listRes.ok) {
+            const listJson: any = await listRes.json().catch(() => ({}));
+            const match = (listJson?.users || []).find((u: any) => String(u?.email || "").trim().toLowerCase() === qEmail);
+            if (match?.id) authUidToDelete = String(match.id);
+          }
+        } catch {}
+      }
+
+      const idVariants = Array.from(new Set([id, authUidToDelete].filter(Boolean)));
+      for (const vid of idVariants) {
+        const enc = encodeURIComponent(vid);
+        await fetch(`${sbUrl}/rest/v1/course_subscriptions?student_id=eq.${enc}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        await fetch(`${sbUrl}/rest/v1/exam_attempt_grants?student_id=eq.${enc}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        await fetch(`${sbUrl}/rest/v1/exam_submissions?student_id=eq.${enc}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        await fetch(`${sbUrl}/rest/v1/platform_users?id=eq.${enc}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+      }
+      if (authUidToDelete) {
+        const encAuth = encodeURIComponent(authUidToDelete);
+        await fetch(`${sbUrl}/rest/v1/course_subscriptions?auth_uid=eq.${encAuth}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        await fetch(`${sbUrl}/rest/v1/exam_attempt_grants?auth_uid=eq.${encAuth}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        await fetch(`${sbUrl}/rest/v1/platform_users?auth_uid=eq.${encAuth}`, { method: "DELETE", headers: sbHeaders }).catch(() => {});
+        const authDelRes = await fetch(`${sbUrl}/auth/v1/admin/users/${encAuth}`, {
+          method: "DELETE",
+          headers: sbHeaders,
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => null);
+        if (authDelRes && !authDelRes.ok && authDelRes.status !== 404) {
+          const errBody: any = await authDelRes.json().catch(() => ({}));
+          return res.status(500).json({ error: errBody?.msg || errBody?.message || "تعذر حذف الحساب من Supabase Auth." });
+        }
+      }
+    }
+
+    addDeletedId("users", id);
+    if (candidateAuthUid) addDeletedId("users", candidateAuthUid);
+    if (qEmail) addDeletedId("users", qEmail);
+    if (qPhone.length >= 10) addDeletedId("users", qPhone);
+
+    const updated = existing.filter((u: any) => u.id !== id && (!candidateAuthUid || u.auth_uid !== candidateAuthUid));
     writeDiskUsers(updated);
 
     syncToCloudRest("users", updated).catch(() => {});
 
-    res.json({ success: true, deletedUserId: id, users: updated.map(sanitizeUserForClient) });
+    res.json({ success: true, deletedUserId: id, deletedAuthUid: candidateAuthUid || null, users: updated.map(sanitizeUserForClient) });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to delete user" });
+  }
+});
+
+// Admin subscription grant/revoke parity endpoints (Express)
+app.post("/api/admin/subscriptions/:action", verifyCloudAuthToken, requireRestrictedTeacher, async (req: AuthenticatedRequest, res) => {
+  try {
+    const action = req.params.action === "revoke" ? "revoke" : "grant";
+    const { studentId, courseId, amount } = req.body || {};
+    if (!studentId || !courseId) {
+      return res.status(400).json({ error: "معرف الطالب ومعرف الكورس مطلوبان." });
+    }
+    const users = readDiskUsers();
+    const idx = users.findIndex((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
+    if (idx === -1) {
+      return res.status(404).json({ error: "لم يتم العثور على حساب الطالب." });
+    }
+    const target = { ...users[idx] };
+    const current = Array.isArray(target.enrolledCourseIds) ? target.enrolledCourseIds.map(String) : [];
+    const nextEnrolled = action === "grant"
+      ? Array.from(new Set([...current, String(courseId)]))
+      : current.filter((c: string) => c !== String(courseId));
+    target.enrolledCourseIds = nextEnrolled;
+    target.updatedAt = new Date().toISOString();
+    users[idx] = target;
+    writeDiskUsers(users);
+
+    const { url: sbUrl, key: sbKey } = getSupabaseServerConfig();
+    if (sbUrl && sbKey) {
+      const sbHeaders = buildSupabaseRestHeaders(sbKey, { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" });
+      await fetch(`${sbUrl}/rest/v1/course_subscriptions?on_conflict=student_id,course_id`, {
+        method: "POST",
+        headers: sbHeaders,
+        body: JSON.stringify({
+          id: `sub_${String(target.id).replace(/[^a-zA-Z0-9_-]/g, "_")}__${String(courseId).replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+          student_id: String(target.id),
+          ...(target.auth_uid ? { auth_uid: target.auth_uid } : {}),
+          course_id: String(courseId),
+          method: action === "grant" ? "admin_manual" : "admin_revoke",
+          amount: Math.max(0, Number(amount) || 0),
+          status: action === "grant" ? "active" : "revoked",
+          activated_by: (req.user as any)?.uid || null,
+          updated_at: target.updatedAt,
+        }),
+      }).catch(() => {});
+    }
+    syncToCloudRest("users", users).catch(() => {});
+    return res.json({ success: true, enrolledCourseIds: nextEnrolled, user: sanitizeUserForClient(target) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "فشل تعديل الاشتراك." });
+  }
+});
+
+// Complete signup profile parity endpoint (Express)
+app.post("/api/auth/complete-signup", async (req, res) => {
+  try {
+    const authHeader = String(req.headers.authorization || "");
+    const { url: sbUrl, anonKey: sbAnonKey, serviceRoleKey: sbServiceKey } = getSupabaseServerConfig();
+    if (!sbUrl || !sbServiceKey) {
+      return res.json({ success: true, localOnly: true });
+    }
+    const body = req.body || {};
+    let authUser: any = null;
+    let verifiedViaAdmin = false;
+    if (authHeader.startsWith("Bearer ") && sbAnonKey) {
+      const token = authHeader.slice(7).trim();
+      const uRes = await fetch(`${sbUrl}/auth/v1/user`, { headers: { apikey: sbAnonKey, Authorization: `Bearer ${token}` } }).catch(() => null);
+      if (uRes && uRes.ok) authUser = await uRes.json().catch(() => null);
+    }
+    if (!authUser) {
+      const rawId = String(body.authUserId || "").trim();
+      const rawEmail = String(body.email || "").trim().toLowerCase();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId) || !rawEmail) {
+        return res.status(401).json({ success: false, error: "تعذر التحقق من هوية الحساب الجديد." });
+      }
+      const aRes = await fetch(`${sbUrl}/auth/v1/admin/users/${encodeURIComponent(rawId)}`, {
+        headers: buildSupabaseRestHeaders(sbServiceKey),
+      }).catch(() => null);
+      if (aRes && aRes.ok) {
+        const found: any = await aRes.json().catch(() => null);
+        const createdMs = Date.parse(found?.created_at || "");
+        if (found && String(found.email || "").trim().toLowerCase() === rawEmail && createdMs && Date.now() - createdMs <= 15 * 60 * 1000) {
+          authUser = found;
+          verifiedViaAdmin = true;
+        }
+      }
+    }
+    if (!authUser?.id) return res.status(401).json({ success: false, error: "غير مصرح." });
+    const meta = authUser.user_metadata || {};
+    const src = verifiedViaAdmin ? meta : { ...(body.profile || body), ...meta };
+    const cleanName = String(src.name || src.fullName || [src.firstName, src.secondName, src.thirdName, src.lastName].filter(Boolean).join(" ") || "").trim();
+    const existingRes = await fetch(
+      `${sbUrl}/rest/v1/platform_users?id=eq.${encodeURIComponent(authUser.id)}&select=*&limit=1`,
+      { headers: buildSupabaseRestHeaders(sbServiceKey) }
+    ).catch(() => null);
+    const existingRows: any[] = existingRes && existingRes.ok ? await existingRes.json().catch(() => []) : [];
+    const existingRow = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
+    if (verifiedViaAdmin && existingRow && existingRow.name && existingRow.name !== "طالب منصة المتفلسفة" && existingRow.name !== "طالب مسجل") {
+      return res.json({ success: true, user: existingRow.profile_data || existingRow });
+    }
+    const existingProfile = (existingRow?.profile_data && typeof existingRow.profile_data === "object") ? existingRow.profile_data : {};
+    const preservedRole = existingRow?.role || "student";
+    const preservedStatus = existingRow?.status || "active";
+    const preservedWallet = Number(existingRow?.wallet_balance ?? 0);
+    const preservedEnrolled = Array.isArray(existingRow?.enrolled_course_ids) ? existingRow.enrolled_course_ids : [];
+    const preservedGrants = existingProfile.examAttemptGrants;
+    const { role: _r, status: _s, walletBalance: _w, enrolledCourseIds: _e, examAttemptGrants: _g, ...safeSrc } = src as any;
+    const finalName = cleanName || existingRow?.name || "طالب مسجل";
+    const mergedProfile = {
+      ...existingProfile,
+      ...safeSrc,
+      id: authUser.id,
+      auth_uid: authUser.id,
+      email: String(authUser.email || "").trim().toLowerCase(),
+      name: finalName,
+      role: preservedRole,
+      status: preservedStatus,
+      walletBalance: preservedWallet,
+      enrolledCourseIds: preservedEnrolled,
+      ...(preservedGrants ? { examAttemptGrants: preservedGrants } : {}),
+    };
+    const record = {
+      id: authUser.id,
+      auth_uid: authUser.id,
+      email: String(authUser.email || "").trim().toLowerCase(),
+      phone: String(safeSrc.phone || existingRow?.phone || "").replace(/\D/g, "") || null,
+      name: finalName,
+      role: preservedRole,
+      status: preservedStatus,
+      wallet_balance: preservedWallet,
+      enrolled_course_ids: preservedEnrolled,
+      profile_data: mergedProfile,
+      updated_at: new Date().toISOString(),
+    };
+    const upRes = await fetch(`${sbUrl}/rest/v1/platform_users?on_conflict=id`, {
+      method: "POST",
+      headers: buildSupabaseRestHeaders(sbServiceKey, { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" }),
+      body: JSON.stringify(record),
+    });
+    if (!upRes.ok) return res.status(500).json({ success: false, error: "فشل حفظ بيانات الحساب." });
+    return res.json({ success: true, user: mergedProfile });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "فشل استكمال التسجيل." });
   }
 });
 
@@ -7860,8 +8079,7 @@ app.post("/api/video/ticket", verifyCloudAuthToken, (req: AuthenticatedRequest, 
 // ----------------------------------------------------------------------------
 app.all(["/api/video/gateway/:ticket", "/api/video/gateway"], async (req: express.Request, res: express.Response) => {
   try {
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
-    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+    res.setHeader("Content-Security-Policy", FRAME_ANCESTORS_CSP);
     res.setHeader("X-Content-Type-Options", "nosniff");
 
     const rawTicket = (req.params.ticket || req.query.token || req.query.ticket || (req.body && req.body.ticket)) as string;
@@ -8598,8 +8816,7 @@ app.get(["/api/video/stream/:videoId", "/video/stream/:videoId"], async (req: ex
 app.get(["/api/video/embed", "/api/video/embed/:videoId"], async (req: express.Request, res: express.Response) => {
   try {
     // Enforce that video player runs strictly inside the platform
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
-    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+    res.setHeader("Content-Security-Policy", FRAME_ANCESTORS_CSP);
 
     const videoId = req.params.videoId || "";
 
@@ -10011,42 +10228,7 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       studentSchoolYear = matchedDiskUser.schoolYear || studentSchoolYear;
     }
 
-    const effectiveMaxAttempts = Math.max(1, Number(maxAttempts) || 3);
-
-    // 1. Count existing attempts across in-memory & disk submissions
-    let inMemoryAttempts = 0;
-    let lastInMemorySub: any = null;
-    for (const sub of inMemorySubmissionsStore.values()) {
-      if (sub.studentId === studentUid && sub.examId === examId) {
-        inMemoryAttempts++;
-        lastInMemorySub = sub;
-      }
-    }
-
-    // 2. Client-reported prior completed attempts
-    const clientPrior = Math.max(0, Number(priorAttemptsCount) || 0);
-
-    const totalPriorAttempts = Math.max(inMemoryAttempts, clientPrior);
-    if (totalPriorAttempts >= effectiveMaxAttempts && lastInMemorySub) {
-      const priorSub = lastInMemorySub;
-      return res.json({
-        success: true,
-        alreadySubmitted: true,
-        submission: priorSub,
-        totalScore: priorSub?.totalScore ?? priorSub?.score ?? 0,
-        maxScore: priorSub?.maxScore ?? 100,
-        percentage: priorSub?.percentage ?? 0,
-        attemptNumber: totalPriorAttempts,
-        maxAttempts: effectiveMaxAttempts,
-        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
-      });
-    }
-
-    // ------------------------------------------------------------------------
-    // Search Authoritative Exam Definition on Server (Never trust client answers/scores)
-    // ------------------------------------------------------------------------
     let matchedExam = findExamLocally(examId, courseId);
-
     if (!matchedExam) {
       try {
         const cloudExamsDoc = await fetchCloudDocData("exams").catch(() => null);
@@ -10055,9 +10237,44 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
         }
       } catch {}
     }
-
     if (!matchedExam || !Array.isArray(matchedExam.questions) || matchedExam.questions.length === 0) {
       return res.status(404).json({ error: "تعذر العثور على نموذج الامتحان المعتمد على الخادم للتصحيح." });
+    }
+
+    const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
+    const extraAttempts = Math.max(0, Number(matchedDiskUser?.examAttemptGrants?.[examId]) || 0);
+    const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
+
+    // Count existing attempts across disk & in-memory submissions
+    const seenSubIds = new Set<string>();
+    const priorSubsList: any[] = [];
+    const studentIdSet = new Set([studentUid, tokenUser.uid, matchedDiskUser?.id].filter(Boolean).map(String));
+    for (const sub of [...readDiskSubmissions(), ...Array.from(inMemorySubmissionsStore.values())]) {
+      const sid = String(sub?.submissionId || sub?.id || "");
+      if (!sub || sub.examId !== examId || !studentIdSet.has(String(sub.studentId || "")) || (sid && seenSubIds.has(sid))) continue;
+      if (sid) seenSubIds.add(sid);
+      priorSubsList.push(sub);
+    }
+    const totalPriorAttempts = priorSubsList.length;
+    if (!isStaffUser(tokenUser) && totalPriorAttempts >= effectiveMaxAttempts) {
+      const priorSub = priorSubsList[priorSubsList.length - 1] || {};
+      return res.json({
+        success: true,
+        alreadySubmitted: true,
+        attemptsExhausted: true,
+        submission: priorSub,
+        totalScore: priorSub?.totalScore ?? priorSub?.score ?? 0,
+        maxScore: priorSub?.maxScore ?? 100,
+        percentage: priorSub?.percentage ?? 0,
+        attemptNumber: totalPriorAttempts,
+        attemptsUsed: totalPriorAttempts,
+        baseMaxAttempts,
+        extraAttempts,
+        effectiveMaxAttempts,
+        maxAttempts: effectiveMaxAttempts,
+        remainingAttempts: 0,
+        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
+      });
     }
 
     const questionsToGrade: any[] = matchedExam.questions;
@@ -10221,13 +10438,136 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       percentage: finalPercentage,
       passed: isPassed,
       attemptNumber: currentAttemptIndex,
+      attemptsUsed: currentAttemptIndex,
+      baseMaxAttempts,
+      extraAttempts,
+      effectiveMaxAttempts,
       maxAttempts: effectiveMaxAttempts,
+      remainingAttempts: Math.max(0, effectiveMaxAttempts - currentAttemptIndex),
       message: "تم تسليم ورقة الإجابة وتصحيحها واعتماد النتيجة بنجاح في سجل الطالب.",
     });
   } catch (err: any) {
     console.warn("Exam submission warning:", err?.message || err);
     return res.status(400).json({ error: "فشل تسليم ورقة الامتحان، يرجى إعادة المحاولة." });
   }
+});
+
+// API: Exam Attempts Status (Express parity)
+app.get("/api/exams/:examId/attempts", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const tokenUser = req.user!;
+    const examId = String(req.params.examId || "");
+    const courseIdParam = String(req.query.courseId || "");
+    const requestedStudentId = isStaffUser(tokenUser) && req.query.studentId ? String(req.query.studentId) : tokenUser.uid;
+    const diskUsers = readDiskUsers();
+    const matchedUser = diskUsers.find((u: any) => u && (u.id === requestedStudentId || u.auth_uid === requestedStudentId || (!isStaffUser(tokenUser) && tokenUser.email && String(u.email || "").toLowerCase() === String(tokenUser.email).toLowerCase())));
+    const canonicalStudentId = String(matchedUser?.id || requestedStudentId);
+    const idSet = new Set([canonicalStudentId, isStaffUser(tokenUser) ? matchedUser?.auth_uid : tokenUser.uid].filter(Boolean).map(String));
+
+    const matchedExam = findExamLocally(examId, courseIdParam || undefined);
+    const seen = new Set<string>();
+    const submissions: any[] = [];
+    for (const s of [...readDiskSubmissions(), ...Array.from(inMemorySubmissionsStore.values())]) {
+      const sid = String(s?.submissionId || s?.id || "");
+      if (!s || s.examId !== examId || !idSet.has(String(s.studentId || "")) || (sid && seen.has(sid))) continue;
+      if (sid) seen.add(sid);
+      submissions.push(s);
+    }
+    submissions.sort((a, b) => (Number(a.attemptNumber) || 0) - (Number(b.attemptNumber) || 0));
+
+    const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
+    const extraAttempts = Math.max(0, Number(matchedUser?.examAttemptGrants?.[examId]) || 0);
+    const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
+    const attemptsUsed = submissions.length;
+    const remainingAttempts = Math.max(0, effectiveMaxAttempts - attemptsUsed);
+
+    let examPayload: any = null;
+    if (matchedExam) {
+      examPayload = isStaffUser(tokenUser) ? matchedExam : {
+        ...matchedExam,
+        questions: (matchedExam.questions || []).map((q: any) => ({ ...q, correctOptionIndex: undefined, modelAnswer: "", modelAnswerImage: "" })),
+      };
+    }
+
+    return res.json({
+      success: true,
+      examId,
+      studentId: canonicalStudentId,
+      courseId: matchedExam?.courseId || courseIdParam || "",
+      baseMaxAttempts,
+      extraAttempts,
+      effectiveMaxAttempts,
+      attemptsUsed,
+      remainingAttempts,
+      hasExhaustedAttempts: attemptsUsed >= effectiveMaxAttempts,
+      submissions,
+      latestSubmission: submissions.length > 0 ? submissions[submissions.length - 1] : null,
+      exam: examPayload,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "فشل جلب محاولات الامتحان." });
+  }
+});
+
+// API: Grant Extra Exam Attempt (Express parity)
+app.post("/api/admin/exams/grant-attempt", verifyCloudAuthToken, requireRestrictedTeacher, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { studentId, examId, courseId, increment = 1 } = req.body || {};
+    if (!studentId || !examId) {
+      return res.status(400).json({ error: "معرف الطالب ومعرف الامتحان مطلوبان." });
+    }
+    const step = Math.min(10, Math.max(1, Number(increment) || 1));
+    const users = readDiskUsers();
+    const idx = users.findIndex((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
+    const prevGrants = idx !== -1 && users[idx].examAttemptGrants && typeof users[idx].examAttemptGrants === "object" ? { ...users[idx].examAttemptGrants } : {};
+    const nextExtra = (Number(prevGrants[examId]) || 0) + step;
+    prevGrants[examId] = nextExtra;
+    const canonicalId = idx !== -1 ? String(users[idx].id) : String(studentId);
+    if (idx !== -1) {
+      users[idx] = { ...users[idx], examAttemptGrants: prevGrants, updatedAt: new Date().toISOString() };
+      writeDiskUsers(users);
+      syncToCloudRest("users", users).catch(() => {});
+    }
+    const { url: sbUrl, key: sbKey } = getSupabaseServerConfig();
+    if (sbUrl && sbKey) {
+      await fetch(`${sbUrl}/rest/v1/exam_attempt_grants?on_conflict=student_id,exam_id`, {
+        method: "POST",
+        headers: buildSupabaseRestHeaders(sbKey, { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" }),
+        body: JSON.stringify({
+          id: `grant_${canonicalId.replace(/[^a-zA-Z0-9_-]/g, "_")}__${String(examId).replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+          student_id: canonicalId,
+          ...(idx !== -1 && users[idx].auth_uid ? { auth_uid: users[idx].auth_uid } : {}),
+          exam_id: String(examId),
+          course_id: courseId || null,
+          extra_attempts: nextExtra,
+          granted_by: (req.user as any)?.uid || null,
+          granted_by_name: (req.user as any)?.name || (req.user as any)?.email || "الإدارة",
+          updated_at: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+    }
+    const matchedExam = findExamLocally(examId, courseId || undefined);
+    const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
+    return res.json({
+      success: true,
+      studentId: canonicalId,
+      examId,
+      extraAttempts: nextExtra,
+      baseMaxAttempts,
+      effectiveMaxAttempts: baseMaxAttempts + nextExtra,
+      grants: prevGrants,
+      message: "تم منح الطالب محاولة إضافية (أخيرة) بنجاح.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "فشل منح المحاولة الإضافية." });
+  }
+});
+
+app.get("/api/admin/exams/grants", verifyCloudAuthToken, requireRestrictedTeacher, async (req: AuthenticatedRequest, res) => {
+  const studentId = String(req.query.studentId || "").trim();
+  const users = readDiskUsers();
+  const matched = users.find((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
+  return res.json({ success: true, grants: matched?.examAttemptGrants || {} });
 });
 
 // ----------------------------------------------------------------------------
@@ -14002,7 +14342,17 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
             const { url, key } = getSupabaseServerConfig();
             const cleanUid = String(user.uid).trim().replace(/["\\]/g, "");
             if (url && key && cleanUid && !/[(),]/.test(cleanUid)) {
-              const orFilter = `id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"`;
+              const isUuidUid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanUid);
+              const subOr = isUuidUid ? `student_id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `student_id.eq."${cleanUid}"`;
+              const subRes = await fetch(
+                `${url}/rest/v1/course_subscriptions?select=course_id,status&course_id=eq.${encodeURIComponent(courseId)}&status=eq.active&or=(${encodeURIComponent(subOr)})&limit=1`,
+                { headers: buildSupabaseRestHeaders(key), signal: AbortSignal.timeout(2500) }
+              ).catch(() => null);
+              if (subRes && subRes.ok) {
+                const subRows = await subRes.json().catch(() => []);
+                if (Array.isArray(subRows) && subRows.length > 0) enrolled = true;
+              }
+              const orFilter = isUuidUid ? `id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `id.eq."${cleanUid}"`;
               const uidRes = await fetch(
                 `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilter)})&limit=3`,
                 {

@@ -49,24 +49,31 @@ interface WeeklySalesResponse {
   transactions: SaleTransaction[];
 }
 
-const formatArabicDate = (isoDate: string): string => {
+const toSafeNumber = (val: unknown): number => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const formatArabicDate = (isoDate?: string | null): string => {
+  if (!isoDate) return '—';
   try {
     const d = new Date(isoDate);
-    if (Number.isNaN(d.getTime())) return isoDate;
+    if (Number.isNaN(d.getTime())) return String(isoDate);
     return d.toLocaleDateString('ar-EG', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
     });
   } catch {
-    return isoDate;
+    return String(isoDate);
   }
 };
 
-const formatArabicDateTime = (isoDate: string): string => {
+const formatArabicDateTime = (isoDate?: string | null): string => {
+  if (!isoDate) return '—';
   try {
     const d = new Date(isoDate);
-    if (Number.isNaN(d.getTime())) return isoDate;
+    if (Number.isNaN(d.getTime())) return String(isoDate);
     return d.toLocaleDateString('ar-EG', {
       year: 'numeric',
       month: 'short',
@@ -75,11 +82,16 @@ const formatArabicDateTime = (isoDate: string): string => {
       minute: '2-digit',
     });
   } catch {
-    return isoDate;
+    return String(isoDate);
   }
 };
 
-const SOURCE_BADGE_MAP: Record<SaleTransaction['source'], { bg: string; icon: React.ReactNode }> = {
+const DEFAULT_SOURCE_BADGE = {
+  bg: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  icon: <Receipt className="w-3 h-3" />,
+};
+
+const SOURCE_BADGE_MAP: Record<string, { bg: string; icon: React.ReactNode }> = {
   wallet_gateway: {
     bg: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
     icon: <Smartphone className="w-3 h-3" />,
@@ -96,6 +108,39 @@ const SOURCE_BADGE_MAP: Record<SaleTransaction['source'], { bg: string; icon: Re
     bg: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
     icon: <UserCheck className="w-3 h-3" />,
   },
+};
+
+const normalizeWeeklySalesResponse = (raw: any): WeeklySalesResponse => {
+  const rawTransactions = Array.isArray(raw?.transactions) ? raw.transactions : [];
+  const normalizeTx = (tx: any, idx: number): SaleTransaction => ({
+    id: String(tx?.id || `tx_${idx}`),
+    studentId: String(tx?.studentId || ''),
+    studentName: String(tx?.studentName || 'طالب'),
+    studentPhone: String(tx?.studentPhone || ''),
+    courseId: String(tx?.courseId || ''),
+    courseTitle: String(tx?.courseTitle || 'كورس تعليمي'),
+    amount: Math.max(0, toSafeNumber(tx?.amount)),
+    dateIso: String(tx?.dateIso || ''),
+    source: (tx?.source || 'manual_enrollment') as SaleTransaction['source'],
+    sourceLabel: String(tx?.sourceLabel || 'اشتراك'),
+  });
+  const transactions = rawTransactions.map(normalizeTx);
+  const rawWeeks = Array.isArray(raw?.weeks) ? raw.weeks : [];
+  const weeks: WeeklySalesBucket[] = rawWeeks.map((w: any, idx: number) => {
+    const wTxs = Array.isArray(w?.transactions) ? w.transactions.map(normalizeTx) : [];
+    return {
+      weekKey: String(w?.weekKey || `week_${idx}`),
+      weekStart: String(w?.weekStart || ''),
+      weekEnd: String(w?.weekEnd || ''),
+      sortTime: toSafeNumber(w?.sortTime),
+      coursesSold: toSafeNumber(w?.coursesSold ?? w?.totalOrders ?? wTxs.length),
+      totalRevenue: toSafeNumber(w?.totalRevenue ?? w?.totalAmount ?? wTxs.reduce((s, t) => s + t.amount, 0)),
+      transactions: wTxs,
+    };
+  });
+  const totalCoursesSold = toSafeNumber(raw?.totalCoursesSold ?? raw?.summary?.totalOrders ?? transactions.length);
+  const totalRevenue = toSafeNumber(raw?.totalRevenue ?? raw?.summary?.totalRevenue ?? transactions.reduce((s, t) => s + t.amount, 0));
+  return { totalCoursesSold, totalRevenue, weeks, transactions };
 };
 
 export const WeeklyCourseSalesPage: React.FC = () => {
@@ -118,9 +163,10 @@ export const WeeklyCourseSalesPage: React.FC = () => {
       if (!res.ok) {
         throw new Error(json?.error || 'تعذر تحميل تقرير المبيعات الأسبوعية.');
       }
-      setData(json as WeeklySalesResponse);
-      if (Array.isArray(json?.weeks) && json.weeks.length > 0) {
-        setExpandedWeekKey((prev) => prev || json.weeks[0].weekKey);
+      const normalized = normalizeWeeklySalesResponse(json);
+      setData(normalized);
+      if (normalized.weeks.length > 0) {
+        setExpandedWeekKey((prev) => prev || normalized.weeks[0].weekKey);
       }
     } catch (err: any) {
       setError(
@@ -138,12 +184,13 @@ export const WeeklyCourseSalesPage: React.FC = () => {
   }, []);
 
   const filteredWeeks = useMemo(() => {
-    if (!data?.weeks) return [];
+    if (!Array.isArray(data?.weeks)) return [];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return data.weeks;
     return data.weeks
       .map((w) => {
-        const matchedTxs = w.transactions.filter(
+        const txs = Array.isArray(w?.transactions) ? w.transactions : [];
+        const matchedTxs = txs.filter(
           (tx) =>
             (tx.studentName || '').toLowerCase().includes(q) ||
             (tx.studentPhone || '').includes(q) ||
@@ -154,25 +201,25 @@ export const WeeklyCourseSalesPage: React.FC = () => {
           ...w,
           transactions: matchedTxs,
           coursesSold: matchedTxs.length,
-          totalRevenue: matchedTxs.reduce((acc, item) => acc + item.amount, 0),
+          totalRevenue: matchedTxs.reduce((acc, item) => acc + toSafeNumber(item.amount), 0),
         };
       })
       .filter((w) => w.transactions.length > 0);
   }, [data, searchQuery]);
 
   const totalSoldShown = useMemo(() => {
-    if (!searchQuery.trim() && data) return data.totalCoursesSold;
-    return filteredWeeks.reduce((acc, w) => acc + w.coursesSold, 0);
+    if (!searchQuery.trim() && data) return toSafeNumber(data.totalCoursesSold);
+    return filteredWeeks.reduce((acc, w) => acc + toSafeNumber(w.coursesSold), 0);
   }, [data, filteredWeeks, searchQuery]);
 
   const totalRevenueShown = useMemo(() => {
-    if (!searchQuery.trim() && data) return data.totalRevenue;
-    return filteredWeeks.reduce((acc, w) => acc + w.totalRevenue, 0);
+    if (!searchQuery.trim() && data) return toSafeNumber(data.totalRevenue);
+    return filteredWeeks.reduce((acc, w) => acc + toSafeNumber(w.totalRevenue), 0);
   }, [data, filteredWeeks, searchQuery]);
 
   const avgWeeklyRevenue = useMemo(() => {
     if (filteredWeeks.length === 0) return 0;
-    return Math.round(totalRevenueShown / filteredWeeks.length);
+    return Math.round(toSafeNumber(totalRevenueShown) / filteredWeeks.length);
   }, [filteredWeeks, totalRevenueShown]);
 
   return (
@@ -211,7 +258,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
               إجمالي الكورسات المباعة
             </span>
             <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-              {totalSoldShown.toLocaleString('ar-EG')}{' '}
+              {toSafeNumber(totalSoldShown).toLocaleString('ar-EG')}{' '}
               <span className="text-xs font-bold text-slate-500">كورس</span>
             </div>
           </div>
@@ -226,7 +273,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
               إجمالي الأموال الداخلة
             </span>
             <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
-              {totalRevenueShown.toLocaleString('ar-EG')}{' '}
+              {toSafeNumber(totalRevenueShown).toLocaleString('ar-EG')}{' '}
               <span className="text-xs font-bold">ج.م</span>
             </div>
           </div>
@@ -241,7 +288,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
               عدد الأسابيع المسجلة
             </span>
             <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-              {filteredWeeks.length.toLocaleString('ar-EG')}{' '}
+              {(filteredWeeks.length ?? 0).toLocaleString('ar-EG')}{' '}
               <span className="text-xs font-bold text-slate-500">أسبوع</span>
             </div>
           </div>
@@ -256,7 +303,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
               متوسط الدخل الأسبوعي
             </span>
             <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
-              {avgWeeklyRevenue.toLocaleString('ar-EG')}{' '}
+              {toSafeNumber(avgWeeklyRevenue).toLocaleString('ar-EG')}{' '}
               <span className="text-xs font-bold">ج.م</span>
             </div>
           </div>
@@ -367,7 +414,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                           الكورسات المباعة
                         </span>
                         <span className="text-sm font-black text-indigo-900 dark:text-indigo-200 font-mono">
-                          {week.coursesSold} كورس
+                          {toSafeNumber(week.coursesSold).toLocaleString('ar-EG')} كورس
                         </span>
                       </div>
 
@@ -376,7 +423,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                           الفلوس الداخلة
                         </span>
                         <span className="text-sm font-black text-emerald-700 dark:text-emerald-300 font-mono">
-                          {week.totalRevenue.toLocaleString('ar-EG')} ج.م
+                          {toSafeNumber(week.totalRevenue).toLocaleString('ar-EG')} ج.م
                         </span>
                       </div>
                     </div>
@@ -402,8 +449,9 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {week.transactions.map((tx) => {
-                          const badge = SOURCE_BADGE_MAP[tx.source];
+                        {(Array.isArray(week.transactions) ? week.transactions : []).map((tx) => {
+                          const badge = SOURCE_BADGE_MAP[tx.source] || DEFAULT_SOURCE_BADGE;
+                          const safeAmount = toSafeNumber(tx.amount);
                           return (
                             <tr
                               key={tx.id}
@@ -419,18 +467,18 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                                 {tx.studentPhone || '—'}
                               </td>
                               <td className="p-3.5 font-bold text-indigo-700 dark:text-indigo-300">
-                                {tx.courseTitle}
+                                {tx.courseTitle || 'كورس تعليمي'}
                               </td>
                               <td className="p-3.5">
                                 <span
                                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-black ${badge.bg}`}
                                 >
                                   {badge.icon}
-                                  <span>{tx.sourceLabel}</span>
+                                  <span>{tx.sourceLabel || 'اشتراك'}</span>
                                 </span>
                               </td>
                               <td className="p-3.5 font-mono font-black text-emerald-700 dark:text-emerald-400">
-                                {tx.amount > 0 ? `${tx.amount.toLocaleString('ar-EG')} ج.م` : 'مجاني'}
+                                {safeAmount > 0 ? `${safeAmount.toLocaleString('ar-EG')} ج.م` : 'مجاني'}
                               </td>
                               <td className="p-3.5 pl-5 text-[11px] text-slate-500 dark:text-slate-400">
                                 <span className="inline-flex items-center gap-1">

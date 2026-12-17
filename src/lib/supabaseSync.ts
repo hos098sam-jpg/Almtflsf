@@ -463,6 +463,30 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
       }
     }
 
+    // Prefer authoritative server profile endpoint (merges course_subscriptions & exam_attempt_grants via service role)
+    try {
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (accessToken) {
+        const meRes = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null);
+        if (meRes && meRes.ok) {
+          const meJson = await meRes.json().catch(() => null);
+          if (meJson?.user) {
+            const metaFields = extractRegistrationProfileFields({ user_metadata: authUser.user_metadata });
+            return mergePreservingUserFields<User>(metaFields, { ...meJson.user, uid: authUser.id, auth_uid: authUser.id }, { preferIncomingReal: true });
+          }
+        } else if (meRes && meRes.status === 403) {
+          const errJson = await meRes.json().catch(() => null);
+          if (errJson?.code === 'ACCOUNT_DELETED') {
+            return { _accountDeleted: true } as any;
+          }
+        }
+      }
+    } catch {}
+
     const { data: rows, error } = await client
       .from('platform_users')
       .select('*')
@@ -481,8 +505,27 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
       }
       const mapped = mapRowToUser({ ...matched, auth_uid: matched.auth_uid || authUser.id });
       if (!mapped) return null;
+
+      // Also merge active course_subscriptions directly readable via RLS
+      try {
+        const { data: subRows } = await client
+          .from('course_subscriptions')
+          .select('course_id, status')
+          .order('updated_at', { ascending: true });
+        if (Array.isArray(subRows) && subRows.length > 0) {
+          const set = new Set<string>(Array.isArray(mapped.enrolledCourseIds) ? mapped.enrolledCourseIds.map(String) : []);
+          for (const s of subRows) {
+            if (s?.course_id) {
+              if (s.status === 'active') set.add(String(s.course_id));
+              else if (s.status === 'revoked') set.delete(String(s.course_id));
+            }
+          }
+          mapped.enrolledCourseIds = Array.from(set);
+        }
+      } catch {}
+
       const metaFields = extractRegistrationProfileFields({ user_metadata: authUser.user_metadata });
-      return mergePreservingUserFields<User>(metaFields, { ...mapped, uid: authUser.id }, { preferIncomingReal: true });
+      return mergePreservingUserFields<User>(metaFields, { ...mapped, uid: authUser.id, auth_uid: authUser.id }, { preferIncomingReal: true });
     }
 
     return null;
@@ -531,6 +574,10 @@ export async function supabaseLoginWithIdentifier(
 
       const authUser = data.user;
       let profile = await fetchOwnSupabaseProfile(authUser);
+      if ((profile as any)?._accountDeleted) {
+        await client.auth.signOut().catch(() => {});
+        return { user: null, error: 'تم حذف هذا الحساب نهائياً من المنصة ولا يمكن تسجيل الدخول به.' };
+      }
 
       const lowerEmail = email.toLowerCase();
       const isAdminEmail = lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com';
@@ -692,7 +739,36 @@ export async function supabaseSignupStudent(
       platform: 'al_motafalsifa',
     };
 
-    if (data.session) {
+    // Persist real registration profile immediately via server (SUPABASE_SERVICE_ROLE_KEY)
+    // so RLS or email-confirmation state never drops the student's real name/fields.
+    let persistedViaServer = false;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (data.session?.access_token) {
+        headers.Authorization = `Bearer ${data.session.access_token}`;
+      }
+      const completeRes = await fetch('/api/auth/complete-signup', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          authUserId: authUser.id,
+          email: cleanEmail,
+          profile: finalUser,
+        }),
+        signal: AbortSignal.timeout(12000),
+      }).catch(() => null);
+      if (completeRes && completeRes.ok) {
+        const completeJson = await completeRes.json().catch(() => null);
+        if (completeJson?.success) {
+          persistedViaServer = true;
+          if (completeJson.user) {
+            Object.assign(finalUser, mergePreservingUserFields<User>(finalUser, completeJson.user, { preferIncomingReal: true }));
+          }
+        }
+      }
+    } catch {}
+
+    if (!persistedViaServer && data.session) {
       await client.from('platform_users').upsert(mapUserToRow(finalUser, authUser.id), { onConflict: 'id' });
     }
 

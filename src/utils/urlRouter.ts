@@ -10,6 +10,7 @@ export interface ParsedAppRoute {
   teacherId?: string;
   adminTab?: string;
   tab?: string;
+  reviewOnly?: boolean;
   isProtectedMediaRoute?: boolean;
   isAuthRequiredRoute?: boolean;
 }
@@ -65,6 +66,7 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
 
   const queryParams = new URLSearchParams(queryPart || '');
   const urlTab = queryParams.get('tab') || undefined;
+  const isReviewQuery = (queryParams.get('mode') || '').toLowerCase() === 'review';
 
   if (segments.length === 0) {
     return { view: 'home' };
@@ -80,11 +82,37 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
     return { view: 'login' };
   }
 
+  // Dedicated standalone exam route: /exam/:examId
+  if (lowerFirst === 'exam' && second) {
+    return {
+      view: 'exam_take',
+      examId: second,
+      courseId: queryParams.get('courseId') || undefined,
+      tab: urlTab,
+      reviewOnly: isReviewQuery || undefined,
+      isProtectedMediaRoute: true,
+      isAuthRequiredRoute: true,
+    };
+  }
+
   // Independent Course direct routes: /course/:courseId or /courses/:courseId
   if (lowerFirst === 'course' || (lowerFirst === 'courses' && second)) {
     const courseId = second;
     if (!courseId) {
       return { view: 'courses' };
+    }
+
+    // Dedicated standalone exam route under course: /course/:courseId/exam/:examId
+    if ((third || '').toLowerCase() === 'exam' && fourth) {
+      return {
+        view: 'exam_take',
+        courseId,
+        examId: fourth,
+        tab: urlTab,
+        reviewOnly: isReviewQuery || undefined,
+        isProtectedMediaRoute: true,
+        isAuthRequiredRoute: true,
+      };
     }
 
     if ((third || '').toLowerCase() === 'sections' && fourth) {
@@ -114,11 +142,12 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
       }
       if (mediaKind === 'exam' && sixth) {
         return {
-          view: 'course_detail',
+          view: 'exam_take',
           courseId,
           lessonId,
           examId: sixth,
           tab: urlTab,
+          reviewOnly: isReviewQuery || undefined,
           isProtectedMediaRoute: true,
           isAuthRequiredRoute: true,
         };
@@ -253,10 +282,11 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
           }
           if (mediaKind === 'exam' && eighth) {
             return {
-              view: 'course_detail',
+              view: 'exam_take',
               courseId,
               lessonId,
               examId: eighth,
+              reviewOnly: isReviewQuery || undefined,
               isProtectedMediaRoute: true,
               isAuthRequiredRoute: true,
             };
@@ -285,12 +315,14 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
 export function buildPathFromState(params: {
   view: AppView;
   courseId?: string | null;
+  examId?: string | null;
+  reviewOnly?: boolean;
   media?: CourseMediaRouteParams | null;
   teacherId?: string | null;
   adminTab?: string | null;
   tab?: string | null;
 }): string {
-  const { view, courseId, media, teacherId, adminTab, tab } = params;
+  const { view, courseId, examId, reviewOnly, media, teacherId, adminTab, tab } = params;
 
   switch (view) {
     case 'home':
@@ -317,6 +349,15 @@ export function buildPathFromState(params: {
       return '/userprofile/courses';
     case 'my_account':
       return '/userprofile/account';
+    case 'exam_take': {
+      const rawExam = String(examId || media?.examId || '').trim();
+      const rawCourse = String(courseId || '').trim();
+      if (!rawExam) return rawCourse ? `/course/${encodeURIComponent(toCleanUrlId(rawCourse) || rawCourse)}` : '/courses';
+      const base = rawCourse
+        ? `/course/${encodeURIComponent(toCleanUrlId(rawCourse) || rawCourse)}/exam/${encodeURIComponent(rawExam)}`
+        : `/exam/${encodeURIComponent(rawExam)}`;
+      return reviewOnly ? `${base}?mode=review` : base;
+    }
     case 'course_detail': {
       const cleanCourse = toCleanUrlId(courseId);
       if (!cleanCourse) return '/courses';
@@ -328,7 +369,7 @@ export function buildPathFromState(params: {
       } else if (cleanLesson && media?.fileId) {
         fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}/files/${encodeURIComponent(toCleanUrlId(media.fileId))}`;
       } else if (cleanLesson && media?.examId) {
-        fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}/exam/${encodeURIComponent(toCleanUrlId(media.examId))}`;
+        fullPath = `${base}/exam/${encodeURIComponent(toCleanUrlId(media.examId) || media.examId)}`;
       } else if (cleanLesson) {
         fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}`;
       }

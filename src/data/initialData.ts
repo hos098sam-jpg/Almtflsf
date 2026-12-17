@@ -1308,37 +1308,65 @@ export async function deleteCourseFromServer(courseId: string): Promise<boolean>
   }
 }
 
-export async function deleteUserFromServer(userId: string): Promise<boolean> {
-  addDeletedUserId(userId);
+let lastDeleteUserError: string | null = null;
+
+export function getLastDeleteUserError(): string | null {
+  return lastDeleteUserError;
+}
+
+export async function deleteUserFromServer(
+  userId: string,
+  meta?: { email?: string; phone?: string; authUid?: string; role?: string }
+): Promise<boolean> {
+  lastDeleteUserError = null;
   try {
     const current = getSavedUsers();
-    const filtered = current.filter((u) => u.id !== userId);
+    const targetUser = current.find((u) => u.id === userId);
+    const email = meta?.email || targetUser?.email || '';
+    const phone = meta?.phone || targetUser?.phone || '';
+    const authUid = meta?.authUid || targetUser?.auth_uid || targetUser?.uid || '';
+    const role = meta?.role || targetUser?.role || '';
+
+    const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+    const params = new URLSearchParams();
+    if (email) params.set('email', email);
+    if (phone) params.set('phone', phone);
+    if (authUid) params.set('authUid', authUid);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+
+    const signal =
+      typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function'
+        ? (AbortSignal as any).timeout(15000)
+        : undefined;
+
+    const res = await fetch(`/api/users/${encodeURIComponent(userId)}${qs}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+      body: JSON.stringify({ email, phone, authUid, role }),
+      ...(signal ? { signal } : {}),
+    });
+
+    const ct = res.headers.get('content-type') || '';
+    const payload = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      lastDeleteUserError = payload?.error || `تعذر حذف الحساب من الخادم (${res.status})`;
+      return false;
+    }
+
+    // Server confirmed permanent deletion from Auth + DB: now purge local cache and record deleted IDs
+    addDeletedUserId(userId);
+    if (authUid) addDeletedUserId(authUid);
+    if (email) addDeletedUserId(email.toLowerCase());
+    const filtered = current.filter((u) => u.id !== userId && (!authUid || u.auth_uid !== authUid));
     const activeUser = getCurrentUser();
     setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(filtered, activeUser));
 
-    const authHeaders = await getClientAuthHeaders();
-
-    // 1. Call server API with token
-    fetch(`/api/users/${encodeURIComponent(userId)}`, {
-      method: 'DELETE',
-      headers: authHeaders,
-    }).catch(() => {});
-
-    // 2. Also register with /api/deleted-ids store on server to prevent resurrection
-    fetch('/api/deleted-ids', {
-      method: 'POST',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'users', id: userId }),
-    }).catch(() => {});
-
-    // 3. Save filtered array & delete from Supabase
-    if (isSupabaseConfigured()) {
-      deleteUserFromSupabase(userId).catch(() => {});
-    }
-    saveToCloud("users", filtered).catch(() => {});
-
     return true;
-  } catch {
+  } catch (err: any) {
+    lastDeleteUserError =
+      err?.name === 'TimeoutError'
+        ? 'انتهت مهلة الاتصال بالخادم أثناء حذف الحساب.'
+        : err?.message || 'تعذر الاتصال بالخادم لحذف الحساب.';
     return false;
   }
 }
@@ -1386,30 +1414,34 @@ export async function saveSingleUserToServer(user: User): Promise<boolean> {
       ? (AbortSignal as any).timeout(12000)
       : undefined;
 
-    const [serverOutcome, sbOutcome] = await Promise.all([
-      fetch('/api/users/save-single', {
+    // Always write via the server API first (uses SUPABASE_SERVICE_ROLE_KEY & syncs course_subscriptions).
+    // Only fall back to direct browser Supabase upsert when the server route is unreachable/404,
+    // preventing parallel RLS-restricted browser writes from racing against the authoritative server write.
+    let serverOutcome: { ok: boolean; user: any; unreachable: boolean } = { ok: false, user: null, unreachable: false };
+    try {
+      const res = await fetch('/api/users/save-single', {
         method: 'POST',
         headers: apiHeaders,
         body: JSON.stringify({ user: stampedUser }),
         ...(signal ? { signal } : {}),
-      })
-        .then(async (res) => {
-          const ct = res.headers.get('content-type') || '';
-          const payload = ct.includes('application/json') ? await res.json().catch(() => null) : null;
-          if (!res.ok) {
-            lastSingleUserSaveError = payload?.error || `تعذر الحفظ على الخادم (${res.status})`;
-            return { ok: false, user: null };
-          }
-          return { ok: true, user: payload?.user || null };
-        })
-        .catch((err: any) => {
-          lastSingleUserSaveError = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بالخادم.' : (err?.message || 'تعذر الاتصال بالخادم.');
-          return { ok: false, user: null };
-        }),
-      isSupabaseConfigured()
-        ? saveSingleUserToSupabase(stampedUser).catch(() => false)
-        : Promise.resolve(false),
-    ]);
+      });
+      const ct = res.headers.get('content-type') || '';
+      const payload = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+      if (!res.ok) {
+        lastSingleUserSaveError = payload?.error || `تعذر الحفظ على الخادم (${res.status})`;
+        serverOutcome = { ok: false, user: null, unreachable: res.status === 404 || res.status === 502 || res.status === 504 };
+      } else {
+        serverOutcome = { ok: true, user: payload?.user || null, unreachable: false };
+      }
+    } catch (err: any) {
+      lastSingleUserSaveError = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بالخادم.' : (err?.message || 'تعذر الاتصال بالخادم.');
+      serverOutcome = { ok: false, user: null, unreachable: true };
+    }
+
+    let sbOutcome = false;
+    if (!serverOutcome.ok && serverOutcome.unreachable && isSupabaseConfigured()) {
+      sbOutcome = await saveSingleUserToSupabase(stampedUser).catch(() => false);
+    }
 
     if (serverOutcome.ok && serverOutcome.user) {
       const mergedUpdated = updated.map((u) =>
@@ -1422,11 +1454,6 @@ export async function saveSingleUserToServer(user: User): Promise<boolean> {
           : u
       );
       setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(mergedUpdated, activeUser || serverOutcome.user));
-    }
-
-    const effectiveRole = activeUser?.role || stampedUser.role;
-    if ((serverOutcome.ok || sbOutcome) && (effectiveRole === 'admin' || effectiveRole === 'teacher')) {
-      saveToCloud('users', updated).catch(() => false);
     }
 
     if (!serverOutcome.ok && !sbOutcome) {

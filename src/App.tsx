@@ -35,6 +35,7 @@ import {
   AppView,
   User,
   Course,
+  CourseExam,
   PlatformSettings,
   TEACHER_PERMISSIONS
 } from './types';
@@ -44,6 +45,7 @@ import { AnimatedSidebar } from './components/AnimatedSidebar';
 import { LandingHome } from './components/LandingHome';
 import { CoursesView } from './components/CoursesView';
 import { CourseDetailView } from './components/CourseDetailView';
+import { ExamTakeView } from './components/ExamTakeView';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ParentPortalView } from './components/ParentPortalView';
 import { AuthModal } from './components/AuthModal';
@@ -195,6 +197,9 @@ export const ensureUserPrivileges = (u: User): User => {
     parentPhone: resolvedParentPhone || u.parentPhone || '',
     schoolYear: resolvedSchoolYear,
     enrolledCourseIds: mergedEnrolled,
+    ...(u.examAttemptGrants && typeof u.examAttemptGrants === 'object'
+      ? { examAttemptGrants: u.examAttemptGrants }
+      : {}),
   };
 
   const lowerEmail = String(u.email || '').trim().toLowerCase();
@@ -327,6 +332,30 @@ export default function App() {
     }
     return null;
   });
+  const [activeExamRoute, setActiveExamRoute] = useState<{
+    courseId?: string;
+    lessonId?: string;
+    examId: string;
+    reviewOnly?: boolean;
+  } | null>(() =>
+    initialParsedRoute.view === 'exam_take' && initialParsedRoute.examId
+      ? {
+          courseId: initialParsedRoute.courseId,
+          lessonId: initialParsedRoute.lessonId,
+          examId: initialParsedRoute.examId,
+          reviewOnly: initialParsedRoute.reviewOnly,
+        }
+      : null
+  );
+  const [remoteExamState, setRemoteExamState] = useState<{
+    examId: string;
+    loading: boolean;
+    exam: CourseExam | null;
+    courseId: string;
+    courseTitle: string;
+    requiresEnrollment?: boolean;
+    error: string | null;
+  } | null>(null);
 
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(() => {
     if (!initialParsedRoute.courseId) return null;
@@ -508,6 +537,17 @@ export default function App() {
         setAdminRequestedTab(parsed.adminTab);
       }
 
+      if (parsed.view === 'exam_take' && parsed.examId) {
+        setActiveExamRoute({
+          courseId: parsed.courseId,
+          lessonId: parsed.lessonId,
+          examId: parsed.examId,
+          reviewOnly: parsed.reviewOnly,
+        });
+      } else {
+        setActiveExamRoute(null);
+      }
+
       setCurrentView(parsed.view);
     };
 
@@ -515,23 +555,147 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [courses, students]);
 
+  // Resolve standalone exam from local courses cache (across course.exams, lesson.exams, video.quiz)
+  const resolveLocalExamFromCourses = (
+    examId?: string | null,
+    courseIdHint?: string | null
+  ): { exam: CourseExam; course: Course } | null => {
+    if (!examId) return null;
+    const ordered = courseIdHint
+      ? [
+          ...courses.filter((c) => matchesUrlId(c.id, courseIdHint)),
+          ...courses.filter((c) => !matchesUrlId(c.id, courseIdHint)),
+        ]
+      : courses;
+    for (const c of ordered) {
+      const direct = (c.exams || []).find((ex) => matchesUrlId(ex.id, examId));
+      if (direct) return { exam: direct, course: c };
+      for (const lesson of c.lessons || []) {
+        const lex = (lesson.exams || []).find((ex) => matchesUrlId(ex.id, examId));
+        if (lex) return { exam: lex, course: c };
+        for (const vid of lesson.videos || []) {
+          if (vid?.quiz && matchesUrlId(vid.quiz.id, examId)) {
+            return { exam: vid.quiz, course: c };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  // Cold-refresh hydration for standalone /exam/:examId when exam is not yet in courses list
+  useEffect(() => {
+    if (currentView !== 'exam_take' || !activeExamRoute?.examId) {
+      setRemoteExamState(null);
+      return;
+    }
+    const localHit = resolveLocalExamFromCourses(activeExamRoute.examId, activeExamRoute.courseId);
+    if (localHit) {
+      setRemoteExamState(null);
+      return;
+    }
+    if (!currentUser?.id) return;
+    let active = true;
+    const targetExamId = activeExamRoute.examId;
+    const targetCourseId = activeExamRoute.courseId || '';
+    setRemoteExamState({
+      examId: targetExamId,
+      loading: true,
+      exam: null,
+      courseId: targetCourseId,
+      courseTitle: '',
+      error: null,
+    });
+    (async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        if (!active) return;
+        if (!headers.Authorization) {
+          setRemoteExamState({
+            examId: targetExamId,
+            loading: false,
+            exam: null,
+            courseId: targetCourseId,
+            courseTitle: '',
+            error: null,
+          });
+          return;
+        }
+        const res = await fetch(
+          `/api/exams/${encodeURIComponent(targetExamId)}/attempts?courseId=${encodeURIComponent(targetCourseId)}`,
+          { headers, signal: AbortSignal.timeout(12000) }
+        );
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        if (!active) return;
+        if (data?.success && data.exam) {
+          setRemoteExamState({
+            examId: targetExamId,
+            loading: false,
+            exam: data.exam as CourseExam,
+            courseId: String(data.courseId || targetCourseId),
+            courseTitle: String(data.courseTitle || ''),
+            error: null,
+          });
+        } else if (data?.success && !data.exam && data.courseId) {
+          setRemoteExamState({
+            examId: targetExamId,
+            loading: false,
+            exam: null,
+            courseId: String(data.courseId),
+            courseTitle: String(data.courseTitle || ''),
+            requiresEnrollment: true,
+            error: null,
+          });
+        } else {
+          setRemoteExamState({
+            examId: targetExamId,
+            loading: false,
+            exam: null,
+            courseId: targetCourseId,
+            courseTitle: '',
+            error: data?.error || null,
+          });
+        }
+      } catch {
+        if (active) {
+          setRemoteExamState({
+            examId: targetExamId,
+            loading: false,
+            exam: null,
+            courseId: targetCourseId,
+            courseTitle: '',
+            error: 'تعذر تحميل الامتحان من الخادم.',
+          });
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [currentView, activeExamRoute?.examId, activeExamRoute?.courseId, currentUser?.id, courses]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Keep deep-linked course/video/file or admin course URL intact while course list finishes hydrating
+    // Keep deep-linked course/video/file/exam or admin course URL intact while course list finishes hydrating
     if (
       (currentView === 'course_detail' ||
+        currentView === 'exam_take' ||
         currentView === 'admin_course_lessons' ||
         currentView === 'admin_course_edit' ||
         currentView === 'admin_course_discount') &&
-      pendingCourseId &&
-      !selectedCourse
+      ((pendingCourseId && !selectedCourse) || (currentView === 'exam_take' && isCloudLoading && !activeExamRoute?.examId))
     ) {
       return;
     }
 
     const nextPath = buildPathFromState({
       view: currentView,
-      courseId: selectedCourse?.id || pendingCourseId,
+      courseId:
+        currentView === 'exam_take'
+          ? activeExamRoute?.courseId || selectedCourse?.id || pendingCourseId
+          : selectedCourse?.id || pendingCourseId,
+      examId: currentView === 'exam_take' ? activeExamRoute?.examId : null,
+      reviewOnly: currentView === 'exam_take' ? Boolean(activeExamRoute?.reviewOnly) : false,
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
       adminTab: currentView === 'admin' ? adminRequestedTab : null,
@@ -574,10 +738,14 @@ export default function App() {
     activeCourseMedia?.videoId,
     activeCourseMedia?.fileId,
     activeCourseMedia?.examId,
+    activeExamRoute?.examId,
+    activeExamRoute?.courseId,
+    activeExamRoute?.reviewOnly,
     selectedTeacherForView?.id,
     pendingTeacherId,
     adminRequestedTab,
     courseInitialTab,
+    isCloudLoading,
   ]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -1723,6 +1891,21 @@ export default function App() {
         body: JSON.stringify({
           userId: privileged.id,
           phone: privileged.phone || '',
+          name: !isPlaceholderPersonName(privileged.name) ? privileged.name : '',
+          firstName: privileged.firstName || '',
+          secondName: privileged.secondName || '',
+          thirdName: privileged.thirdName || '',
+          lastName: privileged.lastName || '',
+          parentPhone: privileged.parentPhone || '',
+          fatherPhone: privileged.fatherPhone || '',
+          motherPhone: privileged.motherPhone || '',
+          schoolName: privileged.schoolName || '',
+          governorate: privileged.governorate || '',
+          schoolYear: privileged.schoolYear || '',
+          division: privileged.division || '',
+          educationSystem: privileged.educationSystem || '',
+          gender: privileged.gender || '',
+          religion: privileged.religion || '',
           current_session_token: newSessionId,
           activeSessionId: newSessionId,
           deviceId: deviceInfo.deviceId,
@@ -1738,10 +1921,13 @@ export default function App() {
 
       if (regRes && !regRes.ok && regRes.status === 403) {
         const regErr = await regRes.json().catch(() => ({}));
+        const isDeleted = regErr?.code === 'ACCOUNT_DELETED';
         setSessionConflictNotice(
-          regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
+          isDeleted
+            ? 'تم حذف هذا الحساب نهائياً من قبل الإدارة ولا يمكن تسجيل الدخول به مجدداً.'
+            : regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
         );
-        performLogout('login');
+        performLogout('login', { remoteCleanup: !isDeleted });
         return;
       }
 
@@ -1905,6 +2091,17 @@ export default function App() {
           setAdminRequestedTab(parsedRedirect.adminTab);
         }
 
+        if (parsedRedirect.view === 'exam_take' && parsedRedirect.examId) {
+          setActiveExamRoute({
+            courseId: parsedRedirect.courseId,
+            lessonId: parsedRedirect.lessonId,
+            examId: parsedRedirect.examId,
+            reviewOnly: parsedRedirect.reviewOnly,
+          });
+        } else {
+          setActiveExamRoute(null);
+        }
+
         setCurrentView(parsedRedirect.view);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -1977,6 +2174,8 @@ export default function App() {
     setSelectedCourse(null);
     setPendingCourseId(null);
     setActiveCourseMedia(null);
+    setActiveExamRoute(null);
+    setRemoteExamState(null);
     setCurrentView(redirectView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     void Promise.all([logoutUser(), supabaseSignOut()]).catch((e) => {
@@ -2046,11 +2245,17 @@ export default function App() {
       durationTakenSeconds?: number;
       durationTakenFormatted?: string;
       status?: 'submitted' | 'under_review' | 'graded' | 'pending_sync';
+      attemptsCount?: number;
+      extraAttempts?: number;
+      effectiveMaxAttempts?: number;
     }
   ) => {
     if (!currentUser) return;
     const prevResult = currentUser.examResults?.[examId];
-    const newAttemptsCount = (Number(prevResult?.attemptsCount) || 0) + 1;
+    const newAttemptsCount =
+      timingMeta?.attemptsCount !== undefined
+        ? Math.max(1, Number(timingMeta.attemptsCount) || 1)
+        : (Number(prevResult?.attemptsCount) || 0) + 1;
     const nowStr = timingMeta?.submittedAt || new Date().toLocaleString('ar-EG');
     const updatedResults = {
       ...(currentUser.examResults || {}),
@@ -2061,6 +2266,8 @@ export default function App() {
         passed: (timingMeta?.status === 'under_review' || timingMeta?.status === 'pending_sync') ? false : (prevResult?.passed ? true : passed),
         status: timingMeta?.status || 'graded',
         attemptsCount: newAttemptsCount,
+        ...(timingMeta?.extraAttempts !== undefined ? { extraAttempts: timingMeta.extraAttempts } : {}),
+        ...(timingMeta?.effectiveMaxAttempts !== undefined ? { effectiveMaxAttempts: timingMeta.effectiveMaxAttempts } : {}),
         completedAt: nowStr,
         startedAt: timingMeta?.startedAt || prevResult?.startedAt,
         submittedAt: nowStr,
@@ -2068,13 +2275,35 @@ export default function App() {
         durationTakenFormatted: timingMeta?.durationTakenFormatted || prevResult?.durationTakenFormatted,
       },
     };
-    const updatedUser: User = { ...currentUser, examResults: updatedResults };
+    const updatedGrants =
+      timingMeta?.extraAttempts !== undefined
+        ? { ...(currentUser.examAttemptGrants || {}), [examId]: timingMeta.extraAttempts }
+        : currentUser.examAttemptGrants;
+    const updatedUser: User = {
+      ...currentUser,
+      examResults: updatedResults,
+      ...(updatedGrants ? { examAttemptGrants: updatedGrants } : {}),
+    };
     setCurrentUser(updatedUser);
     saveCurrentUser(updatedUser);
     const updatedStudents = students.map((s) => (s.id === updatedUser.id ? updatedUser : s));
     setStudents(updatedStudents);
     saveUsers(updatedStudents);
-    saveSingleUserToServer(updatedUser);
+    if (timingMeta?.attemptsCount === undefined) {
+      saveSingleUserToServer(updatedUser);
+    }
+  };
+
+  const navigateToExam = (examId: string, courseId?: string, reviewOnly = false) => {
+    setActiveExamRoute({ examId, courseId, reviewOnly });
+    if (courseId) {
+      const matched = courses.find((c) => matchesUrlId(c.id, courseId));
+      if (matched) setSelectedCourse(matched);
+      else setPendingCourseId(courseId);
+    }
+    setActiveCourseMedia(null);
+    setCurrentView('exam_take');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleSelectCourse = (course: Course, tab: 'lessons' | 'enroll' | 'about' = 'lessons') => {
@@ -2311,6 +2540,7 @@ export default function App() {
                 } catch {}
                 handleOpenAuth('login');
               }}
+              onOpenExamPage={navigateToExam}
               onUpdateUserResults={handleExamCompleted}
               onUpdateUser={(updated) => {
                 handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));
@@ -2344,6 +2574,204 @@ export default function App() {
 
         <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
         {isAdminUser && themeModalNode}
+      </div>
+    );
+  }
+
+  // Dedicated Standalone Full-Screen Exam Page (/exam/:examId or /course/:courseId/exam/:examId)
+  if (currentView === 'exam_take') {
+    const localExamHit = resolveLocalExamFromCourses(activeExamRoute?.examId, activeExamRoute?.courseId);
+    const resolvedExam: CourseExam | null = localExamHit?.exam || (remoteExamState?.examId === activeExamRoute?.examId ? remoteExamState?.exam || null : null);
+    const resolvedCourse: Course | null =
+      localExamHit?.course ||
+      (remoteExamState?.courseId
+        ? courses.find((c) => matchesUrlId(c.id, remoteExamState.courseId)) || null
+        : activeExamRoute?.courseId
+        ? courses.find((c) => matchesUrlId(c.id, activeExamRoute.courseId)) || selectedCourse
+        : null);
+    const resolvedCourseId = resolvedCourse?.id || remoteExamState?.courseId || activeExamRoute?.courseId || resolvedExam?.courseId || '';
+    const resolvedCourseTitle = resolvedCourse?.title || remoteExamState?.courseTitle || 'المنصة التعليمية';
+    const isStaffViewer =
+      isAdminUser ||
+      isTeacherUser ||
+      currentUser?.role === 'assistant';
+    const isEnrolledInResolvedCourse =
+      isStaffViewer ||
+      Boolean(remoteExamState?.exam && remoteExamState.examId === activeExamRoute?.examId) ||
+      !resolvedCourse ||
+      Number(resolvedCourse.price ?? 0) === 0 ||
+      Boolean(
+        currentUser &&
+          ((currentUser.enrolledCourseIds || []).includes(resolvedCourse.id) ||
+            getStudentEnrolledCourses(currentUser.id).includes(resolvedCourse.id))
+      );
+
+    const handleExitExamPage = () => {
+      setActiveExamRoute(null);
+      setRemoteExamState(null);
+      if (resolvedCourse) {
+        setSelectedCourse(resolvedCourse);
+        setPendingCourseId(null);
+        setActiveCourseMedia(null);
+        setCurrentView('course_detail');
+      } else if (resolvedCourseId) {
+        setPendingCourseId(resolvedCourseId);
+        setActiveCourseMedia(null);
+        setCurrentView('course_detail');
+      } else {
+        setCurrentView('courses');
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-sans" dir="rtl">
+        {/* Minimal Dedicated Exam Top Header (No Sidebar, No Floating Chat, No Overlay) */}
+        <header className="w-full border-b border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#141418]">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <a href="/" className="shrink-0">
+                <img src="/logo.png" alt="منصة المتفلسفة" className="h-9 w-auto rounded-lg object-contain" />
+              </a>
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold text-slate-400 block">صفحة الامتحان المستقلة</span>
+                <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white block truncate">
+                  {resolvedExam?.title || resolvedCourseTitle}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="تبديل المظهر"
+                className="w-9 h-9 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-900 flex items-center justify-center text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleExitExamPage}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-800 dark:text-neutral-200 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>العودة للكورس</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          {!currentUser ? (
+            <div className="max-w-lg mx-auto py-14 text-center">
+              <div className="bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-700/60 rounded-[32px] p-8 shadow-xl space-y-5">
+                <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/60 flex items-center justify-center text-amber-600 mx-auto">
+                  <Lock className="w-8 h-8" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-black text-slate-900 dark:text-white">يجب تسجيل الدخول لدخول الامتحان</h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    صفحة الامتحان محمية لحفظ درجتك وعدد محاولاتك في حسابك.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('login');
+                    }}
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#c8161d] text-white font-black text-xs cursor-pointer"
+                  >
+                    تسجيل الدخول
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('signup');
+                    }}
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-slate-900 text-white font-black text-xs cursor-pointer"
+                  >
+                    إنشاء حساب جديد
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : !resolvedExam && (isCloudLoading || (remoteExamState?.examId === activeExamRoute?.examId && remoteExamState?.loading)) ? (
+            <div className="max-w-md mx-auto py-20 text-center space-y-3">
+              <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
+              <p className="text-sm font-black text-slate-700 dark:text-slate-200">
+                جاري تحميل صفحة الامتحان والتحقق من المحاولات...
+              </p>
+            </div>
+          ) : remoteExamState?.requiresEnrollment || (resolvedExam && !isEnrolledInResolvedCourse) ? (
+            <div className="max-w-lg mx-auto py-14 text-center">
+              <div className="bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-800 rounded-[32px] p-8 shadow-xl space-y-5">
+                <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                  <Lock className="w-8 h-8" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-black text-slate-900 dark:text-white">هذا الامتحان متاح للمشتركين في الكورس</h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    يرجى تفعيل اشتراكك في كورس ({resolvedCourseTitle}) أولاً للتمكن من دخول الامتحان.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (resolvedCourseId) {
+                      window.location.assign(buildPathFromState({ view: 'course_detail', courseId: resolvedCourseId, tab: 'enroll' }));
+                    } else {
+                      setCurrentView('courses');
+                    }
+                  }}
+                  className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+                >
+                  الانتقال للاشتراك في الكورس
+                </button>
+              </div>
+            </div>
+          ) : resolvedExam ? (
+            <ExamTakeView
+              key={`${resolvedExam.id}:${activeExamRoute?.reviewOnly ? 'review' : 'take'}`}
+              exam={resolvedExam}
+              courseTitle={resolvedCourseTitle}
+              currentUser={currentUser}
+              onBack={handleExitExamPage}
+              onExamCompleted={handleExamCompleted}
+              onOpenAuth={() => {
+                try {
+                  sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                } catch {}
+                handleOpenAuth('login');
+              }}
+              isReviewOnly={Boolean(activeExamRoute?.reviewOnly)}
+            />
+          ) : (
+            <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm">
+              <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">الامتحان غير موجود</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                تعذر العثور على الامتحان المطلوب، ربما تم حذفه أو تغيير رابطه.
+              </p>
+              <button
+                type="button"
+                onClick={handleExitExamPage}
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black text-xs cursor-pointer"
+              >
+                العودة إلى الكورسات
+              </button>
+            </div>
+          )}
+        </main>
+
+        <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
       </div>
     );
   }

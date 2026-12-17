@@ -82,9 +82,75 @@ create index if not exists idx_exam_submissions_student_exam on public.exam_subm
 create index if not exists idx_access_codes_course_id on public.access_codes(course_id);
 create index if not exists idx_wallet_codes_is_used on public.wallet_codes(is_used);
 
+-- Structured attempt columns on exam_submissions for fast querying & auditing
+alter table public.exam_submissions add column if not exists attempt_number integer not null default 1;
+alter table public.exam_submissions add column if not exists score numeric not null default 0;
+alter table public.exam_submissions add column if not exists max_score numeric not null default 0;
+alter table public.exam_submissions add column if not exists percentage numeric not null default 0;
+alter table public.exam_submissions add column if not exists passed boolean not null default false;
+alter table public.exam_submissions add column if not exists submitted_at timestamptz not null default now();
+
+-- 8. Dedicated Course Subscriptions (authoritative source of truth for enrollment & video access)
+create table if not exists public.course_subscriptions (
+  id text primary key,
+  student_id text not null,
+  auth_uid uuid,
+  course_id text not null,
+  method text not null default 'manual',
+  amount numeric not null default 0,
+  status text not null default 'active' check (status in ('active', 'revoked')),
+  activated_by text,
+  reference_code text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (student_id, course_id)
+);
+
+create index if not exists idx_course_subscriptions_student_id on public.course_subscriptions(student_id);
+create index if not exists idx_course_subscriptions_auth_uid on public.course_subscriptions(auth_uid);
+create index if not exists idx_course_subscriptions_course_id on public.course_subscriptions(course_id);
+create index if not exists idx_course_subscriptions_status on public.course_subscriptions(status);
+
+-- 9. Extra Exam Attempt Grants (granted by admin / teacher / support per student & exam)
+create table if not exists public.exam_attempt_grants (
+  id text primary key,
+  student_id text not null,
+  auth_uid uuid,
+  exam_id text not null,
+  course_id text,
+  extra_attempts integer not null default 0 check (extra_attempts >= 0),
+  granted_by text,
+  granted_by_name text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (student_id, exam_id)
+);
+
+create index if not exists idx_exam_attempt_grants_student_id on public.exam_attempt_grants(student_id);
+create index if not exists idx_exam_attempt_grants_auth_uid on public.exam_attempt_grants(auth_uid);
+create index if not exists idx_exam_attempt_grants_exam_id on public.exam_attempt_grants(exam_id);
+
 -- ============================================================================
 -- Helper Security Functions (RLS & Role Checks)
 -- ============================================================================
+
+-- Safely detect backend service_role / secret-key / trusted internal RPC writes
+-- (Never returns true for PostgREST anon/authenticated browser requests, even inside security definer triggers)
+create or replace function public.is_service_role()
+returns boolean
+language sql
+stable
+set search_path = public
+as $$
+  select
+    coalesce(auth.jwt() ->> 'role', '') = 'service_role'
+    or current_setting('role', true) = 'service_role'
+    or current_setting('app.bypass_user_guard', true) = 'on'
+    or (
+      session_user in ('postgres', 'supabase_admin')
+      and coalesce(auth.jwt() ->> 'role', '') not in ('anon', 'authenticated')
+    );
+$$;
 
 create or replace function public.is_platform_staff()
 returns boolean
@@ -93,7 +159,8 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
+  select public.is_service_role()
+  or exists (
     select 1
     from public.platform_users u
     where u.auth_uid = auth.uid()
@@ -117,6 +184,18 @@ as $$
   select public.is_platform_staff()
   or exists (
     select 1
+    from public.course_subscriptions s
+    where s.course_id = p_course_id
+      and s.status = 'active'
+      and (
+        s.auth_uid = auth.uid()
+        or s.student_id in (
+          select u.id from public.platform_users u where u.auth_uid = auth.uid() and u.status = 'active'
+        )
+      )
+  )
+  or exists (
+    select 1
     from public.platform_users u
     where u.auth_uid = auth.uid()
       and u.status = 'active'
@@ -135,12 +214,32 @@ security definer
 set search_path = public
 as $$
 begin
+  if public.is_service_role() then
+    new.updated_at := now();
+    return new;
+  end if;
+
   if not public.is_platform_staff() then
     new.auth_uid := old.auth_uid;
     new.role := old.role;
     new.status := old.status;
     new.wallet_balance := old.wallet_balance;
     new.enrolled_course_ids := old.enrolled_course_ids;
+    -- Protect sensitive keys inside profile_data from client-side tampering
+    if new.profile_data is not null then
+      new.profile_data := new.profile_data
+        || jsonb_build_object(
+          'role', old.role,
+          'status', old.status,
+          'walletBalance', old.wallet_balance,
+          'enrolledCourseIds', to_jsonb(coalesce(old.enrolled_course_ids, '{}'))
+        );
+      if old.profile_data ? 'examAttemptGrants' then
+        new.profile_data := new.profile_data || jsonb_build_object('examAttemptGrants', old.profile_data -> 'examAttemptGrants');
+      else
+        new.profile_data := new.profile_data - 'examAttemptGrants';
+      end if;
+    end if;
   end if;
   new.updated_at := now();
   return new;
@@ -152,7 +251,7 @@ create trigger trg_guard_platform_user_update
 before update on public.platform_users
 for each row execute function public.guard_platform_user_update();
 
--- Prevent self-signup with elevated roles or forged auth_uid
+-- Prevent self-signup with elevated roles or forged auth_uid while allowing server service_role writes
 create or replace function public.guard_platform_user_insert()
 returns trigger
 language plpgsql
@@ -162,8 +261,15 @@ as $$
 declare
   jwt_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
 begin
+  if public.is_service_role() then
+    new.updated_at := now();
+    return new;
+  end if;
+
   if not public.is_platform_staff() then
-    new.auth_uid := auth.uid();
+    if auth.uid() is not null then
+      new.auth_uid := auth.uid();
+    end if;
     if jwt_email in ('hos098sam@gmail.com', 'ho1029ssam@gmail.com') then
       new.role := 'admin';
       new.status := 'active';
@@ -175,6 +281,15 @@ begin
       new.status := 'active';
       new.wallet_balance := 0;
       new.enrolled_course_ids := '{}';
+      if new.profile_data is not null then
+        new.profile_data := (new.profile_data - 'examAttemptGrants')
+          || jsonb_build_object(
+            'role', 'student',
+            'status', 'active',
+            'walletBalance', 0,
+            'enrolledCourseIds', '[]'::jsonb
+          );
+      end if;
     end if;
   end if;
   new.updated_at := now();
@@ -198,6 +313,8 @@ alter table public.platform_store enable row level security;
 alter table public.access_codes enable row level security;
 alter table public.wallet_codes enable row level security;
 alter table public.exam_submissions enable row level security;
+alter table public.course_subscriptions enable row level security;
+alter table public.exam_attempt_grants enable row level security;
 
 -- platform_users policies (strictly owner or staff ONLY; public teacher cards use public_teachers view)
 drop policy if exists "users_select_own_or_staff_or_teachers" on public.platform_users;
@@ -302,6 +419,7 @@ create policy "submissions_read_own_or_staff"
 on public.exam_submissions for select
 using (
   public.is_platform_staff()
+  or student_id = auth.uid()::text
   or exists (
     select 1 from public.platform_users u
     where u.auth_uid = auth.uid() and u.id = student_id
@@ -313,6 +431,7 @@ create policy "submissions_insert_own_or_staff"
 on public.exam_submissions for insert
 with check (
   public.is_platform_staff()
+  or student_id = auth.uid()::text
   or exists (
     select 1 from public.platform_users u
     where u.auth_uid = auth.uid() and u.id = student_id
@@ -322,6 +441,49 @@ with check (
 drop policy if exists "submissions_update_staff_only" on public.exam_submissions;
 create policy "submissions_update_staff_only"
 on public.exam_submissions for update
+using (public.is_platform_staff())
+with check (public.is_platform_staff());
+
+drop policy if exists "submissions_delete_staff_only" on public.exam_submissions;
+create policy "submissions_delete_staff_only"
+on public.exam_submissions for delete
+using (public.is_platform_staff());
+
+-- course_subscriptions policies (students can read own; only staff/service_role can write)
+drop policy if exists "subscriptions_read_own_or_staff" on public.course_subscriptions;
+create policy "subscriptions_read_own_or_staff"
+on public.course_subscriptions for select
+using (
+  public.is_platform_staff()
+  or auth_uid = auth.uid()
+  or exists (
+    select 1 from public.platform_users u
+    where u.auth_uid = auth.uid() and u.id = student_id
+  )
+);
+
+drop policy if exists "subscriptions_staff_write" on public.course_subscriptions;
+create policy "subscriptions_staff_write"
+on public.course_subscriptions for all
+using (public.is_platform_staff())
+with check (public.is_platform_staff());
+
+-- exam_attempt_grants policies (students can read own; only staff/service_role can write)
+drop policy if exists "exam_grants_read_own_or_staff" on public.exam_attempt_grants;
+create policy "exam_grants_read_own_or_staff"
+on public.exam_attempt_grants for select
+using (
+  public.is_platform_staff()
+  or auth_uid = auth.uid()
+  or exists (
+    select 1 from public.platform_users u
+    where u.auth_uid = auth.uid() and u.id = student_id
+  )
+);
+
+drop policy if exists "exam_grants_staff_write" on public.exam_attempt_grants;
+create policy "exam_grants_staff_write"
+on public.exam_attempt_grants for all
 using (public.is_platform_staff())
 with check (public.is_platform_staff());
 
@@ -374,11 +536,13 @@ begin
       updated_at = now()
   where code = v_code.code;
 
+  perform set_config('app.bypass_user_guard', 'on', true);
   update public.platform_users
   set wallet_balance = v_new_balance,
       profile_data = coalesce(profile_data, '{}'::jsonb) || jsonb_build_object('walletBalance', v_new_balance),
       updated_at = now()
   where id = v_user.id;
+  perform set_config('app.bypass_user_guard', 'off', true);
 
   return jsonb_build_object(
     'success', true,
@@ -445,11 +609,33 @@ begin
       updated_at = now()
   where code = v_code.code;
 
+  insert into public.course_subscriptions (
+    id, student_id, auth_uid, course_id, method, amount, status, reference_code, updated_at
+  ) values (
+    'sub_' || md5(v_user.id || '::' || v_target_course),
+    v_user.id,
+    v_user.auth_uid,
+    v_target_course,
+    'access_code',
+    coalesce((v_code.payload ->> 'price')::numeric, 0),
+    'active',
+    v_code.code,
+    now()
+  )
+  on conflict (student_id, course_id) do update
+    set status = 'active',
+        auth_uid = coalesce(excluded.auth_uid, public.course_subscriptions.auth_uid),
+        method = 'access_code',
+        reference_code = excluded.reference_code,
+        updated_at = now();
+
+  perform set_config('app.bypass_user_guard', 'on', true);
   update public.platform_users
   set enrolled_course_ids = v_next_enrolled,
-      profile_data = coalesce(profile_data, '{}'::jsonb) || jsonb_build_object('enrolledCourseIds', to_jsonb(v_next_enrolled)),
+      profile_data = coalesce(profile_data, '{}'::jsonb) || jsonb_build_object('enrolledCourseIds', to_jsonb(v_next_enrolled), '_enrolledSynced', true),
       updated_at = now()
   where id = v_user.id;
+  perform set_config('app.bypass_user_guard', 'off', true);
 
   return jsonb_build_object(
     'success', true,
@@ -502,13 +688,34 @@ begin
     where x is not null and x <> ''
   );
 
+  insert into public.course_subscriptions (
+    id, student_id, auth_uid, course_id, method, amount, status, updated_at
+  ) values (
+    'sub_' || md5(v_user.id || '::' || v_course.id),
+    v_user.id,
+    v_user.auth_uid,
+    v_course.id,
+    'wallet_balance',
+    v_price,
+    'active',
+    now()
+  )
+  on conflict (student_id, course_id) do update
+    set status = 'active',
+        auth_uid = coalesce(excluded.auth_uid, public.course_subscriptions.auth_uid),
+        method = 'wallet_balance',
+        amount = excluded.amount,
+        updated_at = now();
+
+  perform set_config('app.bypass_user_guard', 'on', true);
   update public.platform_users
   set wallet_balance = v_new_balance,
       enrolled_course_ids = v_next_enrolled,
       profile_data = coalesce(profile_data, '{}'::jsonb)
-        || jsonb_build_object('walletBalance', v_new_balance, 'enrolledCourseIds', to_jsonb(v_next_enrolled)),
+        || jsonb_build_object('walletBalance', v_new_balance, 'enrolledCourseIds', to_jsonb(v_next_enrolled), '_enrolledSynced', true),
       updated_at = now()
   where id = v_user.id;
+  perform set_config('app.bypass_user_guard', 'off', true);
 
   return jsonb_build_object(
     'success', true,
@@ -534,3 +741,27 @@ begin
   alter publication supabase_realtime add table public.platform_users;
 exception when duplicate_object then null;
 end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.course_subscriptions;
+exception when duplicate_object then null;
+end $$;
+
+-- Backfill existing enrollments from platform_users into course_subscriptions safely
+insert into public.course_subscriptions (
+  id, student_id, auth_uid, course_id, method, amount, status, created_at, updated_at
+)
+select
+  'sub_' || md5(u.id || '::' || cid),
+  u.id,
+  u.auth_uid,
+  cid,
+  'legacy_backfill',
+  0,
+  'active',
+  coalesce(u.updated_at, now()),
+  now()
+from public.platform_users u,
+     lateral unnest(coalesce(u.enrolled_course_ids, '{}')) as cid
+where cid is not null and trim(cid) <> ''
+on conflict (student_id, course_id) do nothing;

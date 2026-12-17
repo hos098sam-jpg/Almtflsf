@@ -490,7 +490,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               <DollarSign className="w-4 h-4 text-indigo-400" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-indigo-300">
-              {totalRevenue.toLocaleString()} <span className="text-sm font-bold">ج.م</span>
+              {(Number(totalRevenue) || 0).toLocaleString()} <span className="text-sm font-bold">ج.م</span>
             </div>
             <span className="text-[10px] text-indigo-300/70 font-bold block">تحويلات فودافون كاش المعتمدة</span>
           </div>
@@ -673,10 +673,12 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                           #{order.id}
                         </span>
                         <span className="text-[10px] text-slate-400 block font-mono">
-                          {new Date(order.createdAt).toLocaleString('ar-EG', {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })}
+                          {order.createdAt && !Number.isNaN(new Date(order.createdAt).getTime())
+                            ? new Date(order.createdAt).toLocaleString('ar-EG', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                              })
+                            : '—'}
                         </span>
                       </td>
 

@@ -50,6 +50,9 @@ interface ExamTakeViewProps {
       durationTakenSeconds?: number;
       durationTakenFormatted?: string;
       status?: 'submitted' | 'under_review' | 'graded' | 'pending_sync';
+      attemptsCount?: number;
+      extraAttempts?: number;
+      effectiveMaxAttempts?: number;
     }
   ) => void;
   onOpenAuth: () => void;
@@ -67,22 +70,46 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
   attemptNumber: propAttemptNumber,
   isReviewOnly = false,
 }) => {
-  const maxAttempts = Math.max(1, Number(exam.maxAttempts) || 1);
+  const isStaff =
+    currentUser?.role === 'admin' ||
+    currentUser?.role === 'teacher' ||
+    currentUser?.role === 'assistant';
 
-  // Retrieve prior submissions for this user
-  const priorSubmissions = getSavedSubmissions().filter(
-    (item) =>
-      item.examId === exam.id &&
-      ((currentUser?.id && item.studentId === currentUser.id) ||
-        (currentUser?.phone && item.studentPhone === currentUser.phone))
-  );
+  const [attemptInfo, setAttemptInfo] = useState<{
+    baseMaxAttempts: number;
+    extraAttempts: number;
+    effectiveMaxAttempts: number;
+    attemptsUsed: number;
+    submissions: StudentExamSubmission[];
+    hydratedFromServer: boolean;
+  }>(() => {
+    const localSubs = getSavedSubmissions().filter(
+      (item) =>
+        item.examId === exam.id &&
+        ((currentUser?.id && item.studentId === currentUser.id) ||
+          (currentUser?.phone && item.studentPhone === currentUser.phone))
+    );
+    const base = Math.max(1, Number(exam.maxAttempts) || 1);
+    const extra = Math.max(0, Number(currentUser?.examAttemptGrants?.[exam.id]) || 0);
+    const used = Math.max(localSubs.length, Number(currentUser?.examResults?.[exam.id]?.attemptsCount) || 0);
+    return {
+      baseMaxAttempts: base,
+      extraAttempts: extra,
+      effectiveMaxAttempts: base + extra,
+      attemptsUsed: used,
+      submissions: localSubs,
+      hydratedFromServer: false,
+    };
+  });
+  const [isLoadingAttempts, setIsLoadingAttempts] = useState<boolean>(Boolean(currentUser?.id));
+  const [attemptsBanner, setAttemptsBanner] = useState<string | null>(null);
+  const hasSubmittedThisSessionRef = useRef<boolean>(false);
 
-  const priorAttemptsCount = Math.max(
-    priorSubmissions.length,
-    Number(currentUser?.examResults?.[exam.id]?.attemptsCount) || 0
-  );
-
-  const hasExhaustedAttempts = priorAttemptsCount >= maxAttempts;
+  const maxAttempts = Math.max(1, attemptInfo.effectiveMaxAttempts);
+  const extraAttempts = Math.max(0, attemptInfo.extraAttempts);
+  const priorSubmissions = attemptInfo.submissions;
+  const priorAttemptsCount = Math.max(0, attemptInfo.attemptsUsed);
+  const hasExhaustedAttempts = !isStaff && priorAttemptsCount >= maxAttempts;
   const isReviewMode = Boolean(isReviewOnly || (hasExhaustedAttempts && priorSubmissions.length > 0));
   const currentAttemptNumber = propAttemptNumber || Math.min(maxAttempts, priorAttemptsCount + 1);
   const remainingAttempts = Math.max(0, maxAttempts - priorAttemptsCount);
@@ -105,7 +132,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
   // Timer state in seconds
   const totalSeconds = (exam.durationMinutes || 25) * 60;
   const [secondsRemaining, setSecondsRemaining] = useState(totalSeconds);
-  const [timerActive, setTimerActive] = useState(!isReviewMode);
+  const [timerActive, setTimerActive] = useState(!isReviewMode && !hasExhaustedAttempts && !currentUser?.id);
 
   // Student active answers
   const [mcqAnswers, setMcqAnswers] = useState<Record<string, number>>(() => {
@@ -128,6 +155,90 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
   const [compressingQuestions, setCompressingQuestions] = useState<Record<string, boolean>>({});
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+
+  const loadSubmissionIntoView = (target: StudentExamSubmission | null) => {
+    setSubmission(target);
+    setMcqAnswers(target?.mcqAnswers ? { ...target.mcqAnswers } : {});
+    setEssayAnswers(target?.essayAnswers ? { ...target.essayAnswers } : {});
+    setEssayImages(target?.essayAnswerImages ? { ...target.essayAnswerImages } : {});
+  };
+
+  // Hydrate authoritative attempts & extra-attempt grants from server
+  useEffect(() => {
+    if (!currentUser?.id) {
+      setIsLoadingAttempts(false);
+      setTimerActive(!isReviewOnly && !hasExhaustedAttempts);
+      return;
+    }
+    let active = true;
+    setIsLoadingAttempts(true);
+    (async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        if (!headers.Authorization) {
+          if (active) {
+            setIsLoadingAttempts(false);
+            setTimerActive(!isReviewOnly && !hasExhaustedAttempts);
+          }
+          return;
+        }
+        const res = await fetch(
+          `/api/exams/${encodeURIComponent(exam.id)}/attempts?courseId=${encodeURIComponent(exam.courseId || '')}`,
+          { headers, signal: AbortSignal.timeout(10000) }
+        );
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        if (!active) return;
+        if (data?.success) {
+          const serverSubs: StudentExamSubmission[] = Array.isArray(data.submissions) ? data.submissions : [];
+          if (serverSubs.length > 0) {
+            const existing = getSavedSubmissions();
+            const map = new Map<string, StudentExamSubmission>();
+            existing.forEach((s) => map.set(String(s.submissionId || (s as any).id), s));
+            serverSubs.forEach((s) => map.set(String(s.submissionId || (s as any).id), s));
+            saveSubmissions(Array.from(map.values()));
+          }
+          const base = Math.max(1, Number(data.baseMaxAttempts ?? exam.maxAttempts) || 1);
+          const extra = Math.max(0, Number(data.extraAttempts) || 0);
+          const effective = Math.max(base + extra, Number(data.effectiveMaxAttempts) || base + extra);
+          const used = Math.max(serverSubs.length, Number(data.attemptsUsed) || 0);
+          const exhausted = !isStaff && used >= effective;
+
+          setAttemptInfo({
+            baseMaxAttempts: base,
+            extraAttempts: extra,
+            effectiveMaxAttempts: effective,
+            attemptsUsed: used,
+            submissions: serverSubs,
+            hydratedFromServer: true,
+          });
+
+          if (!hasSubmittedThisSessionRef.current) {
+            if (isReviewOnly || exhausted) {
+              setTimerActive(false);
+              const latest = (data.latestSubmission as StudentExamSubmission | null) || serverSubs[serverSubs.length - 1] || null;
+              if (latest) loadSubmissionIntoView(latest);
+            } else {
+              // Fresh attempt available (including when admin just granted an extra attempt)
+              loadSubmissionIntoView(null);
+              setSecondsRemaining((exam.durationMinutes || 25) * 60);
+              setTimerActive(true);
+            }
+          }
+        } else {
+          setTimerActive(!isReviewOnly && !hasExhaustedAttempts);
+        }
+      } catch {
+        if (active) {
+          setTimerActive(!isReviewOnly && !hasExhaustedAttempts);
+        }
+      } finally {
+        if (active) setIsLoadingAttempts(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [exam.id, exam.courseId, currentUser?.id, isReviewOnly]);
   const [revealedSolutions, setRevealedSolutions] = useState<
     Record<
       string,
@@ -208,7 +319,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
 
   // Anti-Cheat: Detect tab switching or leaving exam window
   useEffect(() => {
-    if (isReviewMode || submission) return;
+    if (isReviewMode || isLoadingAttempts || hasExhaustedAttempts || submission) return;
 
     const handleVisibilityOrBlur = () => {
       if (document.hidden) {
@@ -233,18 +344,18 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityOrBlur);
     };
-  }, [isReviewMode, submission]);
+  }, [isReviewMode, isLoadingAttempts, hasExhaustedAttempts, submission]);
 
   // Auto-submit if anti-cheat limit reached
   useEffect(() => {
-    if (autoSubmittedByAntiCheat && !submission && !isSubmitting) {
+    if (autoSubmittedByAntiCheat && !submission && !isSubmitting && !isLoadingAttempts && !hasExhaustedAttempts) {
       handleSubmit();
     }
-  }, [autoSubmittedByAntiCheat, submission, isSubmitting]);
+  }, [autoSubmittedByAntiCheat, submission, isSubmitting, isLoadingAttempts, hasExhaustedAttempts]);
 
   // Timer countdown hook
   useEffect(() => {
-    if (!timerActive || secondsRemaining <= 0 || submission) return;
+    if (!timerActive || isLoadingAttempts || hasExhaustedAttempts || secondsRemaining <= 0 || submission) return;
 
     const interval = setInterval(() => {
       setSecondsRemaining((prev) => {
@@ -260,7 +371,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [timerActive, secondsRemaining, submission]);
+  }, [timerActive, isLoadingAttempts, hasExhaustedAttempts, secondsRemaining, submission]);
 
   // Handle local image upload for essay answer with high compression (~120KB)
   const handleImageUpload = (
@@ -425,6 +536,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     };
 
     let finalSubmission: StudentExamSubmission;
+    let serverAttemptMeta: { attemptsUsed?: number; baseMaxAttempts?: number; extraAttempts?: number; effectiveMaxAttempts?: number; alreadySubmitted?: boolean } = {};
 
     try {
       // Submit to secure backend for authoritative server-side verification and grading
@@ -446,18 +558,28 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
 
       if (res.ok) {
         const resData = await res.json();
+        serverAttemptMeta = {
+          attemptsUsed: resData.attemptsUsed ?? resData.attemptNumber,
+          baseMaxAttempts: resData.baseMaxAttempts,
+          extraAttempts: resData.extraAttempts,
+          effectiveMaxAttempts: resData.effectiveMaxAttempts ?? resData.maxAttempts,
+          alreadySubmitted: Boolean(resData.alreadySubmitted || resData.attemptsExhausted),
+        };
         if (resData?.questionSolutions) {
           setRevealedSolutions((prev) => ({ ...prev, ...resData.questionSolutions }));
+        }
+        if (resData.alreadySubmitted || resData.attemptsExhausted) {
+          setAttemptsBanner('تم استهلاك الحد الأقصى للمحاولات المسموح بها لهذا الامتحان. تم عرض آخر نتيجة مسجلة لك.');
         }
         if (resData.submission) {
           finalSubmission = {
             ...resData.submission,
             status: resData.submission.status || submissionStatus,
-            startedAt: formattedStartTime,
-            submittedAt: formattedExitTime,
+            startedAt: resData.submission.startedAt || formattedStartTime,
+            submittedAt: resData.submission.submittedAt || formattedExitTime,
             durationMinutes: exam.durationMinutes || 30,
-            durationTakenSeconds: exactElapsedSecs,
-            durationTakenFormatted: formattedDuration,
+            durationTakenSeconds: resData.submission.durationTakenSeconds ?? exactElapsedSecs,
+            durationTakenFormatted: resData.submission.durationTakenFormatted || formattedDuration,
             tabSwitchesCount,
             autoSubmittedByAntiCheat,
           };
@@ -466,6 +588,11 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
             maxScore = resData.maxScore;
             calculatedPercentage = Math.round((totalScore / maxScore) * 100);
             passed = finalSubmission.status === 'under_review' ? false : (resData.passed ?? calculatedPercentage >= (exam.passingPercentage || 60));
+          } else if (finalSubmission.maxScore > 0) {
+            totalScore = finalSubmission.totalScore ?? 0;
+            maxScore = finalSubmission.maxScore;
+            calculatedPercentage = finalSubmission.percentage ?? Math.round((totalScore / maxScore) * 100);
+            passed = Boolean(finalSubmission.passed);
           }
         } else {
           throw new Error('No submission returned from server');
@@ -520,6 +647,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     }
 
     // Immediately update UI & local submissions BEFORE any background cloud calls
+    hasSubmittedThisSessionRef.current = true;
     const currentSubs = getSavedSubmissions();
     const finalId = finalSubmission.submissionId || (finalSubmission as any).id;
     saveSubmissions([
@@ -527,10 +655,36 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
       ...currentSubs.filter((s) => (s.submissionId || (s as any).id) !== finalId),
     ]);
 
-    setSubmission(finalSubmission);
+    const nextBase = Math.max(1, Number(serverAttemptMeta.baseMaxAttempts ?? attemptInfo.baseMaxAttempts));
+    const nextExtra = Math.max(0, Number(serverAttemptMeta.extraAttempts ?? attemptInfo.extraAttempts));
+    const nextEffective = Math.max(nextBase + nextExtra, Number(serverAttemptMeta.effectiveMaxAttempts ?? (nextBase + nextExtra)));
+    const nextAttemptsUsed = serverAttemptMeta.alreadySubmitted
+      ? Math.max(priorAttemptsCount, nextEffective, Number(serverAttemptMeta.attemptsUsed ?? priorAttemptsCount))
+      : Number(serverAttemptMeta.attemptsUsed ?? (priorAttemptsCount + 1));
+
+    setAttemptInfo((prev) => {
+      const merged = [
+        ...prev.submissions.filter((s) => String(s.submissionId || (s as any).id) !== String(finalId)),
+        finalSubmission,
+      ].sort((a, b) => (Number(a.attemptNumber) || 0) - (Number(b.attemptNumber) || 0));
+      return {
+        baseMaxAttempts: nextBase,
+        extraAttempts: nextExtra,
+        effectiveMaxAttempts: nextEffective,
+        attemptsUsed: Math.max(merged.length, nextAttemptsUsed),
+        submissions: merged,
+        hydratedFromServer: finalSubmission.status !== 'pending_sync' ? true : prev.hydratedFromServer,
+      };
+    });
+
+    if (serverAttemptMeta.alreadySubmitted && finalSubmission.mcqAnswers) {
+      loadSubmissionIntoView(finalSubmission);
+    } else {
+      setSubmission(finalSubmission);
+    }
     setTimerActive(false);
 
-    if (passed && finalSubmission.status !== 'pending_sync') {
+    if (passed && finalSubmission.status !== 'pending_sync' && !serverAttemptMeta.alreadySubmitted) {
       try {
         confetti({
           particleCount: 120,
@@ -543,11 +697,14 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     // Notify parent with results (graded or pending sync)
     if (finalSubmission.status !== 'pending_sync') {
       onExamCompleted(exam.id, totalScore, maxScore, calculatedPercentage, passed, {
-        startedAt: formattedStartTime,
-        submittedAt: formattedExitTime,
-        durationTakenSeconds: exactElapsedSecs,
-        durationTakenFormatted: formattedDuration,
+        startedAt: finalSubmission.startedAt || formattedStartTime,
+        submittedAt: finalSubmission.submittedAt || formattedExitTime,
+        durationTakenSeconds: finalSubmission.durationTakenSeconds ?? exactElapsedSecs,
+        durationTakenFormatted: finalSubmission.durationTakenFormatted || formattedDuration,
         status: finalSubmission.status || submissionStatus,
+        attemptsCount: nextAttemptsUsed,
+        extraAttempts: nextExtra,
+        effectiveMaxAttempts: nextEffective,
       });
     } else {
       onExamCompleted(exam.id, 0, maxScore, 0, false, {
@@ -665,13 +822,19 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
 
   // Handle starting next allowed attempt
   const handleStartNextAttempt = () => {
-    if (priorAttemptsCount + 1 >= maxAttempts) return;
+    if (!isStaff && priorAttemptsCount >= maxAttempts) return;
+    hasSubmittedThisSessionRef.current = false;
+    setAttemptsBanner(null);
     setSubmission(null);
     setMcqAnswers({});
     setEssayAnswers({});
     setEssayImages({});
     setSecondsRemaining(totalSeconds);
+    setTabSwitchesCount(0);
+    setAntiCheatWarning(null);
+    setAutoSubmittedByAntiCheat(false);
     setTimerActive(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Copy Model Solutions
@@ -706,16 +869,33 @@ ${mAnswer}
     setTimeout(() => setCopiedSolution(false), 2500);
   };
 
+  const isLockedWithoutSubmission = hasExhaustedAttempts && !submission;
+  const savedSummaryResult = currentUser?.examResults?.[exam.id];
+
+  if (isLoadingAttempts) {
+    return (
+      <div className="max-w-2xl mx-auto py-20 text-center space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center mx-auto">
+          <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-base sm:text-lg font-black text-slate-900">جاري تجهيز الامتحان والتحقق من المحاولات...</h3>
+          <p className="text-xs text-slate-500">يتم التأكد من عدد المحاولات المتاحة وسجل إجاباتك من الخادم.</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto space-y-8 animate-fadeIn pb-16">
       {/* Sticky Exam Top Bar */}
-      <div className="bg-white border border-slate-200 rounded-[28px] p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sticky top-20 z-30 backdrop-blur-md bg-white/95">
+      <div className="bg-white border border-slate-200 rounded-[28px] p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sticky top-4 z-30 backdrop-blur-md bg-white/95">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-black text-indigo-700 px-2.5 py-0.5 bg-indigo-50 rounded-full border border-indigo-100">
               {courseTitle}
             </span>
-            <span className="text-xs text-slate-500 font-bold">الدرس: {exam.lessonTitle}</span>
+            {exam.lessonTitle && <span className="text-xs text-slate-500 font-bold">الدرس: {exam.lessonTitle}</span>}
             <span
               className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${
                 isReviewMode || hasExhaustedAttempts
@@ -724,16 +904,21 @@ ${mAnswer}
               }`}
             >
               {isReviewMode || hasExhaustedAttempts
-                ? `وضع المراجعة • المحاولات المستنفدة: ${priorAttemptsCount} من ${maxAttempts}`
+                ? `وضع المراجعة • المحاولات المستخدمة: ${priorAttemptsCount} من ${maxAttempts}`
                 : `المحاولة ${currentAttemptNumber} من أصل ${maxAttempts}`}
             </span>
+            {extraAttempts > 0 && (
+              <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                تم منحك محاولة إضافية من الإدارة (+{extraAttempts})
+              </span>
+            )}
           </div>
           <h2 className="text-lg sm:text-xl font-black text-slate-900">{exam.title}</h2>
         </div>
 
         {/* Live Timer & Back button */}
         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          {!submission && (
+          {!submission && !isLockedWithoutSubmission && (
             <div
               className={`px-4 py-2 rounded-2xl flex items-center gap-2 font-mono font-black text-sm border shadow-xs ${
                 secondsRemaining < 180
@@ -748,13 +933,53 @@ ${mAnswer}
 
           <button
             onClick={onBack}
-            className="px-4 py-2 rounded-2xl border border-slate-200 text-xs font-black text-slate-600 hover:bg-slate-50 transition-all flex items-center gap-1.5"
+            className="px-4 py-2 rounded-2xl border border-slate-200 text-xs font-black text-slate-600 hover:bg-slate-50 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>خروج من الامتحان</span>
           </button>
         </div>
       </div>
+
+      {attemptsBanner && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-bold flex items-center gap-2">
+          <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+          <span>{attemptsBanner}</span>
+        </div>
+      )}
+
+      {/* Locked screen when attempts are exhausted and no detailed submission payload exists */}
+      {isLockedWithoutSubmission && (
+        <div className="p-8 rounded-[32px] bg-white border-2 border-rose-200 shadow-lg text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center mx-auto">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-xl font-black text-slate-900">تم استهلاك الحد الأقصى للمحاولات</h3>
+            <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+              لقد استخدمت جميع المحاولات المسموح بها لهذا الامتحان ({priorAttemptsCount} من {maxAttempts}). يمكنك التواصل مع الإدارة أو الدعم الفني إذا كنت بحاجة لمحاولة إضافية.
+            </p>
+          </div>
+          {savedSummaryResult && (
+            <div className="max-w-md mx-auto p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+              <span className="text-[11px] font-bold text-slate-500 block">نتيجتك السابقة المسجلة:</span>
+              <span className="text-2xl font-black font-mono text-indigo-700 block">
+                {savedSummaryResult.score} / {savedSummaryResult.maxScore} ({savedSummaryResult.percentage}%)
+              </span>
+              <span className={`inline-block text-xs font-black px-3 py-0.5 rounded-full ${savedSummaryResult.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                {savedSummaryResult.passed ? 'ناجح ✓' : 'لم يُجتز'}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onBack}
+            className="px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs cursor-pointer"
+          >
+            العودة إلى الكورس
+          </button>
+        </div>
+      )}
 
       {/* Result Card after submission */}
       {submission && (
@@ -867,7 +1092,7 @@ ${mAnswer}
                     {submission.status === 'under_review'
                       ? `درجة الاختياري المبدئية: ${submission.totalScore} من ${submission.maxScore} (بانتظار تصحيح الأسئلة المقالية وإضافة درجاتها)`
                       : `الدرجة المحققة: ${submission.totalScore} من أصل ${submission.maxScore} درجة`}{' '}
-                    • المحاولة المستخدمة: {submission.attemptNumber || currentAttemptNumber} من {maxAttempts}
+                    • المحاولة: {submission.attemptNumber || priorAttemptsCount} من {maxAttempts}
                   </p>
                 </div>
               </div>
@@ -894,18 +1119,22 @@ ${mAnswer}
                 </button>
 
                 {/* Strict attempt check: Disable or hide retake button if attempts limit reached */}
-                {currentAttemptNumber < maxAttempts && !hasExhaustedAttempts ? (
+                {(!hasExhaustedAttempts || isStaff) ? (
                   <button
                     onClick={handleStartNextAttempt}
                     className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-xs font-black text-white transition-all flex items-center gap-1.5 shadow-md shadow-indigo-500/30 cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    <span>بدء المحاولة التالية ({currentAttemptNumber + 1} من {maxAttempts})</span>
+                    <span>
+                      {remainingAttempts > 0
+                        ? `بدء المحاولة التالية (${priorAttemptsCount + 1} من ${maxAttempts})`
+                        : 'إعادة المعاينة'}
+                    </span>
                   </button>
                 ) : (
                   <div className="px-4 py-2.5 rounded-2xl bg-white/10 text-slate-200 text-xs font-black flex items-center gap-1.5 border border-white/15">
                     <Lock className="w-4 h-4 text-amber-300" />
-                    <span>تم استنفاد كافة المحاولات ({maxAttempts}/{maxAttempts})</span>
+                    <span>تم استنفاد كافة المحاولات ({priorAttemptsCount}/{maxAttempts})</span>
                   </div>
                 )}
               </div>
@@ -940,8 +1169,65 @@ ${mAnswer}
         )
       )}
 
+      {/* Previous Attempts History Switcher */}
+      {priorSubmissions.length > 0 && (submission || hasExhaustedAttempts || isReviewOnly) && (
+        <div className="bg-white border border-slate-200 rounded-[28px] p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-indigo-600" />
+              <span>سجل محاولاتك المسجلة ({priorSubmissions.length}):</span>
+            </h4>
+            <span className="text-[11px] font-bold text-slate-500">
+              المتبقي: {remainingAttempts} من {maxAttempts}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {priorSubmissions.map((sub, idx) => {
+              const subKey = String(sub.submissionId || (sub as any).id || idx);
+              const activeKey = String(submission?.submissionId || (submission as any)?.id || '');
+              const isSelected = subKey === activeKey;
+              return (
+                <button
+                  key={subKey}
+                  type="button"
+                  onClick={() => {
+                    loadSubmissionIntoView(sub);
+                    setTimerActive(false);
+                  }}
+                  className={`p-3 rounded-2xl border text-right transition-all cursor-pointer space-y-1 ${
+                    isSelected
+                      ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-100'
+                      : 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-black text-slate-900">المحاولة #{sub.attemptNumber || idx + 1}</span>
+                    <span
+                      className={`font-mono font-black px-2 py-0.5 rounded-md text-[11px] ${
+                        sub.status === 'under_review'
+                          ? 'bg-amber-100 text-amber-800'
+                          : sub.passed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {sub.status === 'under_review'
+                        ? 'قيد التصحيح'
+                        : `${sub.totalScore ?? 0}/${sub.maxScore ?? 100} (${sub.percentage ?? 0}%)`}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500 block truncate">
+                    {formatDetailedSubmissionDate(sub.submittedAt)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Anti-Cheat & Random Question Bank Security Banner */}
-      {!submission && (
+      {!submission && !isLockedWithoutSubmission && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-slate-800 text-xs font-bold">
           <div className="flex items-center gap-2">
             <Shuffle className="w-4 h-4 text-amber-400" />
@@ -971,6 +1257,7 @@ ${mAnswer}
       )}
 
       {/* Questions List */}
+      {!isLockedWithoutSubmission && (
       <div
         className="space-y-6 select-none"
         onCopy={(e) => {
@@ -1342,9 +1629,10 @@ ${mAnswer}
           );
         })}
       </div>
+      )}
 
       {/* Bottom Submit Action */}
-      {!submission && (
+      {!submission && !isLockedWithoutSubmission && (
         <div className="p-6 bg-white border border-slate-200 rounded-[32px] shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="text-xs text-slate-500 font-medium">
             تمت الإجابة على <b>{Object.keys(mcqAnswers).length + Object.keys(essayAnswers).length + Object.keys(essayImages).length}</b> من أصل <b>{exam.questions.length}</b> أسئلة.

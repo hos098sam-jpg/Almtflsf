@@ -70,7 +70,6 @@ import {
   saveAccessCodes,
   getSavedUsers,
   saveUsers,
-  saveSingleUserToServer,
   saveCurrentUser,
   saveStudentEnrolledCourse,
   getStudentEnrolledCourses,
@@ -106,9 +105,13 @@ interface CourseDetailViewProps {
       durationTakenSeconds?: number;
       durationTakenFormatted?: string;
       status?: 'submitted' | 'under_review' | 'graded' | 'pending_sync';
+      attemptsCount?: number;
+      extraAttempts?: number;
+      effectiveMaxAttempts?: number;
     }
   ) => void;
   onUpdateUser?: (updated: User) => void;
+  onOpenExamPage?: (examId: string, courseId?: string, reviewOnly?: boolean) => void;
   initialLessonId?: string;
   initialVideoId?: string;
   initialFileId?: string;
@@ -149,6 +152,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   onOpenAuth,
   onUpdateUserResults,
   onUpdateUser,
+  onOpenExamPage,
   initialLessonId,
   initialVideoId,
   initialFileId,
@@ -341,7 +345,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         return;
       }
 
-      const nextEnrolled = Array.from(new Set([...(currentUser.enrolledCourseIds || []), course.id]));
+      const serverIds = Array.isArray(data.enrolledCourseIds)
+        ? data.enrolledCourseIds
+        : Array.isArray(data.updatedUser?.enrolledCourseIds)
+        ? data.updatedUser.enrolledCourseIds
+        : [];
+      const nextEnrolled = Array.from(new Set([...(currentUser.enrolledCourseIds || []), ...serverIds, course.id]));
       const updatedUser: User = {
         ...currentUser,
         ...(data.updatedUser || {}),
@@ -360,7 +369,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       onUpdateUser?.(updatedUser);
       setLocalEnrolled(true);
       setWalletSuccess(data.message || '🎉 تم تطبيق خصم 100% وفتح الكورس في حسابك فوراً عبر قاعدة البيانات!');
-      saveSingleUserToServer(updatedUser).catch(() => {});
     } catch {
       setCouponError('حدث خطأ في الاتصال بقاعدة البيانات أثناء تفعيل كود الخصم 100%.');
     } finally {
@@ -436,7 +444,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               };
               saveCurrentUser(updated);
               saveStudentEnrolledCourse(currentUser.id, course.id);
-              saveSingleUserToServer(updated).catch(() => {});
               onUpdateUser?.(updated);
             }
             setActivePendingOrder(null);
@@ -967,6 +974,22 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   };
 
   // Dedicated handler to show Exam Entrance Confirmation (تأكيد دخول الامتحان) in the Top Stage
+  const getEffectiveMaxAttempts = (exam?: CourseExam | null) => {
+    const base = Math.max(1, Number(exam?.maxAttempts) || 1);
+    const extra = Math.max(0, Number(exam?.id ? currentUser?.examAttemptGrants?.[exam.id] : 0) || 0);
+    return base + extra;
+  };
+
+  const openExamScreen = (exam: CourseExam, reviewOnly = false) => {
+    if (onOpenExamPage) {
+      setActiveTopMedia(null);
+      onOpenExamPage(exam.id, course.id, reviewOnly);
+      return;
+    }
+    setActiveExam(exam);
+    setIsExamReviewOnly(reviewOnly);
+  };
+
   const handleRequestExamConfirmation = (
     exam: CourseExam,
     lessonTitle?: string,
@@ -980,9 +1003,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       videoTitle,
       lessonId,
     });
-    if (lessonId) {
-      onMediaRouteChange?.({ lessonId, examId: exam.id });
-    }
     setTimeout(() => {
       topMediaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
@@ -993,10 +1013,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     onMediaRouteChange?.(null);
   };
 
-  // Confirm start exam handler (opens the exam take view)
+  // Confirm start exam handler (navigates to dedicated full-page exam route)
   const handleConfirmStartExam = (exam: CourseExam) => {
-    setActiveExam(exam);
-    setIsExamReviewOnly(false);
+    openExamScreen(exam, false);
   };
 
   // Is course locked for student?
@@ -1219,7 +1238,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       }
 
       const prevEnrolled = currentUser.enrolledCourseIds || [];
-      const updatedCourseIds = Array.from(new Set([...prevEnrolled, course.id]));
+      const serverIds = Array.isArray(data.enrolledCourseIds)
+        ? data.enrolledCourseIds
+        : Array.isArray(data.updatedUser?.enrolledCourseIds)
+        ? data.updatedUser.enrolledCourseIds
+        : [];
+      const updatedCourseIds = Array.from(new Set([...prevEnrolled, ...serverIds, course.id]));
       const updatedUser: User = {
         ...currentUser,
         ...(data.updatedUser || {}),
@@ -1229,7 +1253,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      await saveSingleUserToServer(updatedUser).catch(() => {});
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -1312,7 +1335,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       }
 
       const prevEnrolled = currentUser.enrolledCourseIds || [];
-      const updatedCourseIds = Array.from(new Set([...prevEnrolled, course.id]));
+      const serverIds = Array.isArray(data.enrolledCourseIds)
+        ? data.enrolledCourseIds
+        : Array.isArray(data.updatedUser?.enrolledCourseIds)
+        ? data.updatedUser.enrolledCourseIds
+        : [];
+      const updatedCourseIds = Array.from(new Set([...prevEnrolled, ...serverIds, course.id]));
       const updatedUser: User = {
         ...currentUser,
         ...(data.updatedUser || {}),
@@ -1330,8 +1358,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       onUpdateUser?.(updatedUser);
       setLocalEnrolled(true);
       setCodeSuccess(data.message || 'تم حفظ وتثبيت الكورس في حسابك وقائمة كورساتك المشتركة بنجاح!');
-
-      saveSingleUserToServer(updatedUser).catch(() => {});
     } catch (e: any) {
       console.error('Error enrolling in free course:', e);
       const isTimeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
@@ -2867,9 +2893,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     const result = currentUser?.examResults?.[exam.id];
                     const isUnderReview = result?.status === 'under_review';
                     const isPassed = Boolean(result && result.passed && !isUnderReview);
-                    const maxAttempts = Math.max(1, Number(exam.maxAttempts) || 1);
+                    const maxAttempts = getEffectiveMaxAttempts(exam);
                     const attemptsCount = Number(result?.attemptsCount) || 0;
-                    const hasExhausted = attemptsCount >= maxAttempts;
+                    const hasExhausted = !isAdminOrTeacher && attemptsCount >= maxAttempts;
 
                     return (
                       <>
@@ -2928,10 +2954,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             </div>
 
                             <button
-                              onClick={() => {
-                                setActiveExam(exam);
-                                setIsExamReviewOnly(true);
-                              }}
+                              onClick={() => openExamScreen(exam, true)}
                               className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                             >
                               <Eye className="w-3.5 h-3.5 text-indigo-600" />
@@ -3163,9 +3186,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     const quizResult = quiz ? getExamResult(quiz.id) : undefined;
                                     const isQuizUnderReview = quizResult?.status === 'under_review';
                                     const isQuizPassed = Boolean(quizResult && quizResult.passed && !isQuizUnderReview);
-                                    const maxAttempts = Math.max(1, Number(quiz?.maxAttempts) || 1);
+                                    const maxAttempts = getEffectiveMaxAttempts(quiz);
                                     const attemptsCount = Number(quizResult?.attemptsCount) || 0;
-                                    const hasExhaustedAttempts = attemptsCount >= maxAttempts;
+                                    const hasExhaustedAttempts = !isAdminOrTeacher && attemptsCount >= maxAttempts;
 
                                     return (
                                       <div
@@ -3477,10 +3500,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 <>
                                                   {attemptsCount > 0 && (
                                                     <button
-                                                      onClick={() => {
-                                                        setActiveExam(quiz);
-                                                        setIsExamReviewOnly(true);
-                                                      }}
+                                                      onClick={() => openExamScreen(quiz, true)}
                                                       className="px-3 py-2 rounded-xl bg-white border border-blue-900/20 hover:bg-blue-50 text-blue-950 font-bold text-xs flex items-center gap-1 cursor-pointer"
                                                     >
                                                       <Eye className="w-3.5 h-3.5 text-blue-900" />
@@ -3601,6 +3621,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                   {lesson.exams.map((lexam) => {
                                     const examResult = getExamResult(lexam.id);
                                     const isExamPassed = Boolean(examResult && examResult.passed);
+                                    const maxAttempts = getEffectiveMaxAttempts(lexam);
+                                    const attemptsCount = Number(examResult?.attemptsCount) || 0;
+                                    const hasExhausted = !isAdminOrTeacher && attemptsCount >= maxAttempts;
 
                                     return (
                                       <div
@@ -3610,7 +3633,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                         <div className="space-y-1.5">
                                           <h5 className="font-black text-xs sm:text-sm text-slate-900">{lexam.title}</h5>
                                           <span className="text-[11px] text-slate-500 font-medium block">
-                                            المدة: {lexam.durationMinutes} دقيقة • {lexam.questions.length} أسئلة • نسبة النجاح: {lexam.passingPercentage}%
+                                            المدة: {lexam.durationMinutes} دقيقة • {lexam.questions.length} أسئلة • نسبة النجاح: {lexam.passingPercentage}% • المحاولات: {attemptsCount} من {maxAttempts}
                                           </span>
                                           {examResult && (
                                             <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
@@ -3627,17 +3650,41 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                           )}
                                         </div>
 
-                                        <button
-                                          onClick={() => handleRequestExamConfirmation(lexam, lesson.title, undefined, lesson.id)}
-                                          className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-xs cursor-pointer ${
-                                            isExamPassed
-                                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                              : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200'
-                                          }`}
-                                        >
-                                          <Play className="w-3.5 h-3.5 fill-current" />
-                                          <span>{isExamPassed ? 'إعادة الامتحان للتحسين ⏱️' : 'تأكيد ودخول الامتحان بالمنطقة العلوية ⏱️'}</span>
-                                        </button>
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                          {attemptsCount > 0 && (
+                                            <button
+                                              onClick={() => openExamScreen(lexam, true)}
+                                              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-slate-200"
+                                            >
+                                              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                              <span>مراجعة النتيجة</span>
+                                            </button>
+                                          )}
+                                          {!hasExhausted ? (
+                                            <button
+                                              onClick={() => handleRequestExamConfirmation(lexam, lesson.title, undefined, lesson.id)}
+                                              className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-xs cursor-pointer ${
+                                                isExamPassed
+                                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200'
+                                              }`}
+                                            >
+                                              <Play className="w-3.5 h-3.5 fill-current" />
+                                              <span>
+                                                {isExamPassed
+                                                  ? 'إعادة الامتحان للتحسين ⏱️'
+                                                  : attemptsCount > 0
+                                                  ? `دخول المحاولة (${attemptsCount + 1}/${maxAttempts}) ⏱️`
+                                                  : 'تأكيد ودخول الامتحان ⏱️'}
+                                              </span>
+                                            </button>
+                                          ) : (
+                                            <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-black flex items-center gap-1.5 border border-slate-200">
+                                              <Lock className="w-3.5 h-3.5" />
+                                              <span>استُنفدت المحاولات</span>
+                                            </div>
+                                          )}
+                                        </div>
                                       </div>
                                     );
                                   })}
@@ -3698,9 +3745,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     const result = getExamResult(exam.id);
                     const isUnderReview = result?.status === 'under_review';
                     const isPassed = Boolean(result && result.passed && !isUnderReview);
-                    const maxAttempts = Math.max(1, Number(exam.maxAttempts) || 1);
+                    const maxAttempts = getEffectiveMaxAttempts(exam);
                     const attemptsCount = Number(result?.attemptsCount) || 0;
-                    const hasExhaustedAttempts = attemptsCount >= maxAttempts;
+                    const hasExhaustedAttempts = !isAdminOrTeacher && attemptsCount >= maxAttempts;
 
                     return (
                       <div
@@ -3812,10 +3859,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               <div className="flex flex-col sm:flex-row items-center gap-2">
                                 {attemptsCount > 0 && (
                                   <button
-                                    onClick={() => {
-                                      setActiveExam(exam);
-                                      setIsExamReviewOnly(true);
-                                    }}
+                                    onClick={() => openExamScreen(exam, true)}
                                     className="w-full sm:w-auto px-5 py-3 rounded-2xl font-black text-xs sm:text-sm text-slate-700 bg-slate-100 hover:bg-slate-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200"
                                   >
                                     <Eye className="w-4 h-4 text-indigo-600" />

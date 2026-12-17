@@ -105,7 +105,8 @@ import {
   getStudentEnrolledCourses,
   saveStudentEnrolledCourses,
   updateLocalUsersCacheOnly,
-  getLastSingleUserSaveError
+  getLastSingleUserSaveError,
+  getLastDeleteUserError
 } from '../data/initialData';
 import { formatStudentDisplayName } from '../utils/nameUtils';
 import { compressImageFile } from '../utils/imageUtils';
@@ -514,12 +515,126 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return students.find((s) => s.id === selectedStudentForModal.id) || selectedStudentForModal;
   }, [selectedStudentForModal, students]);
 
+  // --- Extra Exam Attempt Grants (منح محاولة إضافية للطالب) ---
+  const [studentExamGrants, setStudentExamGrants] = useState<Record<string, number>>({});
+  const [grantingExamKey, setGrantingExamKey] = useState<string | null>(null);
+  const [manualGrantExamSelection, setManualGrantExamSelection] = useState<string>('');
+
+  useEffect(() => {
+    if (!selectedStudentForModal?.id) {
+      setStudentExamGrants({});
+      setManualGrantExamSelection('');
+      return;
+    }
+    setStudentExamGrants({ ...(selectedStudentForModal.examAttemptGrants || {}) });
+    let active = true;
+    (async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        if (!headers.Authorization) return;
+        const res = await fetch(
+          `/api/admin/exams/grants?studentId=${encodeURIComponent(selectedStudentForModal.id)}`,
+          { headers, signal: AbortSignal.timeout(10000) }
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json().catch(() => null);
+        if (active && data?.grants && typeof data.grants === 'object') {
+          setStudentExamGrants(data.grants);
+        }
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectedStudentForModal?.id]);
+
+  const allPlatformExams = useMemo(() => {
+    const items: Array<{ examId: string; examTitle: string; courseId: string; courseTitle: string; maxAttempts: number }> = [];
+    const seen = new Set<string>();
+    for (const c of courses || []) {
+      const addExam = (ex: any, fallbackTitle?: string) => {
+        if (!ex?.id || seen.has(ex.id)) return;
+        seen.add(ex.id);
+        items.push({
+          examId: String(ex.id),
+          examTitle: String(ex.title || fallbackTitle || 'امتحان'),
+          courseId: String(c.id),
+          courseTitle: String(c.title || 'كورس'),
+          maxAttempts: Math.max(1, Number(ex.maxAttempts) || 1),
+        });
+      };
+      (c.exams || []).forEach((ex) => addExam(ex));
+      (c.lessons || []).forEach((lesson) => {
+        (lesson.exams || []).forEach((ex) => addExam(ex, lesson.title));
+        (lesson.videos || []).forEach((vid) => {
+          if (vid?.quiz) addExam(vid.quiz, `كويز: ${vid.title || lesson.title}`);
+        });
+      });
+    }
+    return items;
+  }, [courses]);
+
+  const handleGrantExtraAttempt = async (
+    student: User,
+    examId: string,
+    courseId: string,
+    examTitle: string
+  ) => {
+    if (!student?.id || !examId) return;
+    const key = `${student.id}:${examId}`;
+    setGrantingExamKey(key);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/admin/exams/grant-attempt', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          studentId: student.id,
+          examId,
+          courseId: courseId || '',
+          increment: 1,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        showFeedback(data?.error || 'تعذر منح محاولة إضافية للطالب، يرجى المحاولة مرة أخرى.', 'error');
+        return;
+      }
+      const nextGrants: Record<string, number> =
+        data.grants && typeof data.grants === 'object'
+          ? data.grants
+          : { ...studentExamGrants, [examId]: (Number(studentExamGrants[examId]) || 0) + 1 };
+      setStudentExamGrants(nextGrants);
+      const updatedStudent: User = {
+        ...student,
+        examAttemptGrants: nextGrants,
+        updatedAt: new Date().toISOString(),
+      };
+      if (selectedStudentForModal?.id === student.id) {
+        setSelectedStudentForModal(updatedStudent);
+      }
+      const updatedList = students.map((s) => (s.id === student.id ? updatedStudent : s));
+      onUpdateStudents(updatedList);
+      updateLocalUsersCacheOnly(updatedList);
+      showFeedback(
+        `تم منح الطالب (${student.name}) محاولة إضافية (أخيرة) في امتحان "${examTitle}" بنجاح! ✅`,
+        'success'
+      );
+    } catch {
+      showFeedback('تعذر الاتصال بالخادم لمنح المحاولة الإضافية.', 'error');
+    } finally {
+      setGrantingExamKey(null);
+    }
+  };
+
   // --- Manual Exam Creation State ---
   const [selectedCourseForExam, setSelectedCourseForExam] = useState<string>('');
   const [manualExamTitle, setManualExamTitle] = useState('');
   const [manualExamLesson, setManualExamLesson] = useState('');
   const [manualExamDuration, setManualExamDuration] = useState<number>(30);
   const [manualExamPassing, setManualExamPassing] = useState<number>(60);
+  const [manualExamMaxAttempts, setManualExamMaxAttempts] = useState<number>(1);
   
   interface ManualQuestionDraft {
     id: string;
@@ -766,20 +881,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onConfirm: async () => {
         setConfirmDialog(null);
         try {
+          const targetStudent = students.find((s) => s.id === studentId) || selectedStudentForModal;
+          const ok = await deleteUserFromServer(studentId, {
+            email: targetStudent?.email,
+            phone: targetStudent?.phone,
+            authUid: targetStudent?.auth_uid || targetStudent?.uid,
+            role: targetStudent?.role,
+          }).catch(() => false);
+          if (!ok) {
+            showFeedback(
+              getLastDeleteUserError() || 'تعذر حذف الحساب نهائياً من Supabase Authentication وقاعدة البيانات.',
+              'error'
+            );
+            return;
+          }
+
           addDeletedUserId(studentId);
           const updated = students.filter((s) => s.id !== studentId);
           onUpdateStudents(updated);
-          saveUsers(updated);
-          const ok = await deleteUserFromServer(studentId).catch(() => false);
-          if (!ok) {
-            showFeedback('تم الحذف محلياً، تعذر تأكيد حذف الطالب من الخادم.', 'error');
-            return;
-          }
+          updateLocalUsersCacheOnly(updated);
 
           if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
             setSelectedStudentForModal(null);
           }
-          showFeedback(`تم حذف حساب الطالب "${studentName}" بنجاح من المنصة وسحابة Supabase 🗑️`, 'success');
+          showFeedback(`تم حذف حساب الطالب "${studentName}" نهائياً من نظام المصادقة وجميع جداول البيانات بنجاح 🗑️`, 'success');
         } catch (err) {
           console.warn('Error deleting student:', err);
           showFeedback('حدث خطأ أثناء حذف الحساب، يرجى المحاولة مرة أخرى.', 'error');
@@ -1003,6 +1128,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       order: newExamOrder,
       durationMinutes: Number(manualExamDuration) || 30,
       passingPercentage: Number(manualExamPassing) || 60,
+      maxAttempts: Math.max(1, Number(manualExamMaxAttempts) || 1),
       isPublished: true,
       questions: formattedQuestions,
       bookReference: `كورس ${targetCourse.title} - درس ${manualExamLesson}`,
@@ -1024,6 +1150,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showFeedback(`تم حفظ ونشر الامتحان اليدوي بنجاح وحفظه محلياً وسحابياً برقم تسلسلي #${newExamOrder} في كورس (${targetCourse.title})! ✅`);
     setManualExamTitle('');
     setManualExamLesson('');
+    setManualExamMaxAttempts(1);
     // Reset drafts
     setQuestionsDraft([
       {
@@ -1830,7 +1957,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 pt-1">
                           <div>
-                            {secStudent.lastLoginAt ? (
+                            {secStudent.lastLoginAt && !Number.isNaN(new Date(secStudent.lastLoginAt).getTime()) ? (
                               <span>آخر تسجيل دخول: <strong className="font-mono text-slate-900">{new Date(secStudent.lastLoginAt).toLocaleString('ar-EG')}</strong></span>
                             ) : (
                               <span>لم يقم بتسجيل الدخول بعد</span>
@@ -1944,37 +2071,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 onClick={async () => {
                                   const prevStudent = selectedStudentForModal;
                                   const prevIds = prevStudent.enrolledCourseIds || [];
-                                  const updatedIds = prevIds.filter((id) => id !== cId);
-                                  const updatedStudent = {
-                                    ...prevStudent,
-                                    enrolledCourseIds: updatedIds,
-                                    updatedAt: new Date().toISOString(),
-                                  };
-                                  setSavingEnrollmentCourseKey(`revoke_${cId}`);
-                                  setSelectedStudentForModal(updatedStudent);
-                                  saveStudentEnrolledCourses(prevStudent.id, updatedIds);
-                                  const updatedList = students.map((s) =>
-                                    s.id === prevStudent.id ? updatedStudent : s
-                                  );
-                                  onUpdateStudents(updatedList);
-                                  updateLocalUsersCacheOnly(updatedList);
-                                  try {
-                                    const ok = await saveSingleUserToServer(updatedStudent);
-                                    if (ok) {
-                                      showFeedback(`تم إلغاء اشتراك الطالب في كورس (${courseObj?.title || cId}) وحفظه سحابياً`);
-                                    } else {
-                                      setSelectedStudentForModal(prevStudent);
-                                      saveStudentEnrolledCourses(prevStudent.id, prevIds);
-                                      onUpdateStudents(students);
-                                      updateLocalUsersCacheOnly(students);
-                                      showFeedback(getLastSingleUserSaveError() || 'فشل حفظ إلغاء الاشتراك سحابياً.', 'error');
-                                    }
-                                  } catch {
+                                  const rollback = (msg: string) => {
                                     setSelectedStudentForModal(prevStudent);
                                     saveStudentEnrolledCourses(prevStudent.id, prevIds);
                                     onUpdateStudents(students);
                                     updateLocalUsersCacheOnly(students);
-                                    showFeedback('تعذر الاتصال بالخادم لإلغاء الاشتراك.', 'error');
+                                    showFeedback(msg, 'error');
+                                  };
+                                  setSavingEnrollmentCourseKey(`revoke_${cId}`);
+                                  try {
+                                    const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+                                    const res = await fetch('/api/admin/subscriptions/revoke', {
+                                      method: 'POST',
+                                      headers,
+                                      body: JSON.stringify({
+                                        studentId: prevStudent.id,
+                                        studentEmail: prevStudent.email,
+                                        studentPhone: prevStudent.phone,
+                                        courseId: cId,
+                                      }),
+                                      signal: AbortSignal.timeout(12000),
+                                    }).catch(() => null);
+                                    const payload = res ? await res.json().catch(() => null) : null;
+                                    let finalIds = prevIds.filter((id) => id !== cId);
+                                    let serverUser: Partial<User> | null = null;
+                                    let ok = Boolean(res?.ok && payload?.success);
+                                    if (ok) {
+                                      if (Array.isArray(payload?.enrolledCourseIds)) finalIds = payload.enrolledCourseIds;
+                                      if (payload?.user && typeof payload.user === 'object') serverUser = payload.user;
+                                    } else if (res && res.status === 404 && !payload?.error) {
+                                      ok = await saveSingleUserToServer({
+                                        ...prevStudent,
+                                        enrolledCourseIds: finalIds,
+                                        updatedAt: new Date().toISOString(),
+                                      });
+                                    }
+                                    if (!ok) {
+                                      rollback(payload?.error || getLastSingleUserSaveError() || 'فشل حفظ إلغاء الاشتراك سحابياً.');
+                                      return;
+                                    }
+                                    const updatedStudent: User = {
+                                      ...prevStudent,
+                                      ...(serverUser || {}),
+                                      enrolledCourseIds: finalIds,
+                                      updatedAt: new Date().toISOString(),
+                                    };
+                                    setSelectedStudentForModal(updatedStudent);
+                                    saveStudentEnrolledCourses(prevStudent.id, finalIds);
+                                    const updatedList = students.map((s) =>
+                                      s.id === prevStudent.id ? updatedStudent : s
+                                    );
+                                    onUpdateStudents(updatedList);
+                                    updateLocalUsersCacheOnly(updatedList);
+                                    showFeedback(`تم إلغاء اشتراك الطالب في كورس (${courseObj?.title || cId}) وحفظه في قاعدة البيانات.`);
+                                  } catch {
+                                    rollback('تعذر الاتصال بالخادم لإلغاء الاشتراك.');
                                   } finally {
                                     setSavingEnrollmentCourseKey(null);
                                   }
@@ -2021,41 +2172,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                           const prevStudent = selectedStudentForModal;
                           const prevIds = prevStudent.enrolledCourseIds || [];
-                          const updatedIds = Array.from(
-                            new Set([...prevIds, selectedCourseId])
-                          );
-                          const updatedStudent = {
-                            ...prevStudent,
-                            enrolledCourseIds: updatedIds,
-                            updatedAt: new Date().toISOString(),
-                          };
-                          setSavingEnrollmentCourseKey('grant_new');
-                          setSelectedStudentForModal(updatedStudent);
-                          saveStudentEnrolledCourses(prevStudent.id, updatedIds);
-                          const updatedList = students.map((s) =>
-                            s.id === prevStudent.id ? updatedStudent : s
-                          );
-                          onUpdateStudents(updatedList);
-                          updateLocalUsersCacheOnly(updatedList);
-                          try {
-                            const ok = await saveSingleUserToServer(updatedStudent);
-                            if (ok) {
-                              selectEl.value = '';
-                              const cName = courses.find((c) => c.id === selectedCourseId)?.title;
-                              showFeedback(`تم تثبيت اشتراك الطالب في (${cName || selectedCourseId}) وحفظه سحابياً بنجاح.`);
-                            } else {
-                              setSelectedStudentForModal(prevStudent);
-                              saveStudentEnrolledCourses(prevStudent.id, prevIds);
-                              onUpdateStudents(students);
-                              updateLocalUsersCacheOnly(students);
-                              showFeedback(getLastSingleUserSaveError() || 'فشل حفظ الاشتراك سحابياً.', 'error');
-                            }
-                          } catch {
+                          const rollback = (msg: string) => {
                             setSelectedStudentForModal(prevStudent);
                             saveStudentEnrolledCourses(prevStudent.id, prevIds);
                             onUpdateStudents(students);
                             updateLocalUsersCacheOnly(students);
-                            showFeedback('تعذر الاتصال بالخادم لتثبيت الاشتراك.', 'error');
+                            showFeedback(msg, 'error');
+                          };
+                          setSavingEnrollmentCourseKey('grant_new');
+                          try {
+                            const selectedCourseObj = courses.find((c) => c.id === selectedCourseId);
+                            const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+                            const res = await fetch('/api/admin/subscriptions/grant', {
+                              method: 'POST',
+                              headers,
+                              body: JSON.stringify({
+                                studentId: prevStudent.id,
+                                studentEmail: prevStudent.email,
+                                studentPhone: prevStudent.phone,
+                                courseId: selectedCourseId,
+                                amount: Math.max(0, Number(selectedCourseObj?.price ?? 0)),
+                              }),
+                              signal: AbortSignal.timeout(12000),
+                            }).catch(() => null);
+                            const payload = res ? await res.json().catch(() => null) : null;
+                            let finalIds = Array.from(new Set([...prevIds, selectedCourseId]));
+                            let serverUser: Partial<User> | null = null;
+                            let ok = Boolean(res?.ok && payload?.success);
+                            if (ok) {
+                              if (Array.isArray(payload?.enrolledCourseIds)) finalIds = payload.enrolledCourseIds;
+                              if (payload?.user && typeof payload.user === 'object') serverUser = payload.user;
+                            } else if (res && res.status === 404 && !payload?.error) {
+                              ok = await saveSingleUserToServer({
+                                ...prevStudent,
+                                enrolledCourseIds: finalIds,
+                                updatedAt: new Date().toISOString(),
+                              });
+                            }
+                            if (!ok) {
+                              rollback(payload?.error || getLastSingleUserSaveError() || 'فشل حفظ الاشتراك سحابياً.');
+                              return;
+                            }
+                            const updatedStudent: User = {
+                              ...prevStudent,
+                              ...(serverUser || {}),
+                              enrolledCourseIds: finalIds,
+                              updatedAt: new Date().toISOString(),
+                            };
+                            setSelectedStudentForModal(updatedStudent);
+                            saveStudentEnrolledCourses(prevStudent.id, finalIds);
+                            const updatedList = students.map((s) =>
+                              s.id === prevStudent.id ? updatedStudent : s
+                            );
+                            onUpdateStudents(updatedList);
+                            updateLocalUsersCacheOnly(updatedList);
+                            selectEl.value = '';
+                            showFeedback(`تم تثبيت اشتراك الطالب في (${selectedCourseObj?.title || selectedCourseId}) وحفظه في قاعدة البيانات بنجاح.`);
+                          } catch {
+                            rollback('تعذر الاتصال بالخادم لتثبيت الاشتراك.');
                           } finally {
                             setSavingEnrollmentCourseKey(null);
                           }
@@ -2113,49 +2287,163 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         {/* Detailed Exam List */}
                         {modalStudentStats.examsList.length > 0 ? (
-                          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                            {modalStudentStats.examsList.map((ex, idx) => (
-                              <div
-                                key={`${ex.examId || 'ex'}-${idx}`}
-                                className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2 text-xs"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="truncate flex-1">
-                                    <span className="font-bold text-slate-900 block truncate">{ex.examTitle}</span>
-                                    <span className="text-[10px] text-slate-400 block truncate">{ex.courseTitle}</span>
+                          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                            {modalStudentStats.examsList.map((ex, idx) => {
+                              const examMeta = allPlatformExams.find((item) => item.examId === ex.examId);
+                              const baseMax = examMeta?.maxAttempts || 1;
+                              const extra = Math.max(
+                                0,
+                                Number(
+                                  studentExamGrants[ex.examId] ??
+                                    selectedStudentForModal.examAttemptGrants?.[ex.examId] ??
+                                    0
+                                ) || 0
+                              );
+                              const effectiveMax = baseMax + extra;
+                              const attemptsUsed = Number(ex.attemptsCount) || 1;
+                              const grantKey = `${selectedStudentForModal.id}:${ex.examId}`;
+                              return (
+                                <div
+                                  key={`${ex.examId || 'ex'}-${idx}`}
+                                  className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2 text-xs"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="truncate flex-1">
+                                      <span className="font-bold text-slate-900 block truncate">{ex.examTitle}</span>
+                                      <span className="text-[10px] text-slate-400 block truncate">{ex.courseTitle}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                                      <span className="font-mono font-black text-indigo-700 text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                                        الدرجة: {ex.score} / {ex.maxScore}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-mono px-2 py-0.5 rounded-md font-bold ${
+                                          ex.passed
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-rose-100 text-rose-800'
+                                        }`}
+                                      >
+                                        %{ex.percentage} {ex.passed ? '✓ ناجح' : '✕ راسب'}
+                                      </span>
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    <span className="font-mono font-black text-indigo-700 text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
-                                      الدرجة: {ex.score} / {ex.maxScore}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-mono px-2 py-0.5 rounded-md font-bold ${
-                                        ex.passed
-                                          ? 'bg-emerald-100 text-emerald-800'
-                                          : 'bg-rose-100 text-rose-800'
-                                      }`}
-                                    >
-                                      %{ex.percentage} {ex.passed ? '✓ ناجح' : '✕ راسب'}
-                                    </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-100 text-[11px]">
+                                    <div className="text-slate-600">
+                                      <span className="text-slate-400 font-bold">زمن التسليم: </span>
+                                      <span className="font-bold text-slate-800">{ex.submittedAt || ex.completedAt || '—'}</span>
+                                    </div>
+                                    <div className="text-slate-600">
+                                      <span className="text-slate-400 font-bold">الوقت المستغرق: </span>
+                                      <span className="font-bold text-amber-800">{ex.durationTakenFormatted || '—'}</span>
+                                    </div>
                                   </div>
+                                  {ex.examId && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                        <span
+                                          className={`font-bold px-2 py-0.5 rounded-md border ${
+                                            attemptsUsed >= effectiveMax
+                                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                              : 'bg-slate-100 text-slate-700 border-slate-200'
+                                          }`}
+                                        >
+                                          المحاولات: {attemptsUsed} / {effectiveMax}
+                                        </span>
+                                        {extra > 0 && (
+                                          <span className="font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                            +{extra} إضافية
+                                          </span>
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={grantingExamKey === grantKey}
+                                        onClick={() =>
+                                          handleGrantExtraAttempt(
+                                            selectedStudentForModal,
+                                            ex.examId,
+                                            examMeta?.courseId || '',
+                                            ex.examTitle
+                                          )
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                                      >
+                                        <RotateCw className={`w-3.5 h-3.5 ${grantingExamKey === grantKey ? 'animate-spin' : ''}`} />
+                                        <span>
+                                          {grantingExamKey === grantKey
+                                            ? 'جاري المنح...'
+                                            : 'منح محاولة إضافية (أخيرة) للطالب'}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-100 text-[11px]">
-                                  <div className="text-slate-600">
-                                    <span className="text-slate-400 font-bold">زمن التسليم: </span>
-                                    <span className="font-bold text-slate-800">{ex.submittedAt || ex.completedAt || '—'}</span>
-                                  </div>
-                                  <div className="text-slate-600">
-                                    <span className="text-slate-400 font-bold">الوقت المستغرق: </span>
-                                    <span className="font-bold text-amber-800">{ex.durationTakenFormatted || '—'}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <p className="text-[11px] text-slate-400 italic text-center py-2">
                             لم يسجل الطالب أي محاولات امتحانية حتى الآن في هذا الحساب.
                           </p>
+                        )}
+
+                        {/* Quick Grant Extra Attempt Selector for Any Exam */}
+                        {allPlatformExams.length > 0 && (
+                          <div className="pt-2.5 border-t border-slate-200/80 space-y-1.5">
+                            <label className="block text-[11px] font-black text-slate-700">
+                              منح محاولة إضافية لأي امتحان آخر:
+                            </label>
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                              <select
+                                value={manualGrantExamSelection}
+                                onChange={(e) => setManualGrantExamSelection(e.target.value)}
+                                className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                              >
+                                <option value="">اختر امتحاناً...</option>
+                                {allPlatformExams.map((item) => {
+                                  const extraCount = Number(
+                                    studentExamGrants[item.examId] ??
+                                      selectedStudentForModal.examAttemptGrants?.[item.examId] ??
+                                      0
+                                  ) || 0;
+                                  return (
+                                    <option key={item.examId} value={item.examId}>
+                                      {item.examTitle} — ({item.courseTitle})
+                                      {extraCount > 0 ? ` [+${extraCount} إضافية]` : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={
+                                  !manualGrantExamSelection ||
+                                  grantingExamKey === `${selectedStudentForModal.id}:${manualGrantExamSelection}`
+                                }
+                                onClick={() => {
+                                  const picked = allPlatformExams.find((i) => i.examId === manualGrantExamSelection);
+                                  if (!picked) return;
+                                  handleGrantExtraAttempt(
+                                    selectedStudentForModal,
+                                    picked.examId,
+                                    picked.courseId,
+                                    picked.examTitle
+                                  );
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-xs"
+                              >
+                                <RotateCw
+                                  className={`w-3.5 h-3.5 ${
+                                    manualGrantExamSelection &&
+                                    grantingExamKey === `${selectedStudentForModal.id}:${manualGrantExamSelection}`
+                                      ? 'animate-spin'
+                                      : ''
+                                  }`}
+                                />
+                                <span>منح محاولة إضافية (أخيرة) للطالب</span>
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
@@ -2518,7 +2806,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 min-w-0">
+            <div className="grid grid-cols-3 gap-2 min-w-0">
               <div className="min-w-0">
                 <label className="block text-xs font-bold text-slate-700 mb-1">المدة (دقيقة):</label>
                 <input
@@ -2537,6 +2825,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   max="100"
                   value={manualExamPassing ?? 60}
                   onChange={(e) => setManualExamPassing(Number(e.target.value))}
+                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-mono"
+                />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-bold text-slate-700 mb-1">عدد المحاولات:</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  value={manualExamMaxAttempts ?? 1}
+                  onChange={(e) => setManualExamMaxAttempts(Math.max(1, Number(e.target.value) || 1))}
                   className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-mono"
                 />
               </div>

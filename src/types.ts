@@ -31,6 +31,7 @@ export interface User {
   completedExams?: any[];
   id: string;
   uid?: string;
+  auth_uid?: string;
   name: string;
   firstName?: string;
   secondName?: string;
@@ -108,7 +109,10 @@ export interface User {
     durationTakenFormatted?: string;
     attemptsCount?: number;
     maxAttempts?: number;
+    extraAttempts?: number;
+    effectiveMaxAttempts?: number;
   }>;
+  examAttemptGrants?: Record<string, number>;
   walletBalance?: number; // رصيد محفظة الطالب بالمنصة (بالجنيه المصري)
   walletTransactions?: WalletTransaction[]; // سجل عمليات الشحن والخصم بمحفظة الطالب
   referralCode?: string; // كود دعوة الأصدقاء الخاص بالطالب

@@ -16,6 +16,7 @@ async function verifyAuthUser(request, supabase) {
 function createUserScopedSupabase(sbUrl, sbAnonKey, token) {
   if (!token) return null;
   return createClient(sbUrl, sbAnonKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
     global: {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -24,39 +25,146 @@ function createUserScopedSupabase(sbUrl, sbAnonKey, token) {
   });
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isValidUuid(val) {
+  return typeof val === 'string' && UUID_REGEX.test(val.trim());
+}
+
+const EXACT_PLACEHOLDER_NAMES = new Set([
+  'طالب',
+  'طالب المنصة',
+  'طالب المتفلسفة',
+  'طالب منصة المتفلسفة',
+  'طالب جديد',
+  'مستخدم',
+  'مستخدم المنصة',
+  'مستخدم منصة المتفلسفة',
+  'طالب متفلسف',
+  'طالب بكود تفعيل',
+  'طالب غير مسجل',
+  'طالب مسجل',
+  'عضو',
+  'student',
+  'user',
+  'unknown',
+  'undefined',
+  'null',
+]);
+
 function isPlaceholderPersonName(name) {
   if (!name || typeof name !== 'string') return true;
-  const s = name.trim();
+  const s = name.replace(/\s+/g, ' ').trim();
   if (!s) return true;
+  if (EXACT_PLACEHOLDER_NAMES.has(s) || EXACT_PLACEHOLDER_NAMES.has(s.toLowerCase())) return true;
   if (/^طالب(\s*\(.*\))?$/i.test(s)) return true;
-  if (/^طالب\s+\d+$/i.test(s)) return true;
-  if (/^(مستخدم|طالب|طالب جديد|user|student)(\s+المنصة)?$/i.test(s)) return true;
+  if (/^طالب\s+[0-9+\s-]{6,}$/i.test(s)) return true;
+  if (/^مستخدم(\s*\(.*\))?$/i.test(s)) return true;
   return false;
+}
+
+const REGISTRATION_TEXT_FIELDS = [
+  'firstName',
+  'secondName',
+  'thirdName',
+  'lastName',
+  'phone',
+  'parentPhone',
+  'fatherPhone',
+  'motherPhone',
+  'parentJob',
+  'schoolName',
+  'governorate',
+  'educationSystem',
+  'division',
+  'gender',
+  'religion',
+  'schoolYear',
+  'grade',
+  'email',
+  'registeredAt',
+  'avatarUrl',
+  'subject',
+  'specialty',
+];
+
+function extractRegistrationFields(source) {
+  if (!source || typeof source !== 'object') return {};
+  const layers = [
+    source.user_metadata && typeof source.user_metadata === 'object' ? source.user_metadata : null,
+    source.profile && typeof source.profile === 'object' ? source.profile : null,
+    source.profile_data && typeof source.profile_data === 'object' ? source.profile_data : null,
+    source,
+  ].filter(Boolean);
+  const out = {};
+  for (const layer of layers) {
+    for (const key of REGISTRATION_TEXT_FIELDS) {
+      const val = typeof layer[key] === 'string' ? layer[key].replace(/\s+/g, ' ').trim() : '';
+      if (val) out[key] = val;
+    }
+    const candidateName = String(layer.name || layer.fullName || layer.studentName || layer.displayName || '').replace(/\s+/g, ' ').trim();
+    if (candidateName && !isPlaceholderPersonName(candidateName)) {
+      out.name = candidateName;
+    }
+  }
+  const parts = [out.firstName, out.secondName, out.thirdName, out.lastName].filter(Boolean);
+  if (parts.length > 0 && (!out.name || isPlaceholderPersonName(out.name))) {
+    const joined = parts.join(' ').trim();
+    if (!isPlaceholderPersonName(joined)) out.name = joined;
+  }
+  if (!out.parentPhone) {
+    out.parentPhone = out.fatherPhone || out.motherPhone || '';
+  }
+  return out;
 }
 
 function resolvePreferredPersonName(...candidates) {
   for (const c of candidates) {
     if (!c) continue;
     if (typeof c === 'string') {
-      const trimmed = c.trim();
+      const trimmed = c.replace(/\s+/g, ' ').trim();
       if (trimmed && !isPlaceholderPersonName(trimmed)) return trimmed;
     } else if (typeof c === 'object') {
-      const parts = [c.firstName, c.secondName, c.thirdName, c.lastName]
-        .map((x) => String(x || '').trim())
-        .filter(Boolean);
-      if (parts.length >= 2) return parts.join(' ');
-      const subName = String(c.name || c.displayName || c.fullName || '').trim();
-      if (subName && !isPlaceholderPersonName(subName)) return subName;
+      const directList = [
+        c.name,
+        c.fullName,
+        c.studentName,
+        c.displayName,
+        c.user_metadata?.name,
+        c.user_metadata?.fullName,
+        c.profile_data?.name,
+      ];
+      for (const d of directList) {
+        if (typeof d === 'string') {
+          const trimmed = d.replace(/\s+/g, ' ').trim();
+          if (trimmed && !isPlaceholderPersonName(trimmed)) return trimmed;
+        }
+      }
+      for (const obj of [c, c.user_metadata, c.profile_data]) {
+        if (!obj || typeof obj !== 'object') continue;
+        const parts = [obj.firstName, obj.secondName, obj.thirdName, obj.lastName]
+          .map((x) => String(x || '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        if (parts.length >= 1) {
+          const joined = parts.join(' ');
+          if (!isPlaceholderPersonName(joined)) return joined;
+        }
+      }
     }
   }
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim()) return c.trim();
     if (typeof c === 'object' && c) {
-      const subName = String(c.name || c.displayName || '').trim();
+      const subName = String(c.name || c.displayName || c.fullName || '').trim();
       if (subName) return subName;
     }
   }
-  return 'طالب';
+  return 'طالب مسجل';
+}
+
+function normalizePhoneDigits(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.startsWith('20') && d.length >= 12) d = '0' + d.slice(2);
+  return d;
 }
 
 function normalizePlatformUserRow(row) {
@@ -78,11 +186,12 @@ function normalizePlatformUserRow(row) {
     typeof row.wallet_balance === 'number'
       ? row.wallet_balance
       : Number(row.wallet_balance ?? profile.walletBalance ?? 0) || 0;
-  const resolvedName = resolvePreferredPersonName(row.name, profile.name, profile, row) || 'مستخدم المنصة';
+  const resolvedName = resolvePreferredPersonName(row.name, profile.name, profile, row) || 'طالب مسجل';
   const merged = {
     ...profile,
     id: row.id || profile.id,
     uid: row.auth_uid || profile.uid || row.id,
+    ...(row.auth_uid ? { auth_uid: row.auth_uid } : {}),
     email: row.email || profile.email || '',
     phone: row.phone || profile.phone || '',
     name: resolvedName,
@@ -90,6 +199,7 @@ function normalizePlatformUserRow(row) {
     status: row.status || profile.status || 'active',
     walletBalance,
     enrolledCourseIds,
+    examAttemptGrants: profile.examAttemptGrants && typeof profile.examAttemptGrants === 'object' ? profile.examAttemptGrants : {},
     platform: 'al_motafalsifa',
   };
   delete merged.password;
@@ -99,18 +209,246 @@ function normalizePlatformUserRow(row) {
 function extractPhoneFromAuthUser(authUser) {
   if (!authUser) return '';
   const meta = authUser.user_metadata || {};
-  let rawPhone = String(authUser.phone || meta.phone || '').replace(/\D/g, '');
-  if (rawPhone.length >= 10) {
-    return rawPhone.startsWith('20') && rawPhone.length >= 12 ? '0' + rawPhone.slice(2) : rawPhone;
-  }
+  const rawPhone = normalizePhoneDigits(authUser.phone || meta.phone || '');
+  if (rawPhone.length >= 10) return rawPhone;
   const email = String(authUser.email || '').trim().toLowerCase();
   if (email.endsWith('@al-motafalsifa.edu')) {
-    const digits = email.split('@')[0].replace(/\D/g, '');
-    if (digits.length >= 10) {
-      return digits.startsWith('20') && digits.length >= 12 ? '0' + digits.slice(2) : digits;
-    }
+    const digits = normalizePhoneDigits(email.split('@')[0]);
+    if (digits.length >= 10) return digits;
   }
   return '';
+}
+
+async function readPlatformStoreDoc(supabaseAdmin, key, fallback = null) {
+  try {
+    const { data, error } = await supabaseAdmin.from('platform_store').select('data').eq('key', key).maybeSingle();
+    if (!error && data && data.data !== undefined) return data.data;
+  } catch {}
+  return fallback;
+}
+
+async function writePlatformStoreDoc(supabaseAdmin, key, val) {
+  try {
+    const { error } = await supabaseAdmin.from('platform_store').upsert({
+      key,
+      data: val,
+      updated_at: new Date().toISOString(),
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+async function isDeletedUserAccount(supabaseAdmin, { id, authUid, email, phone }) {
+  try {
+    const deletedDoc = await readPlatformStoreDoc(supabaseAdmin, 'deleted_ids', {});
+    const list = Array.isArray(deletedDoc?.users) ? deletedDoc.users : [];
+    if (list.length === 0) return false;
+    const set = new Set(list.map((v) => String(v || '').trim().toLowerCase()).filter(Boolean));
+    const candidates = [
+      String(id || '').trim().toLowerCase(),
+      String(authUid || '').trim().toLowerCase(),
+      String(email || '').trim().toLowerCase(),
+      normalizePhoneDigits(phone),
+    ].filter(Boolean);
+    return candidates.some((c) => set.has(c));
+  } catch {
+    return false;
+  }
+}
+
+async function recordDeletedUserIdentifiers(supabaseAdmin, identifiers) {
+  try {
+    const deletedDoc = (await readPlatformStoreDoc(supabaseAdmin, 'deleted_ids', {})) || {};
+    const prev = Array.isArray(deletedDoc.users) ? deletedDoc.users : [];
+    const nextSet = new Set(prev.map((v) => String(v || '').trim().toLowerCase()).filter(Boolean));
+    for (const raw of identifiers) {
+      const val = String(raw || '').trim().toLowerCase();
+      if (val) nextSet.add(val);
+    }
+    await writePlatformStoreDoc(supabaseAdmin, 'deleted_ids', {
+      ...deletedDoc,
+      users: Array.from(nextSet),
+    });
+  } catch {}
+}
+
+function makeDeterministicId(prefix, a, b) {
+  const clean = (s) => String(s || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+  return `${prefix}_${clean(a)}__${clean(b)}`;
+}
+
+async function getStudentActiveSubscribedCourseIds(serverSupabase, { studentId, authUid, rowEnrolled = [] }) {
+  const baseSet = new Set(Array.isArray(rowEnrolled) ? rowEnrolled.map((x) => String(x || '').trim()).filter(Boolean) : []);
+  const orParts = [];
+  const cleanStudentId = String(studentId || '').trim().replace(/["\\]/g, '');
+  const cleanAuthUid = String(authUid || '').trim().replace(/["\\]/g, '');
+  if (cleanStudentId && !/[(),]/.test(cleanStudentId)) {
+    orParts.push(`student_id.eq."${cleanStudentId}"`);
+    if (isValidUuid(cleanStudentId)) orParts.push(`auth_uid.eq."${cleanStudentId}"`);
+  }
+  if (cleanAuthUid && isValidUuid(cleanAuthUid)) {
+    orParts.push(`auth_uid.eq."${cleanAuthUid}"`);
+    if (cleanAuthUid !== cleanStudentId) orParts.push(`student_id.eq."${cleanAuthUid}"`);
+  }
+  if (orParts.length === 0) return Array.from(baseSet);
+  try {
+    const res = await serverSupabase
+      .from('course_subscriptions')
+      .select('course_id, status, updated_at')
+      .or(orParts.join(','))
+      .order('updated_at', { ascending: true });
+    if (!res.error && Array.isArray(res.data)) {
+      for (const s of res.data) {
+        const cid = String(s?.course_id || '').trim();
+        if (!cid) continue;
+        if (s.status === 'active') baseSet.add(cid);
+        else if (s.status === 'revoked') baseSet.delete(cid);
+      }
+    }
+  } catch {}
+  return Array.from(baseSet);
+}
+
+async function upsertCourseSubscription(dbClient, { studentRow, studentObj, courseId, method = 'manual', amount = 0, activatedBy = null, referenceCode = null, authUid = null }) {
+  const cleanCourseId = String(courseId || '').trim();
+  const baseNorm = studentObj || normalizePlatformUserRow(studentRow);
+  if (!baseNorm || !baseNorm.id || !cleanCourseId) {
+    return { ok: false, error: 'بيانات الطالب أو الكورس غير مكتملة.' };
+  }
+  const studentId = String(studentRow?.id || baseNorm.id);
+  const resolvedAuthUid = isValidUuid(authUid) ? authUid : (isValidUuid(studentRow?.auth_uid) ? studentRow.auth_uid : (isValidUuid(baseNorm.auth_uid) ? baseNorm.auth_uid : null));
+  const nowIso = new Date().toISOString();
+
+  // 1. Write into dedicated course_subscriptions table (tolerate missing table only if relation doesn't exist yet)
+  let subTableError = null;
+  try {
+    const subRes = await dbClient.from('course_subscriptions').upsert({
+      id: makeDeterministicId('sub', studentId, cleanCourseId),
+      student_id: studentId,
+      ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
+      course_id: cleanCourseId,
+      method: String(method || 'manual'),
+      amount: Math.max(0, Number(amount) || 0),
+      status: 'active',
+      activated_by: activatedBy ? String(activatedBy) : null,
+      reference_code: referenceCode ? String(referenceCode) : null,
+      updated_at: nowIso,
+    }, { onConflict: 'student_id,course_id' });
+    if (subRes.error) {
+      const msg = String(subRes.error.message || '');
+      if (!/does not exist|relation/i.test(msg)) {
+        subTableError = msg;
+      }
+    }
+  } catch (e) {
+    subTableError = e?.message || 'فشل حفظ الاشتراك في جدول الاشتراكات.';
+  }
+
+  // 2. Sync platform_users.enrolled_course_ids + profile_data.enrolledCourseIds
+  const existingEnrolled = await getStudentActiveSubscribedCourseIds(dbClient, {
+    studentId,
+    authUid: resolvedAuthUid,
+    rowEnrolled: baseNorm.enrolledCourseIds || [],
+  });
+  const nextEnrolled = Array.from(new Set([...existingEnrolled, cleanCourseId]));
+  const updatedNorm = {
+    ...baseNorm,
+    enrolledCourseIds: nextEnrolled,
+    updatedAt: nowIso,
+  };
+  const dbRecord = buildPlatformUserDbRecord(updatedNorm, studentRow, resolvedAuthUid);
+  const saveRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+  if (saveRes.error) {
+    return { ok: false, error: saveRes.error.message || subTableError || 'فشل حفظ الاشتراك في قاعدة البيانات.' };
+  }
+  if (subTableError) {
+    return { ok: false, error: subTableError };
+  }
+  return { ok: true, enrolledCourseIds: nextEnrolled, updatedUser: dbRecord.profile_data };
+}
+
+async function revokeCourseSubscription(dbClient, { studentRow, courseId, authUid = null }) {
+  const cleanCourseId = String(courseId || '').trim();
+  const baseNorm = normalizePlatformUserRow(studentRow);
+  if (!baseNorm || !baseNorm.id || !cleanCourseId) {
+    return { ok: false, error: 'بيانات الطالب أو الكورس غير مكتملة.' };
+  }
+  const studentId = String(studentRow.id);
+  const resolvedAuthUid = isValidUuid(authUid) ? authUid : (isValidUuid(studentRow?.auth_uid) ? studentRow.auth_uid : null);
+  const nowIso = new Date().toISOString();
+
+  try {
+    const revRes = await dbClient.from('course_subscriptions').upsert({
+      id: makeDeterministicId('sub', studentId, cleanCourseId),
+      student_id: studentId,
+      ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
+      course_id: cleanCourseId,
+      method: 'manual_revoke',
+      amount: 0,
+      status: 'revoked',
+      updated_at: nowIso,
+    }, { onConflict: 'student_id,course_id' });
+    if (revRes.error && !/does not exist|relation/i.test(String(revRes.error.message || ''))) {
+      return { ok: false, error: revRes.error.message };
+    }
+    if (resolvedAuthUid && resolvedAuthUid !== studentId) {
+      await dbClient.from('course_subscriptions').update({ status: 'revoked', updated_at: nowIso })
+        .eq('auth_uid', resolvedAuthUid).eq('course_id', cleanCourseId);
+    }
+  } catch {}
+
+  const nextEnrolled = (baseNorm.enrolledCourseIds || []).filter((id) => String(id) !== cleanCourseId);
+  const updatedNorm = { ...baseNorm, enrolledCourseIds: nextEnrolled, updatedAt: nowIso };
+  const dbRecord = buildPlatformUserDbRecord(updatedNorm, studentRow, resolvedAuthUid);
+  const saveRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+  if (saveRes.error) {
+    return { ok: false, error: saveRes.error.message || 'فشل إلغاء الاشتراك في قاعدة البيانات.' };
+  }
+  return { ok: true, enrolledCourseIds: nextEnrolled, updatedUser: dbRecord.profile_data };
+}
+
+async function getStudentExtraAttemptGrants(dbClient, { studentId, authUid, fallbackGrants = {} }) {
+  const grants = { ...(fallbackGrants && typeof fallbackGrants === 'object' ? fallbackGrants : {}) };
+  const orParts = [];
+  const cleanId = String(studentId || '').trim().replace(/["\\]/g, '');
+  const cleanAuth = String(authUid || '').trim().replace(/["\\]/g, '');
+  if (cleanId && !/[(),]/.test(cleanId)) {
+    orParts.push(`student_id.eq."${cleanId}"`);
+    if (isValidUuid(cleanId)) orParts.push(`auth_uid.eq."${cleanId}"`);
+  }
+  if (cleanAuth && isValidUuid(cleanAuth)) {
+    orParts.push(`auth_uid.eq."${cleanAuth}"`);
+    if (cleanAuth !== cleanId) orParts.push(`student_id.eq."${cleanAuth}"`);
+  }
+  if (orParts.length === 0) return grants;
+  try {
+    const res = await dbClient.from('exam_attempt_grants').select('exam_id, extra_attempts').or(orParts.join(','));
+    if (!res.error && Array.isArray(res.data)) {
+      for (const r of res.data) {
+        const eid = String(r?.exam_id || '').trim();
+        const extra = Math.max(0, Number(r?.extra_attempts) || 0);
+        if (eid) grants[eid] = Math.max(Number(grants[eid]) || 0, extra);
+      }
+    }
+  } catch {}
+  return grants;
+}
+
+function sanitizeExamForStudent(exam) {
+  if (!exam || typeof exam !== 'object') return null;
+  const copy = { ...exam };
+  delete copy.__coursePrice;
+  return {
+    ...copy,
+    questions: (Array.isArray(exam.questions) ? exam.questions : []).map((q) => ({
+      ...q,
+      correctOptionIndex: undefined,
+      modelAnswer: '',
+      modelAnswerImage: '',
+    })),
+  };
 }
 
 async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone }) {
@@ -118,15 +456,12 @@ async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone })
   const cleanId = safeVal(id);
   const cleanAuthUid = safeVal(authUid);
   const cleanEmail = safeVal(email).toLowerCase();
-  let cleanPhone = String(phone || '').replace(/\D/g, '');
-  if (cleanPhone.startsWith('20') && cleanPhone.length >= 12) {
-    cleanPhone = '0' + cleanPhone.slice(2);
-  }
+  const cleanPhone = normalizePhoneDigits(phone);
 
   const orParts = [];
   if (cleanId && !/[(),]/.test(cleanId)) orParts.push(`id.eq."${cleanId}"`);
-  if (cleanAuthUid && !/[(),]/.test(cleanAuthUid)) orParts.push(`auth_uid.eq."${cleanAuthUid}"`);
-  if (cleanId && cleanId !== cleanAuthUid && !/[(),]/.test(cleanId)) orParts.push(`auth_uid.eq."${cleanId}"`);
+  if (cleanAuthUid && isValidUuid(cleanAuthUid)) orParts.push(`auth_uid.eq."${cleanAuthUid}"`);
+  if (cleanId && cleanId !== cleanAuthUid && isValidUuid(cleanId)) orParts.push(`auth_uid.eq."${cleanId}"`);
   if (cleanEmail && !/[(),]/.test(cleanEmail)) orParts.push(`email.ilike."${cleanEmail}"`);
   if (cleanPhone.length >= 10) {
     orParts.push(`phone.eq."${cleanPhone}"`);
@@ -147,10 +482,7 @@ async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone })
         (cleanAuthUid && rows.find((r) => String(r.auth_uid || '') === cleanAuthUid)) ||
         (cleanId && rows.find((r) => String(r.auth_uid || '') === cleanId)) ||
         (cleanEmail && rows.find((r) => String(r.email || '').trim().toLowerCase() === cleanEmail)) ||
-        (cleanPhone.length >= 10 && rows.find((r) => {
-          const rp = String(r.phone || '').replace(/\D/g, '');
-          return rp === cleanPhone || (rp.startsWith('20') && '0' + rp.slice(2) === cleanPhone);
-        })) ||
+        (cleanPhone.length >= 10 && rows.find((r) => normalizePhoneDigits(r.phone) === cleanPhone)) ||
         rows[0]
       );
     }
@@ -159,8 +491,24 @@ async function findPlatformUserRow(supabaseAdmin, { id, authUid, email, phone })
 }
 
 function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
-  const cleanProfile = { ...(userObj || {}), _enrolledSynced: true };
+  const prevProfile = existingRow?.profile_data && typeof existingRow.profile_data === 'object' ? existingRow.profile_data : {};
+  const cleanProfile = { ...prevProfile, ...(userObj || {}), _enrolledSynced: true };
   delete cleanProfile.password;
+
+  // Preserve non-empty registration fields if incoming omitted/blanked them
+  for (const field of REGISTRATION_TEXT_FIELDS) {
+    const incVal = typeof userObj?.[field] === 'string' ? userObj[field].trim() : '';
+    const prevVal = typeof prevProfile?.[field] === 'string' ? prevProfile[field].trim() : (typeof existingRow?.[field] === 'string' ? existingRow[field].trim() : '');
+    if (!incVal && prevVal) {
+      cleanProfile[field] = prevVal;
+    }
+  }
+
+  // Preserve examAttemptGrants unless explicitly provided as an object
+  if (!userObj?.examAttemptGrants && prevProfile?.examAttemptGrants) {
+    cleanProfile.examAttemptGrants = prevProfile.examAttemptGrants;
+  }
+
   const normalizedEnrolled = Array.from(
     new Set(Array.isArray(userObj?.enrolledCourseIds) ? userObj.enrolledCourseIds.filter(Boolean) : [])
   );
@@ -169,24 +517,30 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
   const dbRole = ['student', 'teacher', 'admin', 'assistant', 'parent'].includes(rawRole) ? rawRole : 'student';
   const rawStatus = String(userObj?.status || existingRow?.status || 'active');
   const dbStatus = rawStatus === 'pending' ? 'pending' : rawStatus === 'rejected' ? 'rejected' : 'active';
-  const cleanEmail = String(userObj?.email || existingRow?.email || '').trim().toLowerCase() || null;
-  const resolvedAuthUid = existingRow?.auth_uid || fallbackAuthUid || null;
-  const resolvedName = resolvePreferredPersonName(userObj?.name, existingRow?.name, userObj, existingRow);
+  const cleanEmail = String(userObj?.email || existingRow?.email || prevProfile?.email || '').trim().toLowerCase() || null;
+  const candidateAuthUid = existingRow?.auth_uid || fallbackAuthUid || userObj?.auth_uid || (isValidUuid(userObj?.uid) ? userObj.uid : null);
+  const resolvedAuthUid = isValidUuid(candidateAuthUid) ? String(candidateAuthUid).trim() : null;
+  const resolvedName = resolvePreferredPersonName(userObj?.name, userObj, existingRow?.name, prevProfile?.name, prevProfile);
+  const resolvedPhone = String(userObj?.phone || existingRow?.phone || prevProfile?.phone || '').trim() || null;
   cleanProfile.name = resolvedName;
+  if (resolvedPhone) cleanProfile.phone = resolvedPhone;
+  if (cleanEmail) cleanProfile.email = cleanEmail;
+  if (resolvedAuthUid) cleanProfile.auth_uid = resolvedAuthUid;
+  const walletVal = Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0;
   return {
     id: String(existingRow?.id || userObj?.id),
     ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
     email: cleanEmail,
-    phone: String(userObj?.phone || existingRow?.phone || '').trim() || null,
+    phone: resolvedPhone,
     name: resolvedName,
     role: dbRole,
     status: dbStatus,
-    wallet_balance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
+    wallet_balance: walletVal,
     enrolled_course_ids: normalizedEnrolled,
     profile_data: {
       ...cleanProfile,
       id: String(existingRow?.id || userObj?.id),
-      walletBalance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
+      walletBalance: walletVal,
       name: resolvedName,
     },
     updated_at: new Date().toISOString(),
@@ -196,18 +550,14 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
 async function isUserStaff(supabaseAdmin, authUid, email, phone) {
   const cleanEmailRaw = String(email || '').trim().toLowerCase();
   const cleanUid = String(authUid || '').trim();
-  let cleanPhone = String(phone || '').replace(/\D/g, '');
-  if (cleanPhone.startsWith('20') && cleanPhone.length >= 12) {
-    cleanPhone = '0' + cleanPhone.slice(2);
-  }
+  const cleanPhone = normalizePhoneDigits(phone);
 
   if (
     cleanEmailRaw === 'hos098sam@gmail.com' ||
     cleanEmailRaw === 'ho1029ssam@gmail.com' ||
     cleanUid === 'admin-hosam-supervisor' ||
     cleanUid === 'admin_hos098sam' ||
-    cleanPhone === '01040672314' ||
-    cleanPhone === '201040672314'
+    cleanPhone === '01040672314'
   ) {
     return { isStaff: true, role: 'admin' };
   }
@@ -222,7 +572,7 @@ async function isUserStaff(supabaseAdmin, authUid, email, phone) {
   try {
     const orParts = [];
     if (cleanUid && !/[(),]/.test(cleanUid)) {
-      orParts.push(`auth_uid.eq."${cleanUid}"`);
+      if (isValidUuid(cleanUid)) orParts.push(`auth_uid.eq."${cleanUid}"`);
       orParts.push(`id.eq."${cleanUid}"`);
     }
     if (cleanEmailRaw && !/[(),]/.test(cleanEmailRaw)) {
@@ -378,6 +728,8 @@ async function verifyAuthAndSingleSession(request, publicSupabase, serverSupabas
     token: auth.token,
     staff,
     sessionCheck,
+    normUser: sessionCheck.normUser || null,
+    userRow: sessionCheck.userRow || null,
   };
 }
 
@@ -570,7 +922,7 @@ export const onRequest = async (context) => {
   const allowedOrigin = configuredOrigins.includes(requestOrigin) ? requestOrigin : '';
   const corsHeaders = {
     ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Credentials': 'true' } : {}),
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-session-token, x-device-fingerprint, x-session-id',
     Vary: 'Origin',
   };
@@ -579,28 +931,32 @@ export const onRequest = async (context) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const sbUrl = env?.SUPABASE_URL || env?.VITE_SUPABASE_URL || '';
-  if (!sbUrl) {
-    return new Response(JSON.stringify({ error: 'SUPABASE_URL is not configured.' }), {
-      status: 503,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  const sbAnonKey = env?.SUPABASE_ANON_KEY || env?.VITE_SUPABASE_ANON_KEY || env?.SUPABASE_PUBLISHABLE_KEY || '';
-  const sbServiceKey = env?.SUPABASE_SERVICE_ROLE_KEY || '';
+  const sbUrl = String(env?.SUPABASE_URL || env?.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const sbAnonKey = String(
+    env?.SUPABASE_ANON_KEY ||
+      env?.VITE_SUPABASE_ANON_KEY ||
+      env?.SUPABASE_PUBLISHABLE_KEY ||
+      env?.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      ''
+  ).trim();
+  const sbServiceKey = String(env?.SUPABASE_SERVICE_ROLE_KEY || env?.SUPABASE_SECRET_KEY || '').trim();
 
-  // Health/config endpoints must remain available even when Supabase secrets
-  // are missing. Creating a Supabase client with an empty key throws in Workers
-  // and turns these diagnostic endpoints into Cloudflare Error 1101.
+  // Health/config endpoints must remain available even when Supabase secrets are missing.
   // 1. Health Check
-  if (path.includes('/api/health') || path === '/api/health') {
-    return new Response(JSON.stringify({ status: 'ok', service: 'منصة المتفلسفة التعليمية — Cloudflare Pages Secure Functions', timestamp: new Date().toISOString() }), {
+  if (path === '/api/health') {
+    return new Response(JSON.stringify({
+      status: 'ok',
+      service: 'منصة المتفلسفة التعليمية — Cloudflare Pages Secure Functions',
+      configured: Boolean(sbUrl && sbAnonKey),
+      hasServiceRole: Boolean(sbServiceKey),
+      timestamp: new Date().toISOString(),
+    }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }
 
   // 2. Public Config (Strictly NEVER return Service Role Key)
-  if (path.includes('/api/supabase/public-config') || path === '/api/supabase/public-config') {
+  if (path === '/api/supabase/public-config') {
     return new Response(JSON.stringify({
       configured: Boolean(sbUrl && sbAnonKey),
       url: sbUrl,
@@ -611,12 +967,11 @@ export const onRequest = async (context) => {
   }
 
   // Do not initialize Supabase clients until after health/config responses.
-  // Return a useful configuration error instead of throwing an uncaught exception.
   if (!sbUrl || !sbAnonKey) {
     return new Response(JSON.stringify({
       success: false,
       configured: false,
-      error: 'Supabase runtime configuration is missing. Set SUPABASE_URL and SUPABASE_ANON_KEY in the Production environment.',
+      error: 'إعدادات Supabase غير مكتملة. تأكد من ضبط SUPABASE_URL (أو VITE_SUPABASE_URL) و SUPABASE_ANON_KEY في لوحة تحكم Cloudflare Pages.',
     }), {
       status: 503,
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -626,8 +981,9 @@ export const onRequest = async (context) => {
   let serverSupabase;
   let publicSupabase;
   try {
-    publicSupabase = createClient(sbUrl, sbAnonKey);
-    serverSupabase = createClient(sbUrl, sbServiceKey || sbAnonKey);
+    const clientOpts = { auth: { autoRefreshToken: false, persistSession: false } };
+    publicSupabase = createClient(sbUrl, sbAnonKey, clientOpts);
+    serverSupabase = createClient(sbUrl, sbServiceKey || sbAnonKey, clientOpts);
   } catch (error) {
     return new Response(JSON.stringify({
       success: false,
@@ -1203,20 +1559,23 @@ export const onRequest = async (context) => {
     }
     const isFreeCourse = Number(courseData.price || 0) === 0;
     if (!staff.isStaff && !isFreeCourse) {
-      let enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
-      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) {
-        const fallbackRow = await findPlatformUserRow(serverSupabase, {
+      let studentRow = sessionCheck.userRow || null;
+      let studentNorm = sessionCheck.normUser || null;
+      if (!studentNorm) {
+        studentRow = await findPlatformUserRow(serverSupabase, {
           id: auth.user.id,
           authUid: auth.user.id,
           email: auth.user.email,
           phone,
         });
-        const fallbackNorm = normalizePlatformUserRow(fallbackRow);
-        if (Array.isArray(fallbackNorm?.enrolledCourseIds) && fallbackNorm.enrolledCourseIds.includes(courseId)) {
-          enrolled = fallbackNorm.enrolledCourseIds;
-        }
+        studentNorm = normalizePlatformUserRow(studentRow);
       }
-      if (!Array.isArray(enrolled) || !enrolled.includes(courseId)) {
+      const enrolled = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+        studentId: studentRow?.id || studentNorm?.id || auth.user.id,
+        authUid: auth.user.id,
+        rowEnrolled: Array.isArray(studentNorm?.enrolledCourseIds) ? studentNorm.enrolledCourseIds : [],
+      });
+      if (!enrolled.includes(courseId)) {
         return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
       }
     }
@@ -1926,27 +2285,99 @@ export const onRequest = async (context) => {
 
       let usersList = [];
       let enrolledCourseIds = [];
+      const deletedDoc = await readPlatformStoreDoc(serverSupabase, 'deleted_ids', {});
+      const deletedUserSet = new Set(
+        (Array.isArray(deletedDoc?.users) ? deletedDoc.users : []).map((v) => String(v || '').trim().toLowerCase()).filter(Boolean)
+      );
       if (staffCheck.isStaff) {
-        const usersRes = await serverSupabase.from('platform_users').select('*');
+        const [usersRes, subsRes, grantsRes] = await Promise.all([
+          serverSupabase.from('platform_users').select('*'),
+          serverSupabase.from('course_subscriptions').select('student_id, auth_uid, course_id, status').order('updated_at', { ascending: true }),
+          serverSupabase.from('exam_attempt_grants').select('student_id, auth_uid, exam_id, extra_attempts'),
+        ]);
+        const subsByKey = new Map();
+        if (!subsRes.error && Array.isArray(subsRes.data)) {
+          for (const s of subsRes.data) {
+            const keys = [s.student_id, s.auth_uid].filter(Boolean).map(String);
+            for (const k of keys) {
+              if (!subsByKey.has(k)) subsByKey.set(k, []);
+              subsByKey.get(k).push(s);
+            }
+          }
+        }
+        const grantsByKey = new Map();
+        if (!grantsRes.error && Array.isArray(grantsRes.data)) {
+          for (const g of grantsRes.data) {
+            const keys = [g.student_id, g.auth_uid].filter(Boolean).map(String);
+            for (const k of keys) {
+              if (!grantsByKey.has(k)) grantsByKey.set(k, {});
+              const eid = String(g.exam_id || '');
+              if (eid) grantsByKey.get(k)[eid] = Math.max(grantsByKey.get(k)[eid] || 0, Number(g.extra_attempts) || 0);
+            }
+          }
+        }
         if (!usersRes.error && usersRes.data) {
-          usersList = usersRes.data.map(normalizePlatformUserRow).filter(Boolean);
+          usersList = usersRes.data
+            .map(normalizePlatformUserRow)
+            .filter((u) => {
+              if (!u) return false;
+              const keys = [u.id, u.auth_uid, u.uid, u.email, normalizePhoneDigits(u.phone)].filter(Boolean).map((x) => String(x).toLowerCase());
+              return !keys.some((k) => deletedUserSet.has(k));
+            })
+            .map((u) => {
+              const set = new Set(Array.isArray(u.enrolledCourseIds) ? u.enrolledCourseIds.filter(Boolean) : []);
+              for (const k of [u.id, u.auth_uid, u.uid].filter(Boolean).map(String)) {
+                const rows = subsByKey.get(k) || [];
+                for (const s of rows) {
+                  if (s.status === 'active') set.add(String(s.course_id));
+                  else if (s.status === 'revoked') set.delete(String(s.course_id));
+                }
+              }
+              const mergedGrants = { ...(u.examAttemptGrants || {}) };
+              for (const k of [u.id, u.auth_uid, u.uid].filter(Boolean).map(String)) {
+                const g = grantsByKey.get(k);
+                if (g) {
+                  for (const [eid, val] of Object.entries(g)) {
+                    mergedGrants[eid] = Math.max(Number(mergedGrants[eid]) || 0, Number(val) || 0);
+                  }
+                }
+              }
+              return { ...u, enrolledCourseIds: Array.from(set), examAttemptGrants: mergedGrants };
+            });
         }
       } else if (callerUser) {
         const phone = extractPhoneFromAuthUser(callerUser);
-        const ownRow = await findPlatformUserRow(serverSupabase, {
-          id: callerUser.id,
-          authUid: callerUser.id,
-          email: callerUser.email,
-          phone,
-        });
-        if (ownRow) {
-          if (!ownRow.auth_uid && callerUser.id) {
-            void serverSupabase.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
-          }
-          const ownProfile = normalizePlatformUserRow(ownRow);
-          if (ownProfile) {
-            usersList = [ownProfile];
-            enrolledCourseIds = Array.isArray(ownProfile.enrolledCourseIds) ? ownProfile.enrolledCourseIds : [];
+        const deleted = await isDeletedUserAccount(serverSupabase, { id: callerUser.id, authUid: callerUser.id, email: callerUser.email, phone });
+        if (!deleted) {
+          const ownRow = await findPlatformUserRow(serverSupabase, {
+            id: callerUser.id,
+            authUid: callerUser.id,
+            email: callerUser.email,
+            phone,
+          });
+          if (ownRow) {
+            if (!ownRow.auth_uid && callerUser.id && isValidUuid(callerUser.id) && sbServiceKey) {
+              void serverSupabase.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
+            }
+            const ownProfile = normalizePlatformUserRow(ownRow);
+            if (ownProfile) {
+              const [mergedEnrolled, mergedGrants] = await Promise.all([
+                getStudentActiveSubscribedCourseIds(serverSupabase, {
+                  studentId: ownRow.id,
+                  authUid: callerUser.id,
+                  rowEnrolled: ownProfile.enrolledCourseIds,
+                }),
+                getStudentExtraAttemptGrants(serverSupabase, {
+                  studentId: ownRow.id,
+                  authUid: callerUser.id,
+                  fallbackGrants: ownProfile.examAttemptGrants,
+                }),
+              ]);
+              ownProfile.enrolledCourseIds = mergedEnrolled;
+              ownProfile.examAttemptGrants = mergedGrants;
+              usersList = [ownProfile];
+              enrolledCourseIds = mergedEnrolled;
+            }
           }
         }
       }
@@ -2099,6 +2530,7 @@ export const onRequest = async (context) => {
           assistantSpecialty: prevRecord?.assistantSpecialty,
           walletBalance: prevRecord?.walletBalance ?? 0,
           enrolledCourseIds: prevRecord?.enrolledCourseIds || [],
+          examAttemptGrants: prevRecord?.examAttemptGrants || {},
         };
         const dbRecord = buildPlatformUserDbRecord(safeUserData, existingRow, user.id);
         const upsertRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
@@ -2110,8 +2542,9 @@ export const onRequest = async (context) => {
         });
       }
 
-      // Staff batch / single save: preserve existing auth_uid per row and sync both enrolled_course_ids and wallet_balance
-      const existingAllRes = await serverSupabase.from('platform_users').select('id, auth_uid, email, phone, name, role, status, wallet_balance, enrolled_course_ids, profile_data');
+      // Staff batch / single save: use service_role when available, otherwise user-scoped staff client
+      const staffDb = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token) || serverSupabase);
+      const existingAllRes = await staffDb.from('platform_users').select('id, auth_uid, email, phone, name, role, status, wallet_balance, enrolled_course_ids, profile_data');
       const existingById = new Map();
       const existingByEmail = new Map();
       const existingByPhone = new Map();
@@ -2120,31 +2553,30 @@ export const onRequest = async (context) => {
           if (r?.id) existingById.set(String(r.id), r);
           if (r?.auth_uid) existingById.set(String(r.auth_uid), r);
           if (r?.email) existingByEmail.set(String(r.email).trim().toLowerCase(), r);
-          const cleanPh = String(r?.phone || '').replace(/\D/g, '');
-          if (cleanPh.length >= 10) {
-            const norm = cleanPh.startsWith('20') && cleanPh.length >= 12 ? '0' + cleanPh.slice(2) : cleanPh;
-            existingByPhone.set(norm, r);
-          }
+          const norm = normalizePhoneDigits(r?.phone);
+          if (norm.length >= 10) existingByPhone.set(norm, r);
         }
       }
 
       const recordsToUpsert = [];
+      const subscriptionSyncOps = [];
+      const nowIso = new Date().toISOString();
       for (const u of incomingList) {
         if (!u || !u.id) continue;
         const cleanEmail = String(u.email || '').trim().toLowerCase();
-        const cleanPh = String(u.phone || '').replace(/\D/g, '');
-        const normPh = cleanPh.length >= 10 ? (cleanPh.startsWith('20') && cleanPh.length >= 12 ? '0' + cleanPh.slice(2) : cleanPh) : '';
+        const normPh = normalizePhoneDigits(u.phone);
         const existingRow =
           existingById.get(String(u.id)) ||
           (u.uid ? existingById.get(String(u.uid)) : null) ||
           (cleanEmail ? existingByEmail.get(cleanEmail) : null) ||
-          (normPh ? existingByPhone.get(normPh) : null) ||
+          (normPh.length >= 10 ? existingByPhone.get(normPh) : null) ||
           null;
         const sanitizedUser = { ...u };
-        sanitizedUser.name = resolvePreferredPersonName(sanitizedUser.name, existingRow?.name, existingRow?.profile_data?.name, sanitizedUser);
+        sanitizedUser.name = resolvePreferredPersonName(sanitizedUser.name, sanitizedUser, existingRow?.name, existingRow?.profile_data?.name);
         if (staffCheck.role !== 'admin' && sanitizedUser.role === 'admin') {
           sanitizedUser.role = existingRow?.role || 'student';
         }
+        const prevEnrolledSet = new Set(Array.isArray(existingRow?.enrolled_course_ids) ? existingRow.enrolled_course_ids.map(String) : []);
         if (existingRow) {
           const prevNorm = normalizePlatformUserRow(existingRow);
           const liveTok = String(prevNorm?.current_session_token || prevNorm?.activeSessionId || '').trim();
@@ -2160,14 +2592,54 @@ export const onRequest = async (context) => {
             sanitizedUser.lastLoginAt = prevNorm?.lastLoginAt || sanitizedUser.lastLoginAt;
           }
         }
-        recordsToUpsert.push(buildPlatformUserDbRecord(sanitizedUser, existingRow, null));
+        const rec = buildPlatformUserDbRecord(sanitizedUser, existingRow, null);
+        recordsToUpsert.push(rec);
+
+        if (Array.isArray(u.enrolledCourseIds)) {
+          const nextEnrolledSet = new Set(rec.enrolled_course_ids.map(String));
+          for (const cid of nextEnrolledSet) {
+            if (!prevEnrolledSet.has(cid)) {
+              subscriptionSyncOps.push({
+                id: makeDeterministicId('sub', rec.id, cid),
+                student_id: rec.id,
+                ...(rec.auth_uid ? { auth_uid: rec.auth_uid } : {}),
+                course_id: cid,
+                method: 'admin_manual',
+                amount: 0,
+                status: 'active',
+                activated_by: user.id,
+                updated_at: nowIso,
+              });
+            }
+          }
+          for (const cid of prevEnrolledSet) {
+            if (!nextEnrolledSet.has(cid)) {
+              subscriptionSyncOps.push({
+                id: makeDeterministicId('sub', rec.id, cid),
+                student_id: rec.id,
+                ...(rec.auth_uid ? { auth_uid: rec.auth_uid } : {}),
+                course_id: cid,
+                method: 'admin_revoke',
+                amount: 0,
+                status: 'revoked',
+                activated_by: user.id,
+                updated_at: nowIso,
+              });
+            }
+          }
+        }
       }
 
       if (recordsToUpsert.length > 0) {
-        const upsertRes = await serverSupabase.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
+        const upsertRes = await staffDb.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
         if (upsertRes.error) {
           return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
         }
+      }
+      if (subscriptionSyncOps.length > 0) {
+        try {
+          await staffDb.from('course_subscriptions').upsert(subscriptionSyncOps, { onConflict: 'student_id,course_id' });
+        } catch {}
       }
 
       return new Response(JSON.stringify({
@@ -2208,15 +2680,22 @@ export const onRequest = async (context) => {
         phone: requestedPhone,
       });
       const normUser = normalizePlatformUserRow(row);
-      const isEnrolledInDb = Boolean(normUser && Array.isArray(normUser.enrolledCourseIds) && normUser.enrolledCourseIds.includes(courseId));
+      const enrolledCourseIds = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+        studentId: row?.id || normUser?.id || effectiveId,
+        authUid: staffCheck.isStaff ? row?.auth_uid : user.id,
+        rowEnrolled: Array.isArray(normUser?.enrolledCourseIds) ? normUser.enrolledCourseIds : [],
+      });
+      const isEnrolledInDb = enrolledCourseIds.includes(courseId);
       const walletBalance = normUser ? Number(normUser.walletBalance || 0) : null;
 
       return new Response(JSON.stringify({
         success: true,
         courseId,
+        authoritative: Boolean(sbServiceKey),
         authoritativePrice,
         isCourseFree: authoritativePrice === 0,
         isEnrolledInDb,
+        enrolledCourseIds,
         walletBalance,
       }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     } catch (err) {
@@ -2268,30 +2747,119 @@ export const onRequest = async (context) => {
       }
 
       const userSupabase = createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase;
+      const writeDb = sbServiceKey ? serverSupabase : userSupabase;
 
-      // Method A: Wallet balance (uses user-scoped client so auth.uid() works inside SECURITY DEFINER RPC)
+      const ensureStudentRowExists = async () => {
+        if (existingRow) return existingRow;
+        const newRowId = String(effectiveStudentId || user.id);
+        const extracted = extractRegistrationFields({ ...(body || {}), user_metadata: user.user_metadata || {} });
+        const realName = resolvePreferredPersonName(body.studentName, extracted.name, user.user_metadata);
+        const newRecord = buildPlatformUserDbRecord({
+          ...extracted,
+          id: newRowId,
+          uid: isSelf ? user.id : undefined,
+          email: user.email || `${newRowId}@al-motafalsifa.edu`,
+          phone: studentPhone || extracted.phone || extractPhoneFromAuthUser(user) || '',
+          name: realName,
+          role: 'student',
+          status: 'active',
+          walletBalance: 0,
+          enrolledCourseIds: [],
+          registeredAt: new Date().toISOString().split('T')[0],
+        }, null, isSelf ? user.id : null);
+        await writeDb.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+        return newRecord;
+      };
+
+      // Method A: Wallet balance (atomic RPC with service_role subscription mirror + fallback)
       if (method === 'wallet_balance') {
-        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey) {
+        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey && isValidUuid(user.id)) {
           await serverSupabase.from('platform_users').update({ auth_uid: user.id }).eq('id', existingRow.id);
         }
         const rpcRes = await userSupabase.rpc('enroll_with_wallet', { p_course_id: courseId });
-        if (rpcRes.error || !rpcRes.data || !rpcRes.data.success) {
-          return new Response(JSON.stringify({ error: rpcRes.error?.message || rpcRes.data?.error || 'فشل الاشتراك من رصيد المحفظة.' }), { status: 400, headers: corsHeaders });
+        if (!rpcRes.error && rpcRes.data?.success) {
+          const updatedRow = await findPlatformUserRow(serverSupabase, {
+            id: existingRow?.id || effectiveStudentId,
+            authUid: user.id,
+            email: user.email,
+          });
+          const coursePriceRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+          const coursePrice = Math.max(0, Number(coursePriceRes.data?.catalog_data?.price || 0));
+          const subSync = await upsertCourseSubscription(writeDb, {
+            studentRow: updatedRow || existingRow,
+            courseId,
+            method: 'wallet_balance',
+            amount: coursePrice,
+            authUid: isSelf ? user.id : null,
+          });
+          const enrolledIds = subSync.ok ? subSync.enrolledCourseIds : (rpcRes.data.enrolledCourseIds || []);
+          const updatedUser = subSync.ok ? subSync.updatedUser : normalizePlatformUserRow(updatedRow);
+          return new Response(JSON.stringify({
+            success: true,
+            method: 'wallet_balance',
+            newBalance: rpcRes.data.newBalance,
+            enrolledCourseIds: enrolledIds,
+            updatedUser,
+            message: '🎉 تم خصم قيمة الكورس من رصيد المحفظة وتفعيل الكورس بنجاح!',
+          }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
         }
-        const updatedRow = await findPlatformUserRow(serverSupabase, {
-          id: existingRow?.id || effectiveStudentId,
-          authUid: user.id,
-          email: user.email,
-        });
-        const updatedUser = normalizePlatformUserRow(updatedRow);
-        return new Response(JSON.stringify({
-          success: true,
-          method: 'wallet_balance',
-          newBalance: rpcRes.data.newBalance,
-          enrolledCourseIds: rpcRes.data.enrolledCourseIds,
-          updatedUser,
-          message: '🎉 تم خصم قيمة الكورس من رصيد المحفظة وتفعيل الكورس ذرياً بنجاح!',
-        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+
+        // Service-role fallback if RPC didn't exist or user row wasn't linked via auth_uid
+        if (sbServiceKey && existingRow) {
+          const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+          if (!courseRes.data) {
+            return new Response(JSON.stringify({ error: 'الكورس غير موجود.' }), { status: 404, headers: corsHeaders });
+          }
+          const price = Math.max(0, Number(courseRes.data.catalog_data?.price || 0));
+          const norm = normalizePlatformUserRow(existingRow);
+          const already = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+            studentId: existingRow.id,
+            authUid: isSelf ? user.id : existingRow.auth_uid,
+            rowEnrolled: norm.enrolledCourseIds,
+          });
+          if (already.includes(courseId)) {
+            return new Response(JSON.stringify({
+              success: true,
+              method: 'wallet_balance',
+              alreadyEnrolled: true,
+              newBalance: norm.walletBalance,
+              enrolledCourseIds: already,
+              updatedUser: norm,
+              message: 'الكورس مفعل بالفعل في حسابك.',
+            }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+          }
+          if (Number(norm.walletBalance || 0) < price) {
+            return new Response(JSON.stringify({ error: 'رصيد محفظتك غير كافٍ للاشتراك في هذا الكورس.' }), { status: 400, headers: corsHeaders });
+          }
+          const newBalance = Number(norm.walletBalance || 0) - price;
+          const nextEnrolled = Array.from(new Set([...already, courseId]));
+          const dbRec = buildPlatformUserDbRecord({ ...norm, walletBalance: newBalance, enrolledCourseIds: nextEnrolled }, existingRow, isSelf ? user.id : null);
+          const saveRes = await serverSupabase.from('platform_users').upsert(dbRec, { onConflict: 'id' });
+          if (saveRes.error) {
+            return new Response(JSON.stringify({ error: saveRes.error.message || 'فشل تحديث الرصيد.' }), { status: 500, headers: corsHeaders });
+          }
+          const subSync = await upsertCourseSubscription(serverSupabase, {
+            studentRow: dbRec,
+            studentObj: { ...norm, walletBalance: newBalance, enrolledCourseIds: nextEnrolled },
+            courseId,
+            method: 'wallet_balance',
+            amount: price,
+            authUid: isSelf ? user.id : existingRow.auth_uid,
+          });
+          if (!subSync.ok) {
+            return new Response(JSON.stringify({ error: subSync.error }), { status: 500, headers: corsHeaders });
+          }
+          return new Response(JSON.stringify({
+            success: true,
+            method: 'wallet_balance',
+            newBalance,
+            enrolledCourseIds: subSync.enrolledCourseIds,
+            updatedUser: subSync.updatedUser,
+            message: '🎉 تم خصم قيمة الكورس من رصيد المحفظة وتفعيل الكورس بنجاح!',
+          }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+        }
+
+        return new Response(JSON.stringify({ error: rpcRes.error?.message || rpcRes.data?.error || 'فشل الاشتراك من رصيد المحفظة.' }), { status: 400, headers: corsHeaders });
       }
 
       // Method B: Course purchase card / activation code
@@ -2300,7 +2868,7 @@ export const onRequest = async (context) => {
         if (!cleanCardCode) {
           return new Response(JSON.stringify({ error: 'الرجاء إدخال كود كارت شراء الكورس أولاً.' }), { status: 400, headers: corsHeaders });
         }
-        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey) {
+        if (existingRow && !existingRow.auth_uid && isSelf && sbServiceKey && isValidUuid(user.id)) {
           await serverSupabase.from('platform_users').update({ auth_uid: user.id }).eq('id', existingRow.id);
         }
         const rpcRes = await userSupabase.rpc('redeem_course_access_code', {
@@ -2313,17 +2881,23 @@ export const onRequest = async (context) => {
             authUid: user.id,
             email: user.email,
           });
-          const updatedUser = normalizePlatformUserRow(updatedRow);
+          const subSync = await upsertCourseSubscription(writeDb, {
+            studentRow: updatedRow || existingRow,
+            courseId,
+            method: 'access_code',
+            referenceCode: cleanCardCode,
+            authUid: isSelf ? user.id : null,
+          });
           return new Response(JSON.stringify({
             success: true,
             method: 'purchase_card',
-            enrolledCourseIds: rpcRes.data.enrolledCourseIds,
-            updatedUser,
+            enrolledCourseIds: subSync.ok ? subSync.enrolledCourseIds : rpcRes.data.enrolledCourseIds,
+            updatedUser: subSync.ok ? subSync.updatedUser : normalizePlatformUserRow(updatedRow),
             message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس في حسابك بنجاح!`,
           }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
         }
 
-        // Fallback if codes live in access_codes table or platform_store (requires service role key for student writes)
+        // Service-role fallback if codes live in access_codes table or platform_store
         if (sbServiceKey) {
           const codeRes = await serverSupabase.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
           if (codeRes.data) {
@@ -2333,121 +2907,80 @@ export const onRequest = async (context) => {
             if (codeRes.data.course_id && codeRes.data.course_id !== '*' && codeRes.data.course_id !== courseId) {
               return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
             }
-            let resolvedExistingRow = existingRow;
-            if (!resolvedExistingRow) {
-              const newRowId = effectiveStudentId || user.id;
-              const newRecord = {
-                id: newRowId,
-                auth_uid: user.id,
-                email: user.email || `${newRowId}@al-motafalsifa.edu`,
-                phone: studentPhone || '',
-                name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-                role: 'student',
-                status: 'active',
-                wallet_balance: 0,
-                enrolled_course_ids: [courseId],
-                profile_data: {
-                  id: newRowId,
-                  name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-                  email: user.email || '',
-                  phone: studentPhone || '',
-                  role: 'student',
-                  enrolledCourseIds: [courseId],
-                },
-                updated_at: new Date().toISOString(),
-              };
-              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
-              resolvedExistingRow = newRecord;
-            }
+            const resolvedExistingRow = await ensureStudentRowExists();
             const normUser = normalizePlatformUserRow(resolvedExistingRow);
-            const enrolled = Array.from(new Set([...(normUser.enrolledCourseIds || []), courseId]));
-            normUser.enrolledCourseIds = enrolled;
-            normUser.updatedAt = new Date().toISOString();
+            const codePrice = Math.max(0, Number(codeRes.data.payload?.price || 0));
 
-            await serverSupabase.from('access_codes').update({
+            const codeUpdate = await serverSupabase.from('access_codes').update({
               is_used: true,
               used_by: normUser.id,
-              payload: { ...(codeRes.data.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedAt: new Date().toISOString() },
+              payload: { ...(codeRes.data.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedByStudentName: normUser.name, usedAt: new Date().toISOString() },
               updated_at: new Date().toISOString(),
             }).eq('code', codeRes.data.code);
+            if (codeUpdate.error) {
+              return new Response(JSON.stringify({ error: 'تعذر تحديث حالة الكود في قاعدة البيانات.' }), { status: 500, headers: corsHeaders });
+            }
 
-            const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
-            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
-
+            const subSync = await upsertCourseSubscription(serverSupabase, {
+              studentRow: resolvedExistingRow,
+              studentObj: normUser,
+              courseId,
+              method: 'access_code',
+              amount: codePrice,
+              referenceCode: cleanCardCode,
+              authUid: isSelf ? user.id : null,
+            });
+            if (!subSync.ok) {
+              return new Response(JSON.stringify({ error: subSync.error }), { status: 500, headers: corsHeaders });
+            }
             return new Response(JSON.stringify({
               success: true,
               method: 'purchase_card',
-              enrolledCourseIds: enrolled,
-              updatedUser: dbRecord.profile_data,
+              enrolledCourseIds: subSync.enrolledCourseIds,
+              updatedUser: subSync.updatedUser,
               message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس فوراً!`,
             }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
           }
 
-          // Also check platform_store access_codes fallback
-          const storeCodeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
-          const storeCodesList = Array.isArray(storeCodeRes?.data?.data) ? storeCodeRes.data.data : [];
-          const foundIdx = storeCodesList.findIndex(
-            (c) => c && String(c.code || '').trim().toUpperCase() === cleanCardCode
-          );
+          const storeCodesList = await readPlatformStoreDoc(serverSupabase, 'access_codes', []);
+          const codesArr = Array.isArray(storeCodesList) ? storeCodesList : [];
+          const foundIdx = codesArr.findIndex((c) => c && String(c.code || '').trim().toUpperCase() === cleanCardCode);
           if (foundIdx !== -1) {
-            const matchedCode = storeCodesList[foundIdx];
+            const matchedCode = codesArr[foundIdx];
             if (matchedCode.isUsed) {
               return new Response(JSON.stringify({ error: 'هذا الكارت تم استخدامه وتفعيله مسبقاً.' }), { status: 400, headers: corsHeaders });
             }
             if (matchedCode.courseId && matchedCode.courseId !== '*' && matchedCode.courseId !== courseId) {
               return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
             }
-            let resolvedExistingRow = existingRow;
-            if (!resolvedExistingRow) {
-              const newRowId = effectiveStudentId || user.id;
-              const newRecord = {
-                id: newRowId,
-                auth_uid: user.id,
-                email: user.email || `${newRowId}@al-motafalsifa.edu`,
-                phone: studentPhone || '',
-                name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-                role: 'student',
-                status: 'active',
-                wallet_balance: 0,
-                enrolled_course_ids: [courseId],
-                profile_data: {
-                  id: newRowId,
-                  name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-                  email: user.email || '',
-                  phone: studentPhone || '',
-                  role: 'student',
-                  enrolledCourseIds: [courseId],
-                },
-                updated_at: new Date().toISOString(),
-              };
-              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
-              resolvedExistingRow = newRecord;
-            }
+            const resolvedExistingRow = await ensureStudentRowExists();
             const normUser = normalizePlatformUserRow(resolvedExistingRow);
-            const enrolled = Array.from(new Set([...(normUser.enrolledCourseIds || []), courseId]));
-            normUser.enrolledCourseIds = enrolled;
-            normUser.updatedAt = new Date().toISOString();
-
-            storeCodesList[foundIdx] = {
+            codesArr[foundIdx] = {
               ...matchedCode,
               isUsed: true,
               usedByStudentId: normUser.id,
+              usedByStudentName: normUser.name,
               usedAt: new Date().toISOString(),
             };
-            await serverSupabase.from('platform_store').upsert({
-              key: 'access_codes',
-              data: storeCodesList,
-              updated_at: new Date().toISOString(),
+            await writePlatformStoreDoc(serverSupabase, 'access_codes', codesArr);
+
+            const subSync = await upsertCourseSubscription(serverSupabase, {
+              studentRow: resolvedExistingRow,
+              studentObj: normUser,
+              courseId,
+              method: 'access_code',
+              amount: Math.max(0, Number(matchedCode.price || 0)),
+              referenceCode: cleanCardCode,
+              authUid: isSelf ? user.id : null,
             });
-
-            const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
-            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
-
+            if (!subSync.ok) {
+              return new Response(JSON.stringify({ error: subSync.error }), { status: 500, headers: corsHeaders });
+            }
             return new Response(JSON.stringify({
               success: true,
               method: 'purchase_card',
-              enrolledCourseIds: enrolled,
-              updatedUser: dbRecord.profile_data,
+              enrolledCourseIds: subSync.enrolledCourseIds,
+              updatedUser: subSync.updatedUser,
               message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس فوراً!`,
             }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
           }
@@ -2458,43 +2991,21 @@ export const onRequest = async (context) => {
         }), { status: 400, headers: corsHeaders });
       }
 
-      // Method C: Free course or validated 100% coupon
-      let resolvedExistingRow = existingRow;
-      if (!resolvedExistingRow) {
-        const newRowId = effectiveStudentId || user.id;
-        const newRecord = {
-          id: newRowId,
-          auth_uid: user.id,
-          email: user.email || `${newRowId}@al-motafalsifa.edu`,
-          phone: studentPhone || '',
-          name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-          role: 'student',
-          status: 'active',
-          wallet_balance: 0,
-          enrolled_course_ids: [courseId],
-          profile_data: {
-            id: newRowId,
-            name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
-            email: user.email || '',
-            phone: studentPhone || '',
-            role: 'student',
-            enrolledCourseIds: [courseId],
-          },
-          updated_at: new Date().toISOString(),
-        };
-        await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
-        resolvedExistingRow = newRecord;
-      }
-
+      // Method C: Free course, validated 100% coupon, or staff activation
+      // SECURITY: Verify price / coupon / staff authorization BEFORE creating or mutating any user row!
       const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      if (!courseRes.data && !staffCheck.isStaff) {
+        return new Response(JSON.stringify({ error: 'الكورس غير موجود.' }), { status: 404, headers: corsHeaders });
+      }
       const courseCatalog = courseRes.data?.catalog_data || {};
       let serverFinalAmount = Math.max(0, Number(courseCatalog.price || 0));
 
       if (couponCode && String(couponCode).trim()) {
         const cleanCoupon = String(couponCode).trim().toUpperCase();
-        const couponsStoreRes = await serverSupabase.from('platform_store').select('data').eq('key', 'coupons').maybeSingle();
-        const couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
-        const matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
+        const couponsList = await readPlatformStoreDoc(serverSupabase, 'coupons', []);
+        const matchedCoupon = (Array.isArray(couponsList) ? couponsList : []).find(
+          (c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false
+        );
         if (matchedCoupon) {
           if (matchedCoupon.discountType === 'percentage') {
             serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
@@ -2510,33 +3021,25 @@ export const onRequest = async (context) => {
         }), { status: 403, headers: corsHeaders });
       }
 
-      const studentRecord = normalizePlatformUserRow(resolvedExistingRow);
-      const currentEnrolled = studentRecord.enrolledCourseIds || [];
-
-      if (currentEnrolled.includes(courseId)) {
-        return new Response(JSON.stringify({
-          success: true,
-          enrolledCourseIds: currentEnrolled,
-          updatedUser: studentRecord,
-          message: 'الكورس مفعل بالفعل في حسابك.',
-        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
-      }
-
-      const enrolled = Array.from(new Set([...currentEnrolled, courseId]));
-      studentRecord.enrolledCourseIds = enrolled;
-      studentRecord.updatedAt = new Date().toISOString();
-
-      const dbRecord = buildPlatformUserDbRecord(studentRecord, resolvedExistingRow, isSelf ? user.id : null);
-      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
-      if (saveRes.error) {
-        return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
+      const resolvedExistingRow = await ensureStudentRowExists();
+      const subSync = await upsertCourseSubscription(writeDb, {
+        studentRow: resolvedExistingRow,
+        courseId,
+        method: staffCheck.isStaff ? 'admin_manual' : (couponCode ? 'coupon_100' : 'free'),
+        amount: staffCheck.isStaff ? Number(courseCatalog.price || 0) : 0,
+        activatedBy: staffCheck.isStaff ? user.id : null,
+        referenceCode: couponCode ? String(couponCode).trim().toUpperCase() : null,
+        authUid: isSelf ? user.id : resolvedExistingRow?.auth_uid,
+      });
+      if (!subSync.ok) {
+        return new Response(JSON.stringify({ success: false, error: subSync.error }), { status: 500, headers: corsHeaders });
       }
 
       return new Response(JSON.stringify({
         success: true,
-        enrolledCourseIds: enrolled,
-        updatedUser: dbRecord.profile_data,
-        message: '🎉 تم تفعيل الاشتراك في الكورس بنجاح عبر سحابة Supabase وفتح المحتوى!',
+        enrolledCourseIds: subSync.enrolledCourseIds,
+        updatedUser: subSync.updatedUser,
+        message: '🎉 تم تفعيل الاشتراك في الكورس وحفظه نهائياً في قاعدة البيانات!',
       }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
@@ -2545,6 +3048,332 @@ export const onRequest = async (context) => {
         status: 500,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
+    }
+  }
+
+  // 5b. Admin / Staff Course Subscription Grant & Revoke (Direct Service Role persistence)
+  if ((path === '/api/admin/subscriptions/grant' || path === '/api/admin/subscriptions/revoke') && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية الإدارة مطلوبة.' }), { status: 403, headers: corsHeaders });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const { studentId, courseId, amount, studentPhone, studentEmail } = body;
+      if (!studentId || !courseId) {
+        return new Response(JSON.stringify({ error: 'معرف الطالب ومعرف الكورس مطلوبان.' }), { status: 400, headers: corsHeaders });
+      }
+      const staffDb = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token) || serverSupabase);
+      const studentRow = await findPlatformUserRow(staffDb, {
+        id: studentId,
+        email: studentEmail,
+        phone: studentPhone,
+      });
+      if (!studentRow) {
+        return new Response(JSON.stringify({ error: 'لم يتم العثور على حساب الطالب في قاعدة البيانات.' }), { status: 404, headers: corsHeaders });
+      }
+      if (path.endsWith('/grant')) {
+        const courseRes = await staffDb.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+        const resolvedAmount = amount !== undefined ? Math.max(0, Number(amount) || 0) : Math.max(0, Number(courseRes.data?.catalog_data?.price || 0));
+        const res = await upsertCourseSubscription(staffDb, {
+          studentRow,
+          courseId,
+          method: 'admin_manual',
+          amount: resolvedAmount,
+          activatedBy: authRes.user.id,
+          authUid: studentRow.auth_uid,
+        });
+        if (!res.ok) {
+          return new Response(JSON.stringify({ success: false, error: res.error }), { status: 500, headers: corsHeaders });
+        }
+        return new Response(JSON.stringify({
+          success: true,
+          enrolledCourseIds: res.enrolledCourseIds,
+          user: res.updatedUser,
+          message: 'تم تفعيل الكورس للطالب وحفظه نهائياً في Supabase.',
+        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      } else {
+        const res = await revokeCourseSubscription(staffDb, {
+          studentRow,
+          courseId,
+          authUid: studentRow.auth_uid,
+        });
+        if (!res.ok) {
+          return new Response(JSON.stringify({ success: false, error: res.error }), { status: 500, headers: corsHeaders });
+        }
+        return new Response(JSON.stringify({
+          success: true,
+          enrolledCourseIds: res.enrolledCourseIds,
+          user: res.updatedUser,
+          message: 'تم إلغاء اشتراك الطالب في الكورس نهائياً.',
+        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل تعديل الاشتراك.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 5c. Permanent User Deletion (Deletes from Supabase Auth + ALL tables + deleted_ids)
+  const deleteUserMatch = path.match(/^\/api\/users\/([^/]+)$/);
+  if ((deleteUserMatch && request.method === 'DELETE') || (path === '/api/admin/delete-user' && request.method === 'POST')) {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff } = authRes;
+    if (!staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية الإدارة مطلوبة.' }), { status: 403, headers: corsHeaders });
+    }
+    if (!sbServiceKey) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: 'تعذر حذف الحساب نهائياً لأن مفتاح SUPABASE_SERVICE_ROLE_KEY غير مضبوط في إعدادات Cloudflare Pages.',
+      }), { status: 503, headers: corsHeaders });
+    }
+    try {
+      const body = request.method === 'POST' ? await request.json().catch(() => ({})) : await request.json().catch(() => ({}));
+      const targetId = decodeURIComponent(deleteUserMatch ? deleteUserMatch[1] : String(body?.userId || body?.id || '')).trim();
+      if (!targetId) {
+        return new Response(JSON.stringify({ error: 'معرف المستخدم مطلوب.' }), { status: 400, headers: corsHeaders });
+      }
+      if (targetId === user.id || targetId === authRes.normUser?.id) {
+        return new Response(JSON.stringify({ error: 'لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول.' }), { status: 400, headers: corsHeaders });
+      }
+      const targetRow = await findPlatformUserRow(serverSupabase, {
+        id: targetId,
+        authUid: body?.authUid || url.searchParams.get('authUid') || undefined,
+        email: body?.email || url.searchParams.get('email') || undefined,
+        phone: body?.phone || url.searchParams.get('phone') || undefined,
+      });
+      const targetRole = String(targetRow?.role || body?.role || 'student').toLowerCase();
+      if (staff.role !== 'admin') {
+        const isTeacherDeletingAssistant = staff.role === 'teacher' && (targetRole === 'assistant' || targetRow?.profile_data?.isAssistant === true);
+        if (!isTeacherDeletingAssistant) {
+          return new Response(JSON.stringify({ error: 'صلاحية غير كافية: حذف حسابات الطلاب مخصص للإدارة فقط.' }), { status: 403, headers: corsHeaders });
+        }
+      } else if (targetRole === 'admin') {
+        return new Response(JSON.stringify({ error: 'لا يمكن حذف حساب مدير نظام آخر من هذه الواجهة.' }), { status: 403, headers: corsHeaders });
+      }
+
+      const targetEmail = String(targetRow?.email || body?.email || url.searchParams.get('email') || '').trim().toLowerCase();
+      const targetPhone = normalizePhoneDigits(targetRow?.phone || body?.phone || url.searchParams.get('phone') || '');
+      const rowId = String(targetRow?.id || targetId);
+
+      // Resolve Supabase Auth UUID
+      let resolvedAuthUid = isValidUuid(targetRow?.auth_uid)
+        ? targetRow.auth_uid
+        : (isValidUuid(body?.authUid) ? body.authUid : (isValidUuid(targetId) ? targetId : null));
+
+      if (!resolvedAuthUid && targetEmail) {
+        try {
+          const listRes = await serverSupabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+          const authMatch = (listRes?.data?.users || []).find(
+            (u) => String(u?.email || '').trim().toLowerCase() === targetEmail
+          );
+          if (authMatch?.id) resolvedAuthUid = authMatch.id;
+        } catch {}
+      }
+
+      // Delete dependent records first
+      const idVariants = Array.from(new Set([rowId, targetId, resolvedAuthUid].filter(Boolean)));
+      for (const vid of idVariants) {
+        try { await serverSupabase.from('course_subscriptions').delete().eq('student_id', vid); } catch {}
+        try { await serverSupabase.from('exam_attempt_grants').delete().eq('student_id', vid); } catch {}
+        try { await serverSupabase.from('exam_submissions').delete().eq('student_id', vid); } catch {}
+      }
+      if (resolvedAuthUid) {
+        try { await serverSupabase.from('course_subscriptions').delete().eq('auth_uid', resolvedAuthUid); } catch {}
+        try { await serverSupabase.from('exam_attempt_grants').delete().eq('auth_uid', resolvedAuthUid); } catch {}
+      }
+
+      // Delete from platform_users
+      const delRowRes = await serverSupabase.from('platform_users').delete().in('id', idVariants);
+      if (delRowRes.error) {
+        return new Response(JSON.stringify({ success: false, error: delRowRes.error.message || 'فشل حذف بيانات الطالب من الجدول.' }), { status: 500, headers: corsHeaders });
+      }
+      if (resolvedAuthUid) {
+        try { await serverSupabase.from('platform_users').delete().eq('auth_uid', resolvedAuthUid); } catch {}
+      }
+
+      // Delete permanently from Supabase Authentication
+      let authDeleted = false;
+      if (resolvedAuthUid) {
+        const authDelRes = await serverSupabase.auth.admin.deleteUser(resolvedAuthUid);
+        if (authDelRes?.error && !/not found|404/i.test(String(authDelRes.error.message || ''))) {
+          return new Response(JSON.stringify({
+            success: false,
+            error: `تم حذف بيانات الطالب لكن تعذر حذفه من نظام المصادقة: ${authDelRes.error.message}`,
+          }), { status: 500, headers: corsHeaders });
+        }
+        authDeleted = true;
+      }
+
+      // Record identifiers in deleted_ids so deleted accounts can never be auto-recreated on login
+      await recordDeletedUserIdentifiers(serverSupabase, [rowId, targetId, resolvedAuthUid, targetEmail, targetPhone]);
+
+      return new Response(JSON.stringify({
+        success: true,
+        deletedUserId: rowId,
+        deletedAuthUid: resolvedAuthUid,
+        authDeleted,
+        message: 'تم حذف حساب الطالب نهائياً من قاعدة البيانات ونظام المصادقة.',
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل حذف حساب الطالب.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 5d. Complete Signup Profile (Persists real registration data via Service Role immediately)
+  if (path === '/api/auth/complete-signup' && request.method === 'POST') {
+    try {
+      const body = await request.json().catch(() => ({}));
+      const authHeader = request.headers.get('Authorization') || '';
+      let authUser = null;
+      let callerToken = '';
+      let verifiedViaAdminLookup = false;
+
+      if (authHeader.startsWith('Bearer ')) {
+        const auth = await verifyAuthUser(request, publicSupabase);
+        if (auth.user) {
+          authUser = auth.user;
+          callerToken = auth.token;
+        }
+      }
+
+      if (!authUser) {
+        // Pending email confirmation flow: strictly verify via Supabase Admin getUserById + email match + recent creation
+        const rawAuthId = String(body?.authUserId || '').trim();
+        const rawEmail = String(body?.email || '').trim().toLowerCase();
+        if (!sbServiceKey || !isValidUuid(rawAuthId) || !rawEmail) {
+          return new Response(JSON.stringify({ success: false, error: 'تعذر التحقق من هوية الحساب الجديد.' }), { status: 401, headers: corsHeaders });
+        }
+        const lookup = await serverSupabase.auth.admin.getUserById(rawAuthId);
+        const found = lookup?.data?.user;
+        if (!found || String(found.email || '').trim().toLowerCase() !== rawEmail) {
+          return new Response(JSON.stringify({ success: false, error: 'بيانات الحساب غير متطابقة.' }), { status: 401, headers: corsHeaders });
+        }
+        const createdMs = Date.parse(found.created_at || '');
+        if (!createdMs || Date.now() - createdMs > 15 * 60 * 1000) {
+          return new Response(JSON.stringify({ success: false, error: 'انتهت مهلة استكمال التسجيل. يرجى تسجيل الدخول.' }), { status: 403, headers: corsHeaders });
+        }
+        authUser = found;
+        verifiedViaAdminLookup = true;
+      }
+
+      const writeDb = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, callerToken) || serverSupabase);
+      const existingRow = await findPlatformUserRow(writeDb, {
+        id: authUser.id,
+        authUid: authUser.id,
+        email: authUser.email,
+      });
+
+      // Never allow unauthenticated admin-lookup path to overwrite an already-populated existing user
+      if (verifiedViaAdminLookup && existingRow && !isPlaceholderPersonName(existingRow.name)) {
+        return new Response(JSON.stringify({ success: true, user: normalizePlatformUserRow(existingRow) }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+
+      // Extract strictly verified registration fields (for unauthenticated confirmation path, use authUser.user_metadata only)
+      const extracted = verifiedViaAdminLookup
+        ? extractRegistrationFields({ user_metadata: authUser.user_metadata || {}, email: authUser.email })
+        : extractRegistrationFields({ ...(body?.profile || body || {}), user_metadata: authUser.user_metadata || {}, email: authUser.email });
+
+      const cleanPhone = normalizePhoneDigits(extracted.phone || extractPhoneFromAuthUser(authUser));
+      const cleanEmail = String(authUser.email || extracted.email || '').trim().toLowerCase();
+      const staff = await isUserStaff(writeDb, authUser.id, cleanEmail, cleanPhone);
+      const prevNorm = existingRow ? normalizePlatformUserRow(existingRow) : null;
+      const realName = resolvePreferredPersonName(
+        extracted.name,
+        extracted,
+        authUser.user_metadata,
+        prevNorm?.name,
+        prevNorm
+      );
+
+      const profilePayload = {
+        ...extracted,
+        id: existingRow?.id || authUser.id,
+        uid: authUser.id,
+        auth_uid: authUser.id,
+        email: cleanEmail,
+        phone: cleanPhone || prevNorm?.phone || '',
+        name: realName,
+        role: prevNorm?.role || (staff.isStaff ? staff.role : 'student'),
+        status: prevNorm?.status || 'active',
+        walletBalance: prevNorm?.walletBalance ?? 0,
+        enrolledCourseIds: prevNorm?.enrolledCourseIds || [],
+        registeredAt: prevNorm?.registeredAt || new Date().toISOString().split('T')[0],
+      };
+
+      const dbRecord = buildPlatformUserDbRecord(profilePayload, existingRow, authUser.id);
+      const saveRes = await writeDb.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      if (saveRes.error) {
+        return new Response(JSON.stringify({ success: false, error: saveRes.error.message || 'فشل حفظ بيانات الحساب.' }), { status: 500, headers: corsHeaders });
+      }
+
+      return new Response(JSON.stringify({ success: true, user: dbRecord.profile_data }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل حفظ بيانات التسجيل.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 5e. Authoritative Current User Profile Endpoint
+  if (path === '/api/auth/me' && request.method === 'GET') {
+    const auth = await verifyAuthUser(request, publicSupabase);
+    if (auth.error || !auth.user) {
+      return new Response(JSON.stringify({ success: false, error: auth.error || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+    }
+    try {
+      const phone = extractPhoneFromAuthUser(auth.user);
+      const deleted = await isDeletedUserAccount(serverSupabase, {
+        id: auth.user.id,
+        authUid: auth.user.id,
+        email: auth.user.email,
+        phone,
+      });
+      if (deleted) {
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'ACCOUNT_DELETED',
+          forceLogout: true,
+          error: 'تم حذف هذا الحساب نهائياً من المنصة.',
+        }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, auth.token) || serverSupabase);
+      const row = await findPlatformUserRow(dbClient, {
+        id: auth.user.id,
+        authUid: auth.user.id,
+        email: auth.user.email,
+        phone,
+      });
+      if (!row) {
+        return new Response(JSON.stringify({ success: false, notFound: true, user: null }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      const norm = normalizePlatformUserRow(row);
+      const [enrolledCourseIds, examAttemptGrants] = await Promise.all([
+        getStudentActiveSubscribedCourseIds(dbClient, {
+          studentId: row.id,
+          authUid: auth.user.id,
+          rowEnrolled: norm.enrolledCourseIds,
+        }),
+        getStudentExtraAttemptGrants(dbClient, {
+          studentId: row.id,
+          authUid: auth.user.id,
+          fallbackGrants: norm.examAttemptGrants,
+        }),
+      ]);
+      norm.enrolledCourseIds = enrolledCourseIds;
+      norm.examAttemptGrants = examAttemptGrants;
+      return new Response(JSON.stringify({ success: true, user: norm }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل تحميل بيانات الحساب.' }), { status: 500, headers: corsHeaders });
     }
   }
 
@@ -2559,36 +3388,76 @@ export const onRequest = async (context) => {
       const body = await request.json();
       const { userId, phone, deviceId, deviceName, deviceFingerprint } = body || {};
       const cleanFp = String(deviceFingerprint || request.headers.get('x-device-fingerprint') || '').trim();
-      const [staffCheck, existingRow] = await Promise.all([
-        isUserStaff(dbClient, user.id, user.email),
+      const cleanPhone = normalizePhoneDigits(phone || extractPhoneFromAuthUser(user));
+      const [staffCheck, existingRow, isDeleted] = await Promise.all([
+        isUserStaff(dbClient, user.id, user.email, cleanPhone),
         findPlatformUserRow(dbClient, {
           id: userId || user.id,
           authUid: user.id,
           email: user.email,
-          phone,
+          phone: cleanPhone,
+        }),
+        isDeletedUserAccount(dbClient, {
+          id: userId || user.id,
+          authUid: user.id,
+          email: user.email,
+          phone: cleanPhone,
         }),
       ]);
+      if (isDeleted && !staffCheck.isStaff) {
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'ACCOUNT_DELETED',
+          forceLogout: true,
+          error: 'تم حذف هذا الحساب نهائياً من المنصة.',
+        }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
       const ownsRow = !existingRow || existingRow.id === user.id || existingRow.auth_uid === user.id ||
         (existingRow.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
       if (!staffCheck.isStaff && !ownsRow) {
         return new Response(JSON.stringify({ error: 'غير مصرح بتعديل جلسة مستخدم آخر.' }), { status: 403, headers: corsHeaders });
       }
 
+      const extracted = extractRegistrationFields({ ...(body || {}), user_metadata: user.user_metadata || {}, email: user.email });
+      const realIncomingName = resolvePreferredPersonName(extracted.name, extracted, user.user_metadata, body?.name);
       const normBase = existingRow
-        ? normalizePlatformUserRow(existingRow)
+        ? {
+            ...extracted,
+            ...normalizePlatformUserRow(existingRow),
+            name: resolvePreferredPersonName(existingRow.name, existingRow.profile_data?.name, realIncomingName, extracted),
+          }
         : {
+            ...extracted,
             id: String(userId || user.id),
             uid: user.id,
+            auth_uid: user.id,
             email: user.email || '',
-            phone: String(phone || '').replace(/\D/g, ''),
-            name: user.user_metadata?.name || 'طالب منصة المتفلسفة',
+            phone: cleanPhone || extracted.phone || '',
+            name: !isPlaceholderPersonName(realIncomingName) ? realIncomingName : (cleanPhone ? `طالب (${cleanPhone})` : 'طالب مسجل'),
             role: staffCheck.isStaff ? staffCheck.role : 'student',
             status: 'active',
             enrolledCourseIds: [],
+            examAttemptGrants: {},
             walletBalance: 0,
             registeredAt: new Date().toISOString().split('T')[0],
             platform: 'al_motafalsifa',
           };
+
+      // Merge authoritative course_subscriptions and exam_attempt_grants
+      const [mergedEnrolled, mergedGrants] = await Promise.all([
+        getStudentActiveSubscribedCourseIds(dbClient, {
+          studentId: normBase.id,
+          authUid: user.id,
+          rowEnrolled: normBase.enrolledCourseIds,
+        }),
+        getStudentExtraAttemptGrants(dbClient, {
+          studentId: normBase.id,
+          authUid: user.id,
+          fallbackGrants: normBase.examAttemptGrants,
+        }),
+      ]);
+      normBase.enrolledCourseIds = mergedEnrolled;
+      normBase.examAttemptGrants = mergedGrants;
 
       const bindingEval = deviceId
         ? evaluateStudentDeviceBinding(normBase, deviceId, deviceName)
@@ -2599,6 +3468,8 @@ export const onRequest = async (context) => {
       const nowIso = new Date().toISOString();
       const updatedProfile = {
         ...bindingEval.updatedUser,
+        enrolledCourseIds: mergedEnrolled,
+        examAttemptGrants: mergedGrants,
         current_session_token: nextToken,
         activeSessionId: nextToken,
         ...(cleanFp ? { device_fingerprint: cleanFp } : {}),
@@ -2901,9 +3772,14 @@ export const onRequest = async (context) => {
     const { user, staff: staffCheck } = authRes;
     try {
       const map = new Map();
+      let ownStudentIds = [user.id];
+      if (!staffCheck.isStaff) {
+        const canonicalId = authRes.normUser?.id || authRes.userRow?.id;
+        if (canonicalId && !ownStudentIds.includes(String(canonicalId))) ownStudentIds.push(String(canonicalId));
+      }
       const subRowsRes = staffCheck.isStaff
         ? await serverSupabase.from('exam_submissions').select('*').order('created_at', { ascending: false }).limit(1000)
-        : await serverSupabase.from('exam_submissions').select('*').eq('student_id', user.id).order('created_at', { ascending: false });
+        : await serverSupabase.from('exam_submissions').select('*').in('student_id', ownStudentIds).order('created_at', { ascending: false });
       if (Array.isArray(subRowsRes.data)) {
         for (const r of subRowsRes.data) {
           const item = { ...(r.payload || {}), id: r.id, submissionId: r.payload?.submissionId || r.id };
@@ -2914,7 +3790,7 @@ export const onRequest = async (context) => {
       const storeList = Array.isArray(storeRes.data?.data) ? storeRes.data.data : [];
       for (const s of storeList) {
         if (!s) continue;
-        if (!staffCheck.isStaff && s.studentId !== user.id) continue;
+        if (!staffCheck.isStaff && !ownStudentIds.includes(String(s.studentId || ''))) continue;
         const sid = String(s.submissionId || s.id || '');
         if (sid && !map.has(sid)) map.set(sid, s);
       }
@@ -3744,33 +4620,41 @@ export const onRequest = async (context) => {
       return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية المعلمة أو الإدارة مطلوبة.' }), { status: 403, headers: corsHeaders });
     }
     try {
-      const orders = (await getStoreDoc('wallet_orders', [])) || [];
-      const coursesRes = await serverSupabase.from('courses').select('id, catalog_data');
+      const [orders, coursesRes, usersRes, subsRes, codesRes] = await Promise.all([
+        getStoreDoc('wallet_orders', []),
+        serverSupabase.from('courses').select('id, catalog_data'),
+        serverSupabase.from('platform_users').select('id, name, phone, role, enrolled_course_ids, profile_data, updated_at'),
+        serverSupabase.from('course_subscriptions').select('*').eq('status', 'active'),
+        serverSupabase.from('access_codes').select('*').eq('is_used', true),
+      ]);
       const courseById = new Map();
       if (Array.isArray(coursesRes.data)) {
         for (const c of coursesRes.data) {
           if (c?.id) courseById.set(String(c.id), c.catalog_data || c);
         }
       }
-      const usersRes = await serverSupabase.from('platform_users').select('id, name, phone, enrolled_course_ids, profile_data, updated_at');
       const userById = new Map();
       if (Array.isArray(usersRes.data)) {
         for (const u of usersRes.data) {
           if (u?.id) userById.set(String(u.id), u);
         }
       }
+      const toSafeIso = (val) => {
+        if (!val) return new Date().toISOString();
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+      };
       const transactions = [];
       const coveredKeys = new Set();
       for (const o of (Array.isArray(orders) ? orders : [])) {
-        const st = String(o.status || '').toLowerCase();
+        const st = String(o?.status || '').toLowerCase();
         if (st !== 'completed' && st !== 'approved' && st !== 'paid') continue;
         const cid = String(o.courseId || '');
         const sid = String(o.studentId || '');
         const userObj = userById.get(sid);
         const courseObj = courseById.get(cid);
-        const amount = Math.max(0, Number(o.finalAmount ?? o.amount ?? courseObj?.price ?? 0));
-        const key = `${sid}::${cid}`;
-        coveredKeys.add(key);
+        const amount = Math.max(0, Number(o.finalAmount ?? o.amount ?? courseObj?.price ?? 0) || 0);
+        if (sid && cid) coveredKeys.add(`${sid}::${cid}`);
         transactions.push({
           id: `wg_${o.id}`,
           studentId: sid,
@@ -3779,14 +4663,67 @@ export const onRequest = async (context) => {
           courseId: cid,
           courseTitle: o.courseTitle || courseObj?.title || 'كورس تعليمي',
           amount,
-          dateIso: o.approvedAt || o.createdAt || new Date().toISOString(),
+          dateIso: toSafeIso(o.approvedAt || o.createdAt),
           source: 'wallet_gateway',
           sourceLabel: 'فودافون كاش',
         });
       }
+      // Include active course_subscriptions not already represented in wallet_orders
+      if (!subsRes.error && Array.isArray(subsRes.data)) {
+        for (const s of subsRes.data) {
+          const cid = String(s.course_id || '');
+          const sid = String(s.student_id || '');
+          if (!cid || !sid || coveredKeys.has(`${sid}::${cid}`)) continue;
+          const userObj = userById.get(sid);
+          if (userObj && ['admin', 'teacher', 'assistant'].includes(String(userObj.role || ''))) continue;
+          coveredKeys.add(`${sid}::${cid}`);
+          const courseObj = courseById.get(cid);
+          const method = String(s.method || 'manual');
+          const amount = Math.max(0, Number(s.amount ?? courseObj?.price ?? 0) || 0);
+          const source = method === 'access_code' ? 'access_code' : method === 'wallet_balance' ? 'wallet_gateway' : 'manual_enrollment';
+          const sourceLabel = method === 'access_code' ? 'كود تفعيل كورس' : method === 'wallet_balance' ? 'رصيد المحفظة' : 'تفعيل مباشر / اشتراك مسجل';
+          transactions.push({
+            id: `sub_${s.id}`,
+            studentId: sid,
+            studentName: resolvePreferredPersonName(userObj?.name, userObj?.profile_data?.name, userObj) || 'طالب',
+            studentPhone: userObj?.phone || '',
+            courseId: cid,
+            courseTitle: courseObj?.title || 'كورس تعليمي',
+            amount,
+            dateIso: toSafeIso(s.created_at || s.updated_at),
+            source,
+            sourceLabel,
+          });
+        }
+      }
+      // Include used access_codes not already covered
+      if (!codesRes.error && Array.isArray(codesRes.data)) {
+        for (const c of codesRes.data) {
+          const cid = String(c.course_id || '');
+          const sid = String(c.used_by || c.payload?.usedByStudentId || '');
+          if (sid && cid && coveredKeys.has(`${sid}::${cid}`)) continue;
+          if (sid && cid) coveredKeys.add(`${sid}::${cid}`);
+          const userObj = sid ? userById.get(sid) : null;
+          const courseObj = courseById.get(cid);
+          const amount = Math.max(0, Number(c.payload?.price ?? courseObj?.price ?? 0) || 0);
+          transactions.push({
+            id: `ac_${c.code}`,
+            studentId: sid,
+            studentName: resolvePreferredPersonName(c.payload?.usedByStudentName, userObj?.name, userObj) || 'طالب بكود تفعيل',
+            studentPhone: userObj?.phone || '',
+            courseId: cid,
+            courseTitle: c.payload?.courseTitle || courseObj?.title || 'كورس تعليمي',
+            amount,
+            dateIso: toSafeIso(c.payload?.usedAt || c.updated_at),
+            source: 'access_code',
+            sourceLabel: 'كود تفعيل كورس',
+          });
+        }
+      }
       // Group by Saturday-Friday week
       const getWeekBounds = (iso) => {
-        const d = new Date(iso);
+        const parsed = new Date(iso);
+        const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
         const day = d.getDay();
         const diffToSat = (day + 1) % 7;
         const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diffToSat, 0, 0, 0, 0);
@@ -3795,27 +4732,44 @@ export const onRequest = async (context) => {
         const endKey = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
         return { weekKey: startKey, weekStart: startKey, weekEnd: endKey, sortTime: start.getTime() };
       };
+      transactions.sort((a, b) => Date.parse(b.dateIso) - Date.parse(a.dateIso));
       const weekMap = new Map();
       for (const tx of transactions) {
         const { weekKey, weekStart, weekEnd, sortTime } = getWeekBounds(tx.dateIso);
         if (!weekMap.has(weekKey)) {
-          weekMap.set(weekKey, { weekKey, weekStart, weekEnd, totalAmount: 0, totalOrders: 0, sortTime, transactions: [] });
+          weekMap.set(weekKey, {
+            weekKey,
+            weekStart,
+            weekEnd,
+            coursesSold: 0,
+            totalOrders: 0,
+            totalRevenue: 0,
+            totalAmount: 0,
+            sortTime,
+            transactions: [],
+          });
         }
         const w = weekMap.get(weekKey);
-        w.totalAmount += tx.amount;
+        w.totalAmount += Number(tx.amount) || 0;
+        w.totalRevenue += Number(tx.amount) || 0;
         w.totalOrders += 1;
+        w.coursesSold += 1;
         w.transactions.push(tx);
       }
       const weeks = Array.from(weekMap.values()).sort((a, b) => b.sortTime - a.sortTime);
-      const totalAllRevenue = transactions.reduce((sum, t) => sum + t.amount, 0);
+      const totalAllRevenue = transactions.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      const totalCoursesSold = transactions.length;
       return new Response(JSON.stringify({
         success: true,
-        summary: { totalRevenue: totalAllRevenue, totalOrders: transactions.length, totalWeeks: weeks.length },
+        totalCoursesSold,
+        totalRevenue: totalAllRevenue,
+        totalWeeks: weeks.length,
+        summary: { totalRevenue: totalAllRevenue, totalOrders: totalCoursesSold, totalWeeks: weeks.length },
         weeks,
         transactions,
       }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err.message || 'فشل حساب المبيعات.' }), { status: 500, headers: corsHeaders });
+      return new Response(JSON.stringify({ error: err?.message || 'فشل حساب المبيعات.' }), { status: 500, headers: corsHeaders });
     }
   }
 
@@ -4340,14 +5294,31 @@ export const onRequest = async (context) => {
   // 17. EXAMS SUBMIT, ESSAY GRADING & REVIEW SOLUTIONS
   // ==========================================
   const findExamDefinitionWorker = async (examId, courseId) => {
-    const loadExamFromCourseObj = (courseData, mediaKeys = {}) => {
+    const loadExamFromCourseObj = (courseData, mediaKeys = {}, fallbackCourseId = '') => {
       if (!courseData || typeof courseData !== 'object') return null;
       let found = null;
+      let foundLessonTitle = '';
+      if (Array.isArray(courseData.exams)) {
+        const m = courseData.exams.find((e) => e && String(e.id) === String(examId));
+        if (m) found = m;
+      }
       const lessons = Array.isArray(courseData.lessons) ? courseData.lessons : [];
-      for (const l of lessons) {
-        if (Array.isArray(l?.exams)) {
-          const m = l.exams.find((e) => e && String(e.id) === String(examId));
-          if (m) { found = m; break; }
+      if (!found) {
+        for (const l of lessons) {
+          if (Array.isArray(l?.exams)) {
+            const m = l.exams.find((e) => e && String(e.id) === String(examId));
+            if (m) { found = m; foundLessonTitle = l.title || ''; break; }
+          }
+          if (Array.isArray(l?.videos)) {
+            for (const v of l.videos) {
+              if (v?.quiz && String(v.quiz.id) === String(examId)) {
+                found = v.quiz;
+                foundLessonTitle = l.title || v.title || '';
+                break;
+              }
+            }
+            if (found) break;
+          }
         }
       }
       if (!found && courseData.finalExam && String(courseData.finalExam.id) === String(examId)) {
@@ -4356,6 +5327,10 @@ export const onRequest = async (context) => {
       if (!found) return null;
       return {
         ...found,
+        courseId: found.courseId || courseData.id || fallbackCourseId || '',
+        __courseTitle: courseData.title || '',
+        __coursePrice: Number(courseData.price || 0),
+        __lessonTitle: foundLessonTitle || found.lessonTitle || '',
         questions: (found.questions || []).map((q) => {
           const key = (q?.id && mediaKeys?.[q.id]) || {};
           return {
@@ -4374,7 +5349,7 @@ export const onRequest = async (context) => {
           serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle(),
           serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle(),
         ]);
-        const ex = loadExamFromCourseObj(cRes?.data?.catalog_data, mRes?.data?.media_payload?.questionKeys || {});
+        const ex = loadExamFromCourseObj(cRes?.data?.catalog_data, mRes?.data?.media_payload?.questionKeys || {}, courseId);
         if (ex) return ex;
       }
       const allCourses = await serverSupabase.from('courses').select('id, catalog_data');
@@ -4387,7 +5362,7 @@ export const onRequest = async (context) => {
       }
       if (Array.isArray(allCourses?.data)) {
         for (const c of allCourses.data) {
-          const ex = loadExamFromCourseObj(c?.catalog_data, mediaMap.get(String(c?.id)) || {});
+          const ex = loadExamFromCourseObj(c?.catalog_data, mediaMap.get(String(c?.id)) || {}, String(c?.id || ''));
           if (ex) return ex;
         }
       }
@@ -4401,10 +5376,190 @@ export const onRequest = async (context) => {
     return null;
   };
 
+  // 17a. Authoritative Exam Attempts Status (plus sanitized exam payload for hard-refresh resilience)
+  const examAttemptsMatch = path.match(/^\/api\/exams\/([^/]+)\/attempts$/);
+  if (examAttemptsMatch && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck } = authRes;
+    try {
+      const examId = decodeURIComponent(examAttemptsMatch[1]);
+      const courseIdParam = url.searchParams.get('courseId') || '';
+      const requestedStudentId = staffCheck.isStaff && url.searchParams.get('studentId') ? url.searchParams.get('studentId') : user.id;
+      const phone = extractPhoneFromAuthUser(user);
+
+      const studentRow = staffCheck.isStaff && requestedStudentId !== user.id
+        ? await findPlatformUserRow(serverSupabase, { id: requestedStudentId })
+        : (authRes.userRow || await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email, phone }));
+      const studentNorm = normalizePlatformUserRow(studentRow);
+      const canonicalStudentId = String(studentRow?.id || requestedStudentId || user.id);
+      const studentIdVariants = Array.from(new Set([canonicalStudentId, staffCheck.isStaff ? studentRow?.auth_uid : user.id].filter(Boolean).map(String)));
+
+      const [matchedExam, subsRes, grants] = await Promise.all([
+        findExamDefinitionWorker(examId, courseIdParam),
+        serverSupabase
+          .from('exam_submissions')
+          .select('*')
+          .in('student_id', studentIdVariants)
+          .eq('exam_id', examId)
+          .order('created_at', { ascending: true }),
+        getStudentExtraAttemptGrants(serverSupabase, {
+          studentId: canonicalStudentId,
+          authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
+          fallbackGrants: studentNorm?.examAttemptGrants || {},
+        }),
+      ]);
+
+      const submissions = (Array.isArray(subsRes?.data) ? subsRes.data : []).map((r, idx) => ({
+        ...(r.payload || {}),
+        id: r.id,
+        submissionId: r.payload?.submissionId || r.id,
+        attemptNumber: r.attempt_number || r.payload?.attemptNumber || idx + 1,
+        totalScore: r.payload?.totalScore ?? r.score ?? 0,
+        maxScore: r.payload?.maxScore ?? r.max_score ?? 100,
+        percentage: r.payload?.percentage ?? r.percentage ?? 0,
+        submittedAt: r.payload?.submittedAt || r.submitted_at || r.created_at,
+      }));
+      const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
+      const extraAttempts = Math.max(0, Number(grants?.[examId]) || 0);
+      const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
+      const attemptsUsed = submissions.length;
+      const remainingAttempts = Math.max(0, effectiveMaxAttempts - attemptsUsed);
+
+      let examPayload = null;
+      if (matchedExam) {
+        const isFree = Number(matchedExam.__coursePrice || 0) === 0 || !matchedExam.courseId;
+        let canViewExam = staffCheck.isStaff || isFree;
+        if (!canViewExam && matchedExam.courseId) {
+          const enrolled = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+            studentId: canonicalStudentId,
+            authUid: user.id,
+            rowEnrolled: studentNorm?.enrolledCourseIds || [],
+          });
+          canViewExam = enrolled.includes(String(matchedExam.courseId));
+        }
+        if (canViewExam) {
+          examPayload = staffCheck.isStaff ? matchedExam : sanitizeExamForStudent(matchedExam);
+        }
+      }
+
+      return new Response(JSON.stringify({
+        success: true,
+        examId,
+        studentId: canonicalStudentId,
+        courseId: matchedExam?.courseId || courseIdParam || '',
+        courseTitle: matchedExam?.__courseTitle || '',
+        lessonTitle: matchedExam?.__lessonTitle || '',
+        baseMaxAttempts,
+        extraAttempts,
+        effectiveMaxAttempts,
+        attemptsUsed,
+        remainingAttempts,
+        hasExhaustedAttempts: attemptsUsed >= effectiveMaxAttempts,
+        submissions,
+        latestSubmission: submissions.length > 0 ? submissions[submissions.length - 1] : null,
+        exam: examPayload,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل تحميل سجل محاولات الامتحان.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 17b. Admin / Teacher / Support: Grant Extra Exam Attempt (+1)
+  if (path === '/api/admin/exams/grant-attempt' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية الإدارة أو المعلم أو الدعم الفني مطلوبة.' }), { status: 403, headers: corsHeaders });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      const studentId = String(body?.studentId || '').trim();
+      const examId = String(body?.examId || '').trim();
+      const courseId = String(body?.courseId || '').trim();
+      const increment = Math.min(10, Math.max(1, Number(body?.increment) || 1));
+      if (!studentId || !examId) {
+        return new Response(JSON.stringify({ error: 'معرف الطالب ومعرف الامتحان مطلوبان.' }), { status: 400, headers: corsHeaders });
+      }
+      const staffDb = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token) || serverSupabase);
+      const studentRow = await findPlatformUserRow(staffDb, { id: studentId });
+      const canonicalStudentId = String(studentRow?.id || studentId);
+      const studentAuthUid = isValidUuid(studentRow?.auth_uid) ? studentRow.auth_uid : (isValidUuid(studentId) ? studentId : null);
+      const studentNorm = normalizePlatformUserRow(studentRow);
+      const existingGrants = await getStudentExtraAttemptGrants(staffDb, {
+        studentId: canonicalStudentId,
+        authUid: studentAuthUid,
+        fallbackGrants: studentNorm?.examAttemptGrants || {},
+      });
+      const nextExtra = (Number(existingGrants[examId]) || 0) + increment;
+      const nowIso = new Date().toISOString();
+
+      const grantRes = await staffDb.from('exam_attempt_grants').upsert({
+        id: makeDeterministicId('grant', canonicalStudentId, examId),
+        student_id: canonicalStudentId,
+        ...(studentAuthUid ? { auth_uid: studentAuthUid } : {}),
+        exam_id: examId,
+        course_id: courseId || null,
+        extra_attempts: nextExtra,
+        granted_by: authRes.user.id,
+        granted_by_name: authRes.normUser?.name || authRes.user.email || 'الإدارة',
+        updated_at: nowIso,
+      }, { onConflict: 'student_id,exam_id' });
+      if (grantRes.error && !/does not exist|relation/i.test(String(grantRes.error.message || ''))) {
+        return new Response(JSON.stringify({ success: false, error: grantRes.error.message }), { status: 500, headers: corsHeaders });
+      }
+
+      const updatedGrants = { ...existingGrants, [examId]: nextExtra };
+      if (studentRow && studentNorm) {
+        const dbRec = buildPlatformUserDbRecord({ ...studentNorm, examAttemptGrants: updatedGrants, updatedAt: nowIso }, studentRow, studentAuthUid);
+        await staffDb.from('platform_users').upsert(dbRec, { onConflict: 'id' });
+      }
+
+      const matchedExam = await findExamDefinitionWorker(examId, courseId);
+      const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
+
+      return new Response(JSON.stringify({
+        success: true,
+        studentId: canonicalStudentId,
+        examId,
+        extraAttempts: nextExtra,
+        baseMaxAttempts,
+        effectiveMaxAttempts: baseMaxAttempts + nextExtra,
+        grants: updatedGrants,
+        message: 'تم منح الطالب محاولة إضافية (أخيرة) بنجاح.',
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل منح المحاولة الإضافية.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 17c. Admin / Staff: Read Student Exam Attempt Grants
+  if (path === '/api/admin/exams/grants' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const studentId = String(url.searchParams.get('studentId') || '').trim();
+    if (!studentId) {
+      return new Response(JSON.stringify({ success: true, grants: {} }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    const staffDb = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authRes.token) || serverSupabase);
+    const studentRow = await findPlatformUserRow(staffDb, { id: studentId });
+    const grants = await getStudentExtraAttemptGrants(staffDb, {
+      studentId: String(studentRow?.id || studentId),
+      authUid: studentRow?.auth_uid || null,
+      fallbackGrants: studentRow?.profile_data?.examAttemptGrants || {},
+    });
+    return new Response(JSON.stringify({ success: true, grants }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
   if (path === '/api/exams/submit' && request.method === 'POST') {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
-    const { user, staff: staffCheck, normUser } = authRes;
+    const { user, staff: staffCheck, normUser, userRow } = authRes;
     const body = await request.json().catch(() => ({}));
     const {
       examId,
@@ -4426,53 +5581,76 @@ export const onRequest = async (context) => {
       essayAnswerImages,
       essayAnswerAudio,
       essayAnswerTranscripts,
-      attemptNumber,
-      priorAttemptsCount,
-      maxAttempts,
       durationTakenSeconds,
       passingPercentage,
     } = body || {};
 
-    const studentUid = bodyStudentId || user.id;
-    if (!staffCheck.isStaff && studentUid !== user.id) {
+    if (!examId) {
+      return new Response(JSON.stringify({ error: 'بيانات تسليم الامتحان غير مكتملة.' }), { status: 400, headers: corsHeaders });
+    }
+
+    // Resolve caller's canonical platform_users record so students whose id !== auth_uid are not rejected
+    const phone = extractPhoneFromAuthUser(user);
+    const studentRow = staffCheck.isStaff && bodyStudentId && bodyStudentId !== user.id
+      ? await findPlatformUserRow(serverSupabase, { id: bodyStudentId, phone: bodyStudentPhone })
+      : (userRow || await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email, phone: phone || bodyStudentPhone }));
+    const resolvedStudentNorm = normalizePlatformUserRow(studentRow) || normUser;
+    const canonicalStudentId = String(studentRow?.id || resolvedStudentNorm?.id || user.id);
+
+    if (!staffCheck.isStaff && bodyStudentId && String(bodyStudentId) !== user.id && String(bodyStudentId) !== canonicalStudentId) {
       return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تسليم امتحان نيابةً عن طالب آخر.' }), {
         status: 403,
         headers: corsHeaders,
       });
     }
-    if (!examId) {
-      return new Response(JSON.stringify({ error: 'بيانات تسليم الامتحان غير مكتملة.' }), { status: 400, headers: corsHeaders });
-    }
+    const studentUid = staffCheck.isStaff && bodyStudentId ? String(bodyStudentId) : canonicalStudentId;
 
-    const effectiveMaxAttempts = Math.max(1, Number(maxAttempts) || 3);
-    const prevSubsRes = await serverSupabase
-      .from('exam_submissions')
-      .select('id, payload')
-      .eq('student_id', studentUid)
-      .eq('exam_id', examId);
-    const priorSubs = Array.isArray(prevSubsRes?.data) ? prevSubsRes.data : [];
-    const totalPriorAttempts = Math.max(priorSubs.length, Math.max(0, Number(priorAttemptsCount) || 0));
-    if (totalPriorAttempts >= effectiveMaxAttempts && priorSubs.length > 0) {
-      const lastSub = priorSubs[priorSubs.length - 1]?.payload || {};
-      return new Response(JSON.stringify({
-        success: true,
-        alreadySubmitted: true,
-        submission: lastSub,
-        totalScore: lastSub?.totalScore ?? lastSub?.score ?? 0,
-        maxScore: lastSub?.maxScore ?? 100,
-        percentage: lastSub?.percentage ?? 0,
-        attemptNumber: totalPriorAttempts,
-        maxAttempts: effectiveMaxAttempts,
-        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
-      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
-    }
-
+    // Load authoritative exam definition FIRST (never trust client maxAttempts or answers)
     const matchedExam = await findExamDefinitionWorker(examId, courseId);
     if (!matchedExam || !Array.isArray(matchedExam.questions) || matchedExam.questions.length === 0) {
       return new Response(JSON.stringify({ error: 'تعذر العثور على نموذج الامتحان المعتمد على الخادم للتصحيح.' }), {
         status: 404,
         headers: corsHeaders,
       });
+    }
+
+    const baseMaxAttempts = Math.max(1, Number(matchedExam.maxAttempts) || 1);
+    const grants = await getStudentExtraAttemptGrants(serverSupabase, {
+      studentId: studentUid,
+      authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
+      fallbackGrants: resolvedStudentNorm?.examAttemptGrants || {},
+    });
+    const extraAttempts = Math.max(0, Number(grants?.[examId]) || 0);
+    const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
+
+    const studentIdVariants = Array.from(new Set([studentUid, staffCheck.isStaff ? studentRow?.auth_uid : user.id].filter(Boolean).map(String)));
+    const prevSubsRes = await serverSupabase
+      .from('exam_submissions')
+      .select('id, payload, created_at')
+      .in('student_id', studentIdVariants)
+      .eq('exam_id', examId)
+      .order('created_at', { ascending: true });
+    const priorSubs = Array.isArray(prevSubsRes?.data) ? prevSubsRes.data : [];
+    const totalPriorAttempts = priorSubs.length;
+    if (!staffCheck.isStaff && totalPriorAttempts >= effectiveMaxAttempts) {
+      const lastSub = priorSubs[priorSubs.length - 1]?.payload || {};
+      return new Response(JSON.stringify({
+        success: true,
+        alreadySubmitted: true,
+        attemptsExhausted: true,
+        submission: lastSub,
+        totalScore: lastSub?.totalScore ?? lastSub?.score ?? 0,
+        maxScore: lastSub?.maxScore ?? 100,
+        percentage: lastSub?.percentage ?? 0,
+        attemptNumber: totalPriorAttempts,
+        attemptsUsed: totalPriorAttempts,
+        baseMaxAttempts,
+        extraAttempts,
+        effectiveMaxAttempts,
+        maxAttempts: effectiveMaxAttempts,
+        remainingAttempts: 0,
+        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
 
     const questionSolutions = {};
@@ -4524,24 +5702,25 @@ export const onRequest = async (context) => {
     const nowFormatted = submittedAtFormatted || new Date().toLocaleString('ar-EG');
 
     const resolvedStudentName = resolvePreferredPersonName(
+      resolvedStudentNorm?.name,
       normUser?.name,
       bodyStudentName,
-      user.user_metadata?.name
-    ) || 'طالب المنصة';
+      user.user_metadata
+    ) || 'طالب مسجل';
 
     const submissionData = {
       id: submissionId,
       submissionId,
       examId,
-      courseId: courseId || '',
-      courseTitle: courseTitle || 'كورس تعليمي',
-      lessonTitle: lessonTitle || 'درس امتحاني',
+      courseId: courseId || matchedExam.courseId || '',
+      courseTitle: courseTitle || matchedExam.__courseTitle || 'كورس تعليمي',
+      lessonTitle: lessonTitle || matchedExam.__lessonTitle || 'درس امتحاني',
       examTitle: examTitle || matchedExam.title || 'اختبار منصة المتفلسفة',
       studentId: studentUid,
       studentName: resolvedStudentName,
-      studentPhone: normUser?.phone || bodyStudentPhone || '',
-      parentPhone: normUser?.parentPhone || bodyParentPhone || '',
-      studentSchoolYear: normUser?.schoolYear || bodyStudentSchoolYear || 'الصف الأول الثانوي',
+      studentPhone: resolvedStudentNorm?.phone || normUser?.phone || bodyStudentPhone || '',
+      parentPhone: resolvedStudentNorm?.parentPhone || normUser?.parentPhone || bodyParentPhone || '',
+      studentSchoolYear: resolvedStudentNorm?.schoolYear || normUser?.schoolYear || bodyStudentSchoolYear || 'الصف الأول الثانوي',
       mcqAnswers: mcqAnswers || {},
       essayAnswers: essayAnswers || {},
       essayAnswerImages: essayAnswerImages || {},
@@ -4550,8 +5729,10 @@ export const onRequest = async (context) => {
       essayGrades: {},
       status: submissionStatus,
       passingPercentage: effectivePassingPct,
-      attemptNumber: attemptNumber || currentAttemptIndex,
+      attemptNumber: currentAttemptIndex,
       maxAttempts: effectiveMaxAttempts,
+      baseMaxAttempts,
+      extraAttempts,
       mcqScore,
       totalPossibleMcq,
       essayScore: 0,
@@ -4560,7 +5741,7 @@ export const onRequest = async (context) => {
       maxScore: finalMaxScore,
       score: finalTotalScore,
       percentage: finalPercentage,
-      durationMinutes: Number(durationMinutes) || 30,
+      durationMinutes: Number(durationMinutes) || Number(matchedExam.durationMinutes) || 30,
       durationTakenSeconds: durationTakenSeconds || 0,
       durationTakenFormatted: durationTakenFormatted || '',
       startedAt: startedAt || nowFormatted,
@@ -4569,22 +5750,38 @@ export const onRequest = async (context) => {
       passed: isPassed,
     };
 
-    await serverSupabase.from('exam_submissions').upsert({
+    const fullSubRow = {
       id: submissionId,
       student_id: String(studentUid),
-      course_id: courseId || null,
+      course_id: courseId || matchedExam.courseId || null,
       exam_id: examId,
+      attempt_number: currentAttemptIndex,
+      score: finalTotalScore,
+      max_score: finalMaxScore,
+      percentage: finalPercentage,
+      passed: isPassed,
+      submitted_at: new Date().toISOString(),
       payload: submissionData,
-    }, { onConflict: 'id' });
+    };
+    const subSaveRes = await serverSupabase.from('exam_submissions').upsert(fullSubRow, { onConflict: 'id' });
+    if (subSaveRes.error && /column .* does not exist/i.test(String(subSaveRes.error.message || ''))) {
+      await serverSupabase.from('exam_submissions').upsert({
+        id: submissionId,
+        student_id: String(studentUid),
+        course_id: courseId || matchedExam.courseId || null,
+        exam_id: examId,
+        payload: submissionData,
+      }, { onConflict: 'id' });
+    }
 
     try {
-      const studentRow = await findPlatformUserRow(serverSupabase, {
+      const targetUserRow = studentRow || await findPlatformUserRow(serverSupabase, {
         id: studentUid,
-        authUid: user.id,
-        phone: resolvedStudentName ? (normUser?.phone || bodyStudentPhone) : bodyStudentPhone,
+        authUid: staffCheck.isStaff ? undefined : user.id,
+        phone: resolvedStudentNorm?.phone || bodyStudentPhone,
       });
-      if (studentRow) {
-        const norm = normalizePlatformUserRow(studentRow);
+      if (targetUserRow) {
+        const norm = normalizePlatformUserRow(targetUserRow);
         const prevRes = norm.examResults?.[examId];
         norm.examResults = {
           ...(norm.examResults || {}),
@@ -4594,7 +5791,9 @@ export const onRequest = async (context) => {
             percentage: finalPercentage,
             passed: submissionStatus === 'under_review' ? false : prevRes?.passed ? true : isPassed,
             status: submissionStatus,
-            attemptsCount: (Number(prevRes?.attemptsCount) || 0) + 1,
+            attemptsCount: currentAttemptIndex,
+            extraAttempts,
+            effectiveMaxAttempts,
             completedAt: nowFormatted,
             startedAt: startedAt || prevRes?.startedAt || nowFormatted,
             submittedAt: nowFormatted,
@@ -4602,7 +5801,7 @@ export const onRequest = async (context) => {
             durationTakenFormatted: durationTakenFormatted || prevRes?.durationTakenFormatted || '',
           },
         };
-        const dbRec = buildPlatformUserDbRecord(norm, studentRow, studentRow.auth_uid || user.id);
+        const dbRec = buildPlatformUserDbRecord(norm, targetUserRow, targetUserRow.auth_uid || (staffCheck.isStaff ? null : user.id));
         await serverSupabase.from('platform_users').upsert(dbRec, { onConflict: 'id' });
       }
     } catch {}
@@ -4616,7 +5815,12 @@ export const onRequest = async (context) => {
       percentage: finalPercentage,
       passed: isPassed,
       attemptNumber: currentAttemptIndex,
+      attemptsUsed: currentAttemptIndex,
+      baseMaxAttempts,
+      extraAttempts,
+      effectiveMaxAttempts,
       maxAttempts: effectiveMaxAttempts,
+      remainingAttempts: Math.max(0, effectiveMaxAttempts - currentAttemptIndex),
       message: 'تم تسليم ورقة الإجابة وتصحيحها واعتماد النتيجة بنجاح في سجل الطالب.',
     }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
   }

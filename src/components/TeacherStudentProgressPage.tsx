@@ -12,10 +12,12 @@ import {
   MessageCircle,
   FileCheck,
   Star,
-  Users
+  Users,
+  RotateCw
 } from 'lucide-react';
 import { Course, User, AppView, StudentExamSubmission } from '../types';
 import { getSavedSubmissions, fetchAndMergeSubmissions } from '../data/initialData';
+import { getClientAuthHeaders } from '../utils/authToken';
 
 interface TeacherStudentProgressPageProps {
   currentTeacher: User;
@@ -51,6 +53,44 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
   const [levelFilter, setLevelFilter] = useState<'all' | 'excellent' | 'very_good' | 'average' | 'needs_attention'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
+  const [grantingKey, setGrantingKey] = useState<string | null>(null);
+  const [extraGrantsMap, setExtraGrantsMap] = useState<Record<string, number>>({});
+  const [grantNotice, setGrantNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleGrantExtraAttempt = async (
+    student: User,
+    examId: string,
+    courseId: string,
+    examTitle: string
+  ) => {
+    const key = `${student.id}:${examId}`;
+    setGrantingKey(key);
+    setGrantNotice(null);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/admin/exams/grant-attempt', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ studentId: student.id, examId, courseId, increment: 1 }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setGrantNotice({ type: 'error', text: data?.error || 'تعذر منح محاولة إضافية للطالب.' });
+        return;
+      }
+      const nextExtra = Number(data.extraAttempts ?? ((extraGrantsMap[key] || 0) + 1));
+      setExtraGrantsMap((prev) => ({ ...prev, [key]: nextExtra }));
+      setGrantNotice({
+        type: 'success',
+        text: `تم منح الطالب (${student.name}) محاولة إضافية (أخيرة) في امتحان "${examTitle}" بنجاح ✅`,
+      });
+    } catch {
+      setGrantNotice({ type: 'error', text: 'تعذر الاتصال بالخادم لمنح المحاولة الإضافية.' });
+    } finally {
+      setGrantingKey(null);
+    }
+  };
 
   useEffect(() => {
     fetchAndMergeSubmissions().then(setSubmissions).catch(() => {});
@@ -100,6 +140,8 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
 
       // Exam results in teacher's courses
       const relevantExamsMap = new Map<string, {
+        examId: string;
+        courseId?: string;
         examTitle: string;
         score: number;
         maxScore: number;
@@ -126,6 +168,8 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
           if (student.examResults?.[exam.id]) {
             const res = student.examResults[exam.id];
             relevantExamsMap.set(exam.id, {
+              examId: exam.id,
+              courseId: course.id,
               examTitle: exam.title,
               score: res.score,
               maxScore: res.maxScore,
@@ -141,6 +185,8 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
             if (student.examResults?.[exam.id]) {
               const res = student.examResults[exam.id];
               relevantExamsMap.set(exam.id, {
+                examId: exam.id,
+                courseId: course.id,
                 examTitle: exam.title,
                 score: res.score,
                 maxScore: res.maxScore,
@@ -155,6 +201,8 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
             if (vid.quiz && student.examResults?.[vid.quiz.id]) {
               const res = student.examResults[vid.quiz.id];
               relevantExamsMap.set(vid.quiz.id, {
+                examId: vid.quiz.id,
+                courseId: course.id,
                 examTitle: vid.quiz.title || `كويز فيديو: ${vid.title}`,
                 score: res.score,
                 maxScore: res.maxScore,
@@ -179,6 +227,8 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
         const existing = relevantExamsMap.get(sub.examId);
         if (!existing || subScore > existing.score) {
           relevantExamsMap.set(sub.examId, {
+            examId: sub.examId,
+            courseId: existing?.courseId || sub.courseId || '',
             examTitle: existing?.examTitle || sub.examTitle || 'امتحان إلكتروني',
             score: subScore,
             maxScore: subMax,
@@ -292,6 +342,21 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
           <span>قائمة وأسماء الطلاب المشتركين</span>
         </button>
       </div>
+
+      {grantNotice && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs font-black flex items-center justify-between gap-2 ${
+            grantNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span>{grantNotice.text}</span>
+          <button type="button" onClick={() => setGrantNotice(null)} className="px-2 py-0.5 rounded-lg bg-white/70 cursor-pointer">
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Header Banner */}
       <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -543,6 +608,37 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                               الوقت المستغرق: <b className="text-amber-700 dark:text-amber-400">{ex.durationTakenFormatted || 'أقل من دقيقة'}</b>
                             </span>
                           </div>
+                          {ex.examId && (
+                            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                              {(() => {
+                                const gKey = `${student.id}:${ex.examId}`;
+                                const extraCount = Math.max(
+                                  0,
+                                  Number(extraGrantsMap[gKey] ?? student.examAttemptGrants?.[ex.examId] ?? 0) || 0
+                                );
+                                return (
+                                  <>
+                                    {extraCount > 0 ? (
+                                      <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                        +{extraCount} إضافية
+                                      </span>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={grantingKey === gKey}
+                                      onClick={() => handleGrantExtraAttempt(student, ex.examId, ex.courseId || '', ex.examTitle)}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-black text-[10px] flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <RotateCw className={`w-3 h-3 ${grantingKey === gKey ? 'animate-spin' : ''}`} />
+                                      <span>{grantingKey === gKey ? 'جاري المنح...' : 'منح محاولة إضافية (أخيرة) للطالب'}</span>
+                                    </button>
+                                  </>
+                                );
+                              })()}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
