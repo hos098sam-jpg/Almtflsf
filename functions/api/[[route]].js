@@ -409,8 +409,8 @@ async function revokeCourseSubscription(dbClient, { studentRow, courseId, authUi
   return { ok: true, enrolledCourseIds: nextEnrolled, updatedUser: dbRecord.profile_data };
 }
 
-async function getStudentExtraAttemptGrants(dbClient, { studentId, authUid, fallbackGrants = {} }) {
-  const grants = { ...(fallbackGrants && typeof fallbackGrants === 'object' ? fallbackGrants : {}) };
+async function getStudentExtraAttemptGrants(dbClient, { studentId, authUid, strict = false }) {
+  const grants = {};
   const orParts = [];
   const cleanId = String(studentId || '').trim().replace(/["\\]/g, '');
   const cleanAuth = String(authUid || '').trim().replace(/["\\]/g, '');
@@ -423,16 +423,20 @@ async function getStudentExtraAttemptGrants(dbClient, { studentId, authUid, fall
     if (cleanAuth !== cleanId) orParts.push(`student_id.eq."${cleanAuth}"`);
   }
   if (orParts.length === 0) return grants;
-  try {
-    const res = await dbClient.from('exam_attempt_grants').select('exam_id, extra_attempts').or(orParts.join(','));
-    if (!res.error && Array.isArray(res.data)) {
-      for (const r of res.data) {
-        const eid = String(r?.exam_id || '').trim();
-        const extra = Math.max(0, Number(r?.extra_attempts) || 0);
-        if (eid) grants[eid] = Math.max(Number(grants[eid]) || 0, extra);
-      }
+  const res = await dbClient.from('exam_attempt_grants').select('exam_id, extra_attempts').or(orParts.join(','));
+  if (res.error) {
+    if (strict) {
+      throw new Error(res.error.message || 'تعذر قراءة جدول المحاولات الإضافية.');
     }
-  } catch {}
+    return grants;
+  }
+  if (Array.isArray(res.data)) {
+    for (const r of res.data) {
+      const eid = String(r?.exam_id || '').trim();
+      const extra = Math.max(0, Number(r?.extra_attempts) || 0);
+      if (eid) grants[eid] = Math.max(Number(grants[eid]) || 0, extra);
+    }
+  }
   return grants;
 }
 
@@ -5406,9 +5410,15 @@ export const onRequest = async (context) => {
         getStudentExtraAttemptGrants(serverSupabase, {
           studentId: canonicalStudentId,
           authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
-          fallbackGrants: studentNorm?.examAttemptGrants || {},
         }),
       ]);
+
+      if (subsRes?.error) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'تعذر التحقق من سجل محاولات الامتحان. يرجى المحاولة مرة أخرى.' }),
+          { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+        );
+      }
 
       const submissions = (Array.isArray(subsRes?.data) ? subsRes.data : []).map((r, idx) => ({
         ...(r.payload || {}),
@@ -5423,8 +5433,10 @@ export const onRequest = async (context) => {
       const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
       const extraAttempts = Math.max(0, Number(grants?.[examId]) || 0);
       const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
-      const attemptsUsed = submissions.length;
+      const savedProfileCount = Math.max(0, Number(studentNorm?.examResults?.[examId]?.attemptsCount) || 0);
+      const attemptsUsed = Math.max(submissions.length, savedProfileCount);
       const remainingAttempts = Math.max(0, effectiveMaxAttempts - attemptsUsed);
+      const hasExhaustedAttempts = !staffCheck.isStaff && attemptsUsed >= effectiveMaxAttempts;
 
       let examPayload = null;
       if (matchedExam) {
@@ -5439,7 +5451,11 @@ export const onRequest = async (context) => {
           canViewExam = enrolled.includes(String(matchedExam.courseId));
         }
         if (canViewExam) {
-          examPayload = staffCheck.isStaff ? matchedExam : sanitizeExamForStudent(matchedExam);
+          examPayload = staffCheck.isStaff
+            ? matchedExam
+            : hasExhaustedAttempts
+            ? { ...sanitizeExamForStudent(matchedExam), questions: [] }
+            : sanitizeExamForStudent(matchedExam);
         }
       }
 
@@ -5455,7 +5471,7 @@ export const onRequest = async (context) => {
         effectiveMaxAttempts,
         attemptsUsed,
         remainingAttempts,
-        hasExhaustedAttempts: attemptsUsed >= effectiveMaxAttempts,
+        hasExhaustedAttempts,
         submissions,
         latestSubmission: submissions.length > 0 ? submissions[submissions.length - 1] : null,
         exam: examPayload,
@@ -5477,7 +5493,7 @@ export const onRequest = async (context) => {
       const studentId = String(body?.studentId || '').trim();
       const examId = String(body?.examId || '').trim();
       const courseId = String(body?.courseId || '').trim();
-      const increment = Math.min(10, Math.max(1, Number(body?.increment) || 1));
+      const increment = 1;
       if (!studentId || !examId) {
         return new Response(JSON.stringify({ error: 'معرف الطالب ومعرف الامتحان مطلوبان.' }), { status: 400, headers: corsHeaders });
       }
@@ -5489,7 +5505,7 @@ export const onRequest = async (context) => {
       const existingGrants = await getStudentExtraAttemptGrants(staffDb, {
         studentId: canonicalStudentId,
         authUid: studentAuthUid,
-        fallbackGrants: studentNorm?.examAttemptGrants || {},
+        strict: true,
       });
       const nextExtra = (Number(existingGrants[examId]) || 0) + increment;
       const nowIso = new Date().toISOString();
@@ -5505,8 +5521,11 @@ export const onRequest = async (context) => {
         granted_by_name: authRes.normUser?.name || authRes.user.email || 'الإدارة',
         updated_at: nowIso,
       }, { onConflict: 'student_id,exam_id' });
-      if (grantRes.error && !/does not exist|relation/i.test(String(grantRes.error.message || ''))) {
-        return new Response(JSON.stringify({ success: false, error: grantRes.error.message }), { status: 500, headers: corsHeaders });
+      if (grantRes.error) {
+        const msg = /does not exist|relation/i.test(String(grantRes.error.message || ''))
+          ? 'جدول exam_attempt_grants غير موجود في Supabase. يرجى تشغيل كود SQL Editor أولاً.'
+          : (grantRes.error.message || 'تعذر حفظ المحاولة الإضافية في قاعدة البيانات.');
+        return new Response(JSON.stringify({ success: false, error: msg }), { status: 500, headers: corsHeaders });
       }
 
       const updatedGrants = { ...existingGrants, [examId]: nextExtra };
@@ -5618,7 +5637,6 @@ export const onRequest = async (context) => {
     const grants = await getStudentExtraAttemptGrants(serverSupabase, {
       studentId: studentUid,
       authUid: studentRow?.auth_uid || (staffCheck.isStaff ? null : user.id),
-      fallbackGrants: resolvedStudentNorm?.examAttemptGrants || {},
     });
     const extraAttempts = Math.max(0, Number(grants?.[examId]) || 0);
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
@@ -5630,10 +5648,36 @@ export const onRequest = async (context) => {
       .in('student_id', studentIdVariants)
       .eq('exam_id', examId)
       .order('created_at', { ascending: true });
+    if (prevSubsRes?.error) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'تعذر التحقق من سجل محاولاتك السابقة. يرجى إعادة المحاولة.' }),
+        { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
     const priorSubs = Array.isArray(prevSubsRes?.data) ? prevSubsRes.data : [];
-    const totalPriorAttempts = priorSubs.length;
+    const savedProfileCount = Math.max(0, Number(resolvedStudentNorm?.examResults?.[examId]?.attemptsCount) || 0);
+    const totalPriorAttempts = Math.max(priorSubs.length, savedProfileCount);
     if (!staffCheck.isStaff && totalPriorAttempts >= effectiveMaxAttempts) {
-      const lastSub = priorSubs[priorSubs.length - 1]?.payload || {};
+      const profilePrev = resolvedStudentNorm?.examResults?.[examId];
+      const lastSub = priorSubs.length > 0
+        ? (priorSubs[priorSubs.length - 1]?.payload || {})
+        : profilePrev
+        ? {
+            submissionId: `profile_${examId}_${totalPriorAttempts}`,
+            examId,
+            studentId: studentUid,
+            totalScore: profilePrev.score ?? 0,
+            maxScore: profilePrev.maxScore ?? 100,
+            percentage: profilePrev.percentage ?? 0,
+            passed: Boolean(profilePrev.passed),
+            status: profilePrev.status || 'graded',
+            attemptNumber: totalPriorAttempts,
+            submittedAt: profilePrev.submittedAt || profilePrev.completedAt || '',
+            durationTakenFormatted: profilePrev.durationTakenFormatted || '',
+            durationTakenSeconds: profilePrev.durationTakenSeconds || 0,
+            isSubmitted: true,
+          }
+        : {};
       return new Response(JSON.stringify({
         success: true,
         alreadySubmitted: true,
@@ -5649,7 +5693,7 @@ export const onRequest = async (context) => {
         effectiveMaxAttempts,
         maxAttempts: effectiveMaxAttempts,
         remainingAttempts: 0,
-        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
+        message: 'لقد استنفدت جميع محاولاتك المتاحة لهذا الامتحان.',
       }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
 
@@ -5763,15 +5807,21 @@ export const onRequest = async (context) => {
       submitted_at: new Date().toISOString(),
       payload: submissionData,
     };
-    const subSaveRes = await serverSupabase.from('exam_submissions').upsert(fullSubRow, { onConflict: 'id' });
+    let subSaveRes = await serverSupabase.from('exam_submissions').upsert(fullSubRow, { onConflict: 'id' });
     if (subSaveRes.error && /column .* does not exist/i.test(String(subSaveRes.error.message || ''))) {
-      await serverSupabase.from('exam_submissions').upsert({
+      subSaveRes = await serverSupabase.from('exam_submissions').upsert({
         id: submissionId,
         student_id: String(studentUid),
         course_id: courseId || matchedExam.courseId || null,
         exam_id: examId,
         payload: submissionData,
       }, { onConflict: 'id' });
+    }
+    if (subSaveRes?.error) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'تعذر حفظ محاولة الامتحان في قاعدة البيانات. يرجى إعادة المحاولة.' }),
+        { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
     }
 
     try {

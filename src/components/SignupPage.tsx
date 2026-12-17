@@ -46,13 +46,10 @@ export const SignupPage: React.FC<SignupPageProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Step 1: Personal Info
-  const [firstName, setFirstName] = useState('');
-  const [secondName, setSecondName] = useState('');
-  const [thirdName, setThirdName] = useState('');
-  const [lastName, setLastName] = useState('');
+  const [fullNameInput, setFullNameInput] = useState('');
   const [phone, setPhone] = useState('');
-  const [schoolYear, setSchoolYear] = useState('الصف الأول الثانوي');
-  const [division, setDivision] = useState('عام');
+  const schoolYear = 'الصف الأول الثانوي';
+  const division = 'عام';
 
   // Step 2: Parent & School Info
   const [fatherPhone, setFatherPhone] = useState('');
@@ -75,13 +72,18 @@ export const SignupPage: React.FC<SignupPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Full name combined
-  const fullName = `${firstName.trim()} ${secondName.trim()} ${thirdName.trim()} ${lastName.trim()}`.trim();
+  // Full name normalized and split into parts for downstream compatibility
+  const fullName = fullNameInput.trim().replace(/\s+/g, ' ');
+  const nameParts = fullName ? fullName.split(' ') : [];
+  const firstName = nameParts[0] || '';
+  const secondName = nameParts[1] || '';
+  const thirdName = nameParts[2] || '';
+  const lastName = nameParts.slice(3).join(' ');
 
   // Validate Step 1
   const handleNextStep1 = () => {
     setError(null);
-    if (!firstName.trim() || !secondName.trim() || !thirdName.trim() || !lastName.trim()) {
+    if (nameParts.length < 4) {
       setError('يرجى إدخال الاسم الرباعي بالكامل لضمان توثيق الحساب والشهادات.');
       return;
     }
@@ -400,34 +402,14 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                     <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
                       الاسم الرباعي للطالب بالكامل (باللغة العربية) *
                     </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div className="relative">
+                      <UserIcon className="w-4 h-4 top-2.5 right-3 absolute text-[#1769D2] pointer-events-none" />
                       <input
                         type="text"
-                        value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="الاسم الأول"
-                        className="p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
-                      />
-                      <input
-                        type="text"
-                        value={secondName}
-                        onChange={(e) => setSecondName(e.target.value)}
-                        placeholder="اسم الأب"
-                        className="p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
-                      />
-                      <input
-                        type="text"
-                        value={thirdName}
-                        onChange={(e) => setThirdName(e.target.value)}
-                        placeholder="اسم الجد"
-                        className="p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
-                      />
-                      <input
-                        type="text"
-                        value={lastName}
-                        onChange={(e) => setLastName(e.target.value)}
-                        placeholder="اللقب / العائلة"
-                        className="p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
+                        value={fullNameInput}
+                        onChange={(e) => setFullNameInput(e.target.value)}
+                        placeholder="مثال: أحمد محمد محمود علي"
+                        className="w-full pr-9 pl-3 py-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
                       />
                     </div>
                   </div>
@@ -448,38 +430,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        السنة الدراسية
-                      </label>
-                      <select
-                        value={schoolYear}
-                        onChange={(e) => {
-                          setSchoolYear(e.target.value);
-                          setDivision('عام');
-                        }}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
-                      >
-                        <option value="الصف الأول الثانوي">الصف الأول الثانوي</option>
-                      </select>
-                    </div>
 
-                    <div className="space-y-1 animate-fadeIn">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        الشعبة (الصف الأول الثانوي)
-                      </label>
-                      <select
-                        value={division}
-                        onChange={(e) => setDivision(e.target.value)}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
-                      >
-                        <option value="بكالوريا">بكالوريا</option>
-                        <option value="عام">عام</option>
-                        <option value="أزهر">أزهر</option>
-                      </select>
-                    </div>
-                  </div>
 
                   <div className="pt-1">
                     <button

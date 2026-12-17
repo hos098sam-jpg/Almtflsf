@@ -10242,7 +10242,27 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
     }
 
     const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
-    const extraAttempts = Math.max(0, Number(matchedDiskUser?.examAttemptGrants?.[examId]) || 0);
+    const { url: submitSbUrl, key: submitSbKey } = getSupabaseServerConfig();
+    let extraAttempts = 0;
+    if (submitSbUrl && submitSbKey) {
+      try {
+        const cleanIds = Array.from(new Set([studentUid, tokenUser.uid, matchedDiskUser?.id].filter(Boolean).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean)));
+        if (cleanIds.length > 0) {
+          const gRes = await fetch(
+            `${submitSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanIds.map(encodeURIComponent).join(",")})`,
+            { headers: buildSupabaseRestHeaders(submitSbKey) }
+          );
+          if (gRes.ok) {
+            const rows = await gRes.json().catch(() => []);
+            if (Array.isArray(rows)) {
+              for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+            }
+          }
+        }
+      } catch {}
+    } else {
+      extraAttempts = Math.max(0, Number(matchedDiskUser?.examAttemptGrants?.[examId]) || 0);
+    }
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
 
     // Count existing attempts across disk & in-memory submissions
@@ -10255,7 +10275,8 @@ app.post("/api/exams/submit", verifyCloudAuthToken, async (req: AuthenticatedReq
       if (sid) seenSubIds.add(sid);
       priorSubsList.push(sub);
     }
-    const totalPriorAttempts = priorSubsList.length;
+    const savedProfileCount = Math.max(0, Number(matchedDiskUser?.examResults?.[examId]?.attemptsCount) || 0);
+    const totalPriorAttempts = Math.max(priorSubsList.length, savedProfileCount);
     if (!isStaffUser(tokenUser) && totalPriorAttempts >= effectiveMaxAttempts) {
       const priorSub = priorSubsList[priorSubsList.length - 1] || {};
       return res.json({
@@ -10476,16 +10497,40 @@ app.get("/api/exams/:examId/attempts", verifyCloudAuthToken, async (req: Authent
     submissions.sort((a, b) => (Number(a.attemptNumber) || 0) - (Number(b.attemptNumber) || 0));
 
     const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
-    const extraAttempts = Math.max(0, Number(matchedUser?.examAttemptGrants?.[examId]) || 0);
+    const { url: attSbUrl, key: attSbKey } = getSupabaseServerConfig();
+    let extraAttempts = 0;
+    if (attSbUrl && attSbKey) {
+      try {
+        const cleanIds = Array.from(idSet).map((v) => String(v).replace(/["\\(),]/g, "")).filter(Boolean);
+        if (cleanIds.length > 0) {
+          const gRes = await fetch(
+            `${attSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(examId)}&student_id=in.(${cleanIds.map(encodeURIComponent).join(",")})`,
+            { headers: buildSupabaseRestHeaders(attSbKey) }
+          );
+          if (gRes.ok) {
+            const rows = await gRes.json().catch(() => []);
+            if (Array.isArray(rows)) {
+              for (const r of rows) extraAttempts = Math.max(extraAttempts, Math.max(0, Number(r?.extra_attempts) || 0));
+            }
+          }
+        }
+      } catch {}
+    } else {
+      extraAttempts = Math.max(0, Number(matchedUser?.examAttemptGrants?.[examId]) || 0);
+    }
     const effectiveMaxAttempts = baseMaxAttempts + extraAttempts;
-    const attemptsUsed = submissions.length;
+    const savedProfileCount = Math.max(0, Number(matchedUser?.examResults?.[examId]?.attemptsCount) || 0);
+    const attemptsUsed = Math.max(submissions.length, savedProfileCount);
     const remainingAttempts = Math.max(0, effectiveMaxAttempts - attemptsUsed);
+    const hasExhaustedAttempts = !isStaffUser(tokenUser) && attemptsUsed >= effectiveMaxAttempts;
 
     let examPayload: any = null;
     if (matchedExam) {
       examPayload = isStaffUser(tokenUser) ? matchedExam : {
         ...matchedExam,
-        questions: (matchedExam.questions || []).map((q: any) => ({ ...q, correctOptionIndex: undefined, modelAnswer: "", modelAnswerImage: "" })),
+        questions: hasExhaustedAttempts
+          ? []
+          : (matchedExam.questions || []).map((q: any) => ({ ...q, correctOptionIndex: undefined, modelAnswer: "", modelAnswerImage: "" })),
       };
     }
 
@@ -10499,7 +10544,7 @@ app.get("/api/exams/:examId/attempts", verifyCloudAuthToken, async (req: Authent
       effectiveMaxAttempts,
       attemptsUsed,
       remainingAttempts,
-      hasExhaustedAttempts: attemptsUsed >= effectiveMaxAttempts,
+      hasExhaustedAttempts,
       submissions,
       latestSubmission: submissions.length > 0 ? submissions[submissions.length - 1] : null,
       exam: examPayload,
@@ -10509,28 +10554,37 @@ app.get("/api/exams/:examId/attempts", verifyCloudAuthToken, async (req: Authent
   }
 });
 
-// API: Grant Extra Exam Attempt (Express parity)
+// API: Grant Extra Exam Attempt (+1 only, Express parity)
 app.post("/api/admin/exams/grant-attempt", verifyCloudAuthToken, requireRestrictedTeacher, async (req: AuthenticatedRequest, res) => {
   try {
-    const { studentId, examId, courseId, increment = 1 } = req.body || {};
+    const { studentId, examId, courseId } = req.body || {};
     if (!studentId || !examId) {
       return res.status(400).json({ error: "معرف الطالب ومعرف الامتحان مطلوبان." });
     }
-    const step = Math.min(10, Math.max(1, Number(increment) || 1));
+    const step = 1;
     const users = readDiskUsers();
     const idx = users.findIndex((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
     const prevGrants = idx !== -1 && users[idx].examAttemptGrants && typeof users[idx].examAttemptGrants === "object" ? { ...users[idx].examAttemptGrants } : {};
-    const nextExtra = (Number(prevGrants[examId]) || 0) + step;
-    prevGrants[examId] = nextExtra;
+    let currentExtra = Number(prevGrants[examId]) || 0;
+    const { url: curSbUrl, key: curSbKey } = getSupabaseServerConfig();
     const canonicalId = idx !== -1 ? String(users[idx].id) : String(studentId);
-    if (idx !== -1) {
-      users[idx] = { ...users[idx], examAttemptGrants: prevGrants, updatedAt: new Date().toISOString() };
-      writeDiskUsers(users);
-      syncToCloudRest("users", users).catch(() => {});
+    if (curSbUrl && curSbKey) {
+      currentExtra = 0;
+      const gRes = await fetch(
+        `${curSbUrl}/rest/v1/exam_attempt_grants?select=extra_attempts&exam_id=eq.${encodeURIComponent(String(examId))}&student_id=eq.${encodeURIComponent(canonicalId)}`,
+        { headers: buildSupabaseRestHeaders(curSbKey) }
+      ).catch(() => null);
+      if (!gRes || !gRes.ok) {
+        return res.status(500).json({ error: "تعذر قراءة جدول المحاولات الإضافية (exam_attempt_grants). تأكد من تنفيذ كود SQL في قاعدة البيانات." });
+      }
+      const rows = await gRes.json().catch(() => []);
+      if (Array.isArray(rows) && rows[0]) currentExtra = Math.max(0, Number(rows[0].extra_attempts) || 0);
     }
+    const nextExtra = currentExtra + step;
+    prevGrants[examId] = nextExtra;
     const { url: sbUrl, key: sbKey } = getSupabaseServerConfig();
     if (sbUrl && sbKey) {
-      await fetch(`${sbUrl}/rest/v1/exam_attempt_grants?on_conflict=student_id,exam_id`, {
+      const upsertRes = await fetch(`${sbUrl}/rest/v1/exam_attempt_grants?on_conflict=student_id,exam_id`, {
         method: "POST",
         headers: buildSupabaseRestHeaders(sbKey, { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" }),
         body: JSON.stringify({
@@ -10544,7 +10598,13 @@ app.post("/api/admin/exams/grant-attempt", verifyCloudAuthToken, requireRestrict
           granted_by_name: (req.user as any)?.name || (req.user as any)?.email || "الإدارة",
           updated_at: new Date().toISOString(),
         }),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (!upsertRes || !upsertRes.ok) {
+        return res.status(500).json({ error: "تعذر حفظ المحاولة الإضافية في جدول exam_attempt_grants. تأكد من تنفيذ كود SQL في قاعدة البيانات." });
+      }
+    } else if (idx !== -1) {
+      users[idx] = { ...users[idx], examAttemptGrants: prevGrants, updatedAt: new Date().toISOString() };
+      writeDiskUsers(users);
     }
     const matchedExam = findExamLocally(examId, courseId || undefined);
     const baseMaxAttempts = Math.max(1, Number(matchedExam?.maxAttempts) || 1);
@@ -10563,12 +10623,38 @@ app.post("/api/admin/exams/grant-attempt", verifyCloudAuthToken, requireRestrict
   }
 });
 
+// API: Read Student Exam Attempt Grants (Express parity)
 app.get("/api/admin/exams/grants", verifyCloudAuthToken, requireRestrictedTeacher, async (req: AuthenticatedRequest, res) => {
-  const studentId = String(req.query.studentId || "").trim();
-  const users = readDiskUsers();
-  const matched = users.find((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
-  return res.json({ success: true, grants: matched?.examAttemptGrants || {} });
+  try {
+    const studentId = String(req.query.studentId || "").trim();
+    if (!studentId) return res.json({ success: true, grants: {} });
+    const users = readDiskUsers();
+    const matched = users.find((u: any) => u && (u.id === studentId || u.auth_uid === studentId));
+    const canonicalId = String(matched?.id || studentId);
+    const { url: sbUrl, key: sbKey } = getSupabaseServerConfig();
+    if (sbUrl && sbKey) {
+      const grants: Record<string, number> = {};
+      const gRes = await fetch(
+        `${sbUrl}/rest/v1/exam_attempt_grants?select=exam_id,extra_attempts&student_id=eq.${encodeURIComponent(canonicalId)}`,
+        { headers: buildSupabaseRestHeaders(sbKey) }
+      ).catch(() => null);
+      if (gRes && gRes.ok) {
+        const rows = await gRes.json().catch(() => []);
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            if (r?.exam_id) grants[String(r.exam_id)] = Math.max(0, Number(r.extra_attempts) || 0);
+          }
+        }
+      }
+      return res.json({ success: true, grants });
+    }
+    const localGrants = matched?.examAttemptGrants && typeof matched.examAttemptGrants === "object" ? matched.examAttemptGrants : {};
+    return res.json({ success: true, grants: localGrants });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "فشل قراءة المحاولات الإضافية." });
+  }
 });
+
 
 // ----------------------------------------------------------------------------
 // API: Fetch Exam Review Solutions (ONLY after student submits or for Staff)

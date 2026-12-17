@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ShieldCheck,
   Users,
@@ -519,6 +519,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [studentExamGrants, setStudentExamGrants] = useState<Record<string, number>>({});
   const [grantingExamKey, setGrantingExamKey] = useState<string | null>(null);
   const [manualGrantExamSelection, setManualGrantExamSelection] = useState<string>('');
+  const studentExamsSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const openStudentModalAtExams = (st: User) => {
+    setSelectedStudentForModal(st);
+    setTimeout(() => {
+      studentExamsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  };
 
   useEffect(() => {
     if (!selectedStudentForModal?.id) {
@@ -526,7 +534,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setManualGrantExamSelection('');
       return;
     }
-    setStudentExamGrants({ ...(selectedStudentForModal.examAttemptGrants || {}) });
+    setStudentExamGrants({});
     let active = true;
     (async () => {
       try {
@@ -1733,15 +1741,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </td>
                           <td className="p-4 pl-6 text-left">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedStudentForModal(st)}
-                              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-                              title="عرض بيانات الطالب الكاملة وإدارته"
-                            >
-                              <Eye className="w-4 h-4" />
-                              <span>عرض البيانات ⚙️</span>
-                            </button>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openStudentModalAtExams(st)}
+                                className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                title="منح محاولة إضافية للطالب في امتحان"
+                              >
+                                <RotateCw className="w-3.5 h-3.5" />
+                                <span>منح محاولة (+1)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStudentForModal(st)}
+                                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                title="عرض بيانات الطالب الكاملة وإدارته"
+                              >
+                                <Eye className="w-4 h-4" />
+                                <span>عرض البيانات</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2286,19 +2305,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Detailed Exam List */}
+                        <div ref={studentExamsSectionRef} className="scroll-mt-6">
                         {modalStudentStats.examsList.length > 0 ? (
                           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                             {modalStudentStats.examsList.map((ex, idx) => {
                               const examMeta = allPlatformExams.find((item) => item.examId === ex.examId);
                               const baseMax = examMeta?.maxAttempts || 1;
-                              const extra = Math.max(
-                                0,
-                                Number(
-                                  studentExamGrants[ex.examId] ??
-                                    selectedStudentForModal.examAttemptGrants?.[ex.examId] ??
-                                    0
-                                ) || 0
-                              );
+                              const extra = Math.max(0, Number(studentExamGrants[ex.examId] ?? 0) || 0);
                               const effectiveMax = baseMax + extra;
                               const attemptsUsed = Number(ex.attemptsCount) || 1;
                               const grantKey = `${selectedStudentForModal.id}:${ex.examId}`;
@@ -2372,7 +2385,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         <span>
                                           {grantingExamKey === grantKey
                                             ? 'جاري المنح...'
-                                            : 'منح محاولة إضافية (أخيرة) للطالب'}
+                                            : 'منح محاولة إضافية (+1)'}
                                         </span>
                                       </button>
                                     </div>
@@ -2386,6 +2399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             لم يسجل الطالب أي محاولات امتحانية حتى الآن في هذا الحساب.
                           </p>
                         )}
+                        </div>
 
                         {/* Quick Grant Extra Attempt Selector for Any Exam */}
                         {allPlatformExams.length > 0 && (
@@ -2401,11 +2415,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               >
                                 <option value="">اختر امتحاناً...</option>
                                 {allPlatformExams.map((item) => {
-                                  const extraCount = Number(
-                                    studentExamGrants[item.examId] ??
-                                      selectedStudentForModal.examAttemptGrants?.[item.examId] ??
-                                      0
-                                  ) || 0;
+                                  const extraCount = Math.max(0, Number(studentExamGrants[item.examId] ?? 0) || 0);
                                   return (
                                     <option key={item.examId} value={item.examId}>
                                       {item.examTitle} — ({item.courseTitle})
@@ -2440,7 +2450,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       : ''
                                   }`}
                                 />
-                                <span>منح محاولة إضافية (أخيرة) للطالب</span>
+                                <span>منح محاولة إضافية (+1)</span>
                               </button>
                             </div>
                           </div>

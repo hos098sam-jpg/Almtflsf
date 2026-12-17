@@ -2624,45 +2624,66 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
 
+    const isRenderingExamView = Boolean(
+      currentUser &&
+        resolvedExam &&
+        !remoteExamState?.requiresEnrollment &&
+        isEnrolledInResolvedCourse
+    );
+
     return (
-      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-sans" dir="rtl">
-        {/* Minimal Dedicated Exam Top Header (No Sidebar, No Floating Chat, No Overlay) */}
-        <header className="w-full border-b border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#141418]">
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <a href="/" className="shrink-0">
-                <img src="/logo.png" alt="منصة المتفلسفة" className="h-9 w-auto rounded-lg object-contain" />
-              </a>
+      <div className="min-h-screen w-full bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-['Cairo','Tajawal',sans-serif]" dir="rtl">
+        {/* Top Dark Brand Bar matching the dedicated exam workspace */}
+        <header className="w-full border-b border-white/10 bg-[#151821] text-white">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <a href="/" className="flex items-center gap-3 min-w-0 shrink-0">
+              <img src="/logo.png" alt="منصة المتفلسفة" className="h-10 w-10 rounded-full object-cover border border-amber-400/40 shrink-0" />
               <div className="min-w-0">
-                <span className="text-[11px] font-bold text-slate-400 block">صفحة الامتحان المستقلة</span>
-                <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white block truncate">
-                  {resolvedExam?.title || resolvedCourseTitle}
+                <span className="font-display text-sm sm:text-base font-extrabold text-white block leading-tight truncate">
+                  منصة المتفلسفة التعليمية
+                </span>
+                <span className="text-[11px] font-semibold text-neutral-400 block leading-tight truncate">
+                  أ/ سوزان كريم الخولى
                 </span>
               </div>
-            </div>
+            </a>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              {currentUser && (
+                <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-white/10">
+                  <div className="w-8 h-8 rounded-full bg-[#E31B23]/20 border border-white/15 overflow-hidden flex items-center justify-center text-xs font-extrabold text-white shrink-0">
+                    {currentUser.avatarUrl ? (
+                      <img src={currentUser.avatarUrl} alt={currentUser.name || 'الطالب'} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    ) : (
+                      <span>{(currentUser.name || 'ط').trim().charAt(0)}</span>
+                    )}
+                  </div>
+                  <span className="text-xs font-bold text-neutral-100 max-w-[160px] truncate">
+                    {currentUser.name || 'طالب'}
+                  </span>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={toggleTheme}
                 aria-label="تبديل المظهر"
-                className="w-9 h-9 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-900 flex items-center justify-center text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer"
+                className="w-9 h-9 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 flex items-center justify-center text-neutral-200 transition-colors cursor-pointer"
               >
                 {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
               </button>
               <button
                 type="button"
                 onClick={handleExitExamPage}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-800 dark:text-neutral-200 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-neutral-100 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <ArrowRight className="w-3.5 h-3.5" />
-                <span>العودة للكورس</span>
+                <span className="hidden sm:inline">العودة للكورس</span>
               </button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <main className={isRenderingExamView ? 'flex-1 w-full' : 'flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8'}>
           {!currentUser ? (
             <div className="max-w-lg mx-auto py-14 text-center">
               <div className="bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-700/60 rounded-[32px] p-8 shadow-xl space-y-5">
