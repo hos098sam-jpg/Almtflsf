@@ -15,7 +15,7 @@ import {
   Clock,
   Eye
 } from 'lucide-react';
-import { Course, EssayGradingResult, StudentExamSubmission, User, AppView } from '../types';
+import { Course, CourseExam, EssayGradingResult, StudentExamSubmission, User, AppView } from '../types';
 import { getSavedSubmissions, saveSubmissions, fetchAndMergeSubmissions, saveUsers, saveSingleUserToServer } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile } from '../utils/imageUtils';
@@ -361,8 +361,27 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
           {/* Essay Questions List */}
           <div className="space-y-8">
             {(() => {
+              const matchedCourse = allCourses.find((c) => c.id === activeSubmission.courseId);
+              let matchedExam: CourseExam | null = null;
+              if (matchedCourse) {
+                matchedExam = (matchedCourse.exams || []).find((e) => e.id === activeSubmission.examId) || null;
+                if (!matchedExam) {
+                  for (const l of matchedCourse.lessons || []) {
+                    const ex = (l.exams || []).find((e) => e.id === activeSubmission.examId);
+                    if (ex) { matchedExam = ex; break; }
+                    for (const v of l.videos || []) {
+                      if (v.quiz && v.quiz.id === activeSubmission.examId) { matchedExam = v.quiz; break; }
+                    }
+                    if (matchedExam) break;
+                  }
+                }
+              }
+              const examQuestions = matchedExam?.questions || [];
+              const essayDefs = examQuestions.filter((q) => q.type === 'essay');
+
               const allEssayQuestionIds = Array.from(
                 new Set([
+                  ...essayDefs.map((q) => String(q.id)),
                   ...Object.keys(activeSubmission.essayAnswers || {}),
                   ...Object.keys(activeSubmission.essayAnswerImages || {}),
                   ...Object.keys(activeSubmission.essayAnswerAudio || {}),
@@ -381,57 +400,84 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
               }
 
               return allEssayQuestionIds.map((questionId, idx) => {
+                const questionDef = essayDefs.find((q) => String(q.id) === String(questionId));
                 const studentAnswer = activeSubmission.essayAnswers?.[questionId] || '';
                 const studentPhoto = activeSubmission.essayAnswerImages?.[questionId];
                 const studentAudio = activeSubmission.essayAnswerAudio?.[questionId];
+                const maxQuestionMarks = Number(questionDef?.marks) > 0 ? Number(questionDef.marks) : 20;
+
                 const draft = draftGrades[questionId] || {
                   questionId,
-                  awardedMarks: 0,
-                  maxMarks: 20,
-                  feedback: '',
+                  awardedMarks: activeSubmission.essayGrades?.[questionId]?.awardedMarks ?? 0,
+                  maxMarks: maxQuestionMarks,
+                  feedback: activeSubmission.essayGrades?.[questionId]?.feedback || '',
                   strengths: [],
                   missingPoints: [],
                   improvementTip: '',
+                  modelAnswerImage: activeSubmission.essayGrades?.[questionId]?.modelAnswerImage || questionDef?.modelAnswerImage || '',
                 };
+
+                const modelAnswerText = questionDef?.modelAnswer || '';
 
                 return (
                   <div
                     key={questionId}
                     className="p-6 rounded-3xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-6"
                   >
-                    {/* Question Header */}
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950 px-3 py-1 rounded-full">
-                        السؤال المقالي رقم {idx + 1}
-                      </span>
+                    {/* Question Header & Marks Input */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/70 dark:border-slate-700/60">
+                      <div className="space-y-1">
+                        <span className="text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950 px-3 py-1 rounded-full">
+                          السؤال المقالي رقم {idx + 1}
+                        </span>
+                        {questionDef?.questionText ? (
+                          <p className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-relaxed pt-2">
+                            {questionDef.questionText}
+                          </p>
+                        ) : (
+                          <p className="text-sm font-bold text-slate-500 pt-1">
+                            سؤال مقالي رقم {idx + 1} (معرف: {questionId})
+                          </p>
+                        )}
+                        {questionDef?.questionImage && (
+                          <img
+                            src={questionDef.questionImage}
+                            alt={`صورة السؤال ${idx + 1}`}
+                            className="max-h-56 rounded-xl border border-slate-200 dark:border-slate-700 object-contain bg-white mt-2"
+                            referrerPolicy="no-referrer"
+                          />
+                        )}
+                      </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-indigo-200 shadow-xs">
                         <label className="text-xs font-black text-slate-700 dark:text-slate-300">
                           الدرجة المستحقة:
                         </label>
                         <input
                           type="number"
                           min="0"
-                          max={draft.maxMarks || 20}
-                          value={draft.awardedMarks || 0}
+                          max={maxQuestionMarks}
+                          step="0.5"
+                          value={draft.awardedMarks ?? 0}
                           onChange={(e) =>
                             setDraftGrades((curr) => ({
                               ...curr,
                               [questionId]: {
                                 ...draft,
+                                maxMarks: maxQuestionMarks,
                                 awardedMarks: Number(e.target.value),
                               },
                             }))
                           }
-                          className="w-20 p-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-400 font-mono text-center font-black text-sm"
+                          className="w-20 p-2 rounded-xl bg-slate-50 dark:bg-slate-850 border border-indigo-400 font-mono text-center font-black text-sm text-slate-900 dark:text-white"
                         />
-                        <span className="text-xs text-slate-400 font-bold">من {draft.maxMarks || 20}</span>
+                        <span className="text-xs text-slate-500 font-bold">من {maxQuestionMarks}</span>
                       </div>
                     </div>
 
                     {/* Student Answer Presentation */}
-                    <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
-                      <h4 className="text-xs font-black text-slate-400">إجابة وخطوات حل الطالب:</h4>
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 space-y-3">
+                      <h4 className="text-xs font-black text-indigo-600 dark:text-indigo-400">إجابة الطالب النصية أو المرفقة:</h4>
                       <p className="text-sm font-medium text-slate-900 dark:text-white whitespace-pre-wrap leading-relaxed">
                         {studentAnswer || 'لم يكتب الطالب إجابة نصية لهذا السؤال.'}
                       </p>
@@ -445,6 +491,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                             src={studentPhoto}
                             alt="صورة إجابة الطالب"
                             className="max-h-72 rounded-xl object-contain border border-slate-200 dark:border-slate-700 bg-slate-50"
+                            referrerPolicy="no-referrer"
                           />
                         </div>
                       )}
@@ -458,6 +505,26 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                         </div>
                       )}
                     </div>
+
+                    {/* Teacher Model Answer Section */}
+                    {(modelAnswerText || draft.modelAnswerImage) && (
+                      <div className="bg-indigo-50/60 dark:bg-indigo-950/30 rounded-2xl p-4 sm:p-5 border border-indigo-200 dark:border-indigo-900/50 space-y-2">
+                        <h4 className="text-xs font-black text-indigo-700 dark:text-indigo-300">نموذج الإجابة الخاص بالمعلمة:</h4>
+                        {modelAnswerText && (
+                          <p className="text-xs sm:text-sm font-medium text-indigo-950 dark:text-indigo-100 whitespace-pre-wrap leading-relaxed">
+                            {modelAnswerText}
+                          </p>
+                        )}
+                        {draft.modelAnswerImage && (
+                          <img
+                            src={draft.modelAnswerImage}
+                            alt="نموذج الإجابة المرفق"
+                            className="max-h-56 rounded-xl object-contain border border-indigo-200 bg-white"
+                            referrerPolicy="no-referrer"
+                          />
+                        )}
+                      </div>
+                    )}
 
                     {/* Feedback and Notes Input */}
                     <div className="space-y-4">

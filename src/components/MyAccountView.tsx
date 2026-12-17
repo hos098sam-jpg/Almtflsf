@@ -105,6 +105,7 @@ interface MyAccountViewProps {
   onUpdateUser?: (updatedUser: User) => void;
   onUpdateCourses?: (newCourses: Course[]) => void;
   platformSettings?: PlatformSettings;
+  onViewReview?: (submissionId: string) => void;
 }
 
 export const MyAccountView: React.FC<MyAccountViewProps> = ({
@@ -116,6 +117,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   onUpdateUser,
   onUpdateCourses,
   platformSettings,
+  onViewReview,
 }) => {
   const [progressionChartType, setProgressionChartType] = useState<'area' | 'composed' | 'bar'>('area');
   const [progressionMetricMode, setProgressionMetricMode] = useState<'percentage' | 'score'>('percentage');
@@ -756,6 +758,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             isLoadingExternal={isLoadingSubmissions}
             onRefreshExternal={refreshSubmissions}
             onBrowseCourses={() => onNavigate && onNavigate('courses')}
+            onViewReview={onViewReview}
           />
 
 

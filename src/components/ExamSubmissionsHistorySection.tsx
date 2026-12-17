@@ -8,13 +8,10 @@ import {
   Clock,
   BookOpen,
   FileText,
-  X,
-  Loader2,
   AlertCircle,
   Award,
-  Check,
-  HelpCircle,
   Calendar,
+  Loader2,
 } from 'lucide-react';
 import { Course, CourseExam, ExamQuestion, StudentExamSubmission, User } from '../types';
 import {
@@ -22,7 +19,6 @@ import {
   getSavedSubmissions,
   sortSubmissionsNewestFirst,
 } from '../data/initialData';
-import { getClientAuthHeaders } from '../utils/authToken';
 import { formatDetailedExamDuration, formatDetailedSubmissionDate } from '../utils/studentStats';
 
 export type AssessmentKind = 'all' | 'exam' | 'homework';
@@ -39,15 +35,7 @@ interface ExamLookupMeta {
   passingPercentage: number;
 }
 
-interface ReviewSolutionEntry {
-  correctOptionIndex?: number;
-  modelAnswer?: string;
-  modelAnswerImage?: string;
-  rubricCriteria?: string[];
-  explanation?: string;
-}
-
-interface NormalizedHistoryRow {
+export interface NormalizedHistoryRow {
   rowKey: string;
   submission: StudentExamSubmission;
   attemptNumber: number;
@@ -61,7 +49,7 @@ interface NormalizedHistoryRow {
   sortTs: number;
 }
 
-interface ExamSubmissionsHistorySectionProps {
+export interface ExamSubmissionsHistorySectionProps {
   currentUser: User;
   allCourses: Course[];
   /** Optional pre-fetched submissions list for this student (keeps charts & table synced). */
@@ -70,36 +58,7 @@ interface ExamSubmissionsHistorySectionProps {
   onRefreshExternal?: () => void;
   onBrowseCourses?: () => void;
   sectionId?: string;
-}
-
-const ARABIC_OPTION_LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
-
-function isSafeImageUrl(url?: string): boolean {
-  if (!url || typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
-  if (/^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(trimmed)) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
-
-function isSafeAudioUrl(url?: string): boolean {
-  if (!url || typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
-  if (/^data:audio\/(webm|ogg|mp3|mpeg|wav|mp4|m4a);base64,/i.test(trimmed)) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  onViewReview?: (submissionId: string) => void;
 }
 
 export function classifySubmissionKind(
@@ -150,6 +109,7 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
   onRefreshExternal,
   onBrowseCourses,
   sectionId = 'exam-results-history',
+  onViewReview,
 }) => {
   const isControlled = externalSubmissions !== undefined;
   const [internalSubmissions, setInternalSubmissions] = useState<StudentExamSubmission[]>(() =>
@@ -157,13 +117,6 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
   );
   const [internalLoading, setInternalLoading] = useState(!isControlled);
   const [activeTab, setActiveTab] = useState<AssessmentKind>('all');
-
-  // Answer Review Modal state
-  const [selectedRow, setSelectedRow] = useState<NormalizedHistoryRow | null>(null);
-  const [reviewLoading, setReviewLoading] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const [reviewSolutions, setReviewSolutions] = useState<Record<string, ReviewSolutionEntry>>({});
-  const [reviewQuestions, setReviewQuestions] = useState<ExamQuestion[]>([]);
 
   const studentIds = useMemo(
     () =>
@@ -370,106 +323,6 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
     if (activeTab === 'all') return allRows;
     return allRows.filter((r) => r.kind === activeTab);
   }, [allRows, activeTab]);
-
-  // Open answer review modal and fetch authoritative solutions/questions if available
-  const handleOpenReview = async (row: NormalizedHistoryRow) => {
-    setSelectedRow(row);
-    setReviewError(null);
-    const meta = examLookup.get(String(row.submission.examId));
-    setReviewQuestions(meta?.questions || []);
-    setReviewSolutions({});
-
-    if (row.isLegacySummary) return;
-
-    setReviewLoading(true);
-    try {
-      const headers = await getClientAuthHeaders();
-      if (!headers.Authorization) {
-        setReviewLoading(false);
-        return;
-      }
-      const courseQuery = row.submission.courseId
-        ? `?courseId=${encodeURIComponent(row.submission.courseId)}`
-        : '';
-      const res = await fetch(
-        `/api/exams/${encodeURIComponent(row.submission.examId)}/review-solutions${courseQuery}`,
-        { headers, signal: AbortSignal.timeout(10000) }
-      );
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
-        if (data.questionSolutions && typeof data.questionSolutions === 'object') {
-          setReviewSolutions(data.questionSolutions);
-        }
-        if (Array.isArray(data.questions) && data.questions.length > 0) {
-          setReviewQuestions(data.questions);
-        }
-      } else if (data?.error) {
-        setReviewError(data.error);
-      }
-    } catch {
-      setReviewError('تعذر جلب نموذج الإجابة حالياً؛ تم عرض إجاباتك المسجلة فقط.');
-    } finally {
-      setReviewLoading(false);
-    }
-  };
-
-  // Close modal on Escape
-  useEffect(() => {
-    if (!selectedRow) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedRow(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedRow]);
-
-  // Build ordered question list for the review modal (even when exam metadata was removed)
-  const modalQuestions = useMemo(() => {
-    if (!selectedRow) return [];
-    const sub = selectedRow.submission;
-    if (reviewQuestions.length > 0) {
-      return reviewQuestions.map((q, idx) => ({
-        id: String(q.id || `q_${idx}`),
-        index: idx,
-        type:
-          q.type === 'mcq' || (!q.type && Array.isArray(q.options) && q.options.length > 0)
-            ? ('mcq' as const)
-            : ('essay' as const),
-        questionText: q.questionText || '',
-        questionImage: q.questionImage || '',
-        marks: Number(q.marks) > 0 ? Number(q.marks) : 0,
-        options: Array.isArray(q.options) ? q.options : [],
-        optionImages: Array.isArray(q.optionImages) ? q.optionImages : [],
-        localCorrectIndex: q.correctOptionIndex,
-        localModelAnswer: q.modelAnswer,
-        localModelAnswerImage: q.modelAnswerImage,
-      }));
-    }
-    const keys = Array.from(
-      new Set([
-        ...Object.keys(sub.mcqAnswers || {}),
-        ...Object.keys(sub.essayAnswers || {}),
-        ...Object.keys(sub.essayAnswerImages || {}),
-        ...Object.keys(sub.essayAnswerAudio || {}),
-      ])
-    );
-    return keys.map((k, idx) => {
-      const isMcq = sub.mcqAnswers && Object.prototype.hasOwnProperty.call(sub.mcqAnswers, k);
-      return {
-        id: k,
-        index: idx,
-        type: isMcq ? ('mcq' as const) : ('essay' as const),
-        questionText: `السؤال رقم ${idx + 1}`,
-        questionImage: '',
-        marks: 0,
-        options: [] as string[],
-        optionImages: [] as string[],
-        localCorrectIndex: undefined,
-        localModelAnswer: '',
-        localModelAnswerImage: '',
-      };
-    });
-  }, [selectedRow, reviewQuestions]);
 
   const handleRefresh = () => {
     if (isControlled) {
@@ -714,7 +567,18 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
                     <td className="py-3.5 px-3.5 align-middle text-center">
                       <button
                         type="button"
-                        onClick={() => handleOpenReview(row)}
+                        onClick={() => {
+                          const targetSubId = String(
+                            row.submission.submissionId || (row.submission as any).id || ''
+                          );
+                          if (onViewReview && targetSubId) {
+                            onViewReview(targetSubId);
+                          } else if (targetSubId) {
+                            window.location.assign(
+                              `/userprofile/attempts/${encodeURIComponent(targetSubId)}`
+                            );
+                          }
+                        }}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-900 hover:bg-[#E31B23] dark:bg-white dark:text-neutral-900 dark:hover:bg-[#E31B23] dark:hover:text-white text-white text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -726,406 +590,6 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
               })}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {/* Answer Review Modal */}
-      {selectedRow && (
-        <div
-          className="fixed inset-0 z-[10020] flex items-center justify-center p-3 sm:p-5 bg-neutral-950/70 backdrop-blur-xs"
-          onClick={() => setSelectedRow(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="attempt-review-modal-title"
-          dir="rtl"
-        >
-          <div
-            className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-white dark:bg-[#141418] border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="px-5 sm:px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0D0D0F] flex items-start justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-[#E31B23] text-white text-[11px] font-black tabular-nums">
-                    المحاولة #{selectedRow.attemptNumber}
-                  </span>
-                  <h4
-                    id="attempt-review-modal-title"
-                    className="font-black text-base sm:text-lg text-neutral-900 dark:text-white truncate"
-                  >
-                    {selectedRow.examTitle}
-                  </h4>
-                </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {selectedRow.courseTitle}
-                  {selectedRow.lessonTitle ? ` • ${selectedRow.lessonTitle}` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedRow(null)}
-                aria-label="إغلاق النافذة"
-                className="p-2 rounded-xl text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-200/70 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Summary Strip */}
-            <div className="px-5 sm:px-6 py-3.5 border-b border-neutral-200 dark:border-neutral-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-white dark:bg-[#141418]">
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200/70 dark:border-neutral-800">
-                <span className="text-[10px] font-bold text-neutral-500 dark:text-neutral-400 block">
-                  النتيجة
-                </span>
-                {selectedRow.submission.status === 'under_review' ? (
-                  <span className="font-black text-amber-600 dark:text-amber-400">قيد التصحيح</span>
-                ) : (
-                  <span className="font-black text-neutral-900 dark:text-white tabular-nums">
-                    {selectedRow.submission.totalScore ?? 0} / {selectedRow.submission.maxScore ?? 100} (
-                    {Math.round(Number(selectedRow.submission.percentage ?? 0))}%)
-                  </span>
-                )}
-              </div>
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200/70 dark:border-neutral-800">
-                <span className="text-[10px] font-bold text-neutral-500 dark:text-neutral-400 block">
-                  الحالة
-                </span>
-                <span
-                  className={`font-black ${
-                    selectedRow.submission.status === 'under_review'
-                      ? 'text-amber-600 dark:text-amber-400'
-                      : selectedRow.submission.passed ?? Number(selectedRow.submission.percentage ?? 0) >= 60
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {selectedRow.submission.status === 'under_review'
-                    ? 'بانتظار تصحيح المقالي'
-                    : selectedRow.submission.passed ?? Number(selectedRow.submission.percentage ?? 0) >= 60
-                    ? 'تم الاجتياز'
-                    : 'لم يتم الاجتياز'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200/70 dark:border-neutral-800">
-                <span className="text-[10px] font-bold text-neutral-500 dark:text-neutral-400 block">
-                  تاريخ التسليم
-                </span>
-                <span className="font-bold text-neutral-800 dark:text-neutral-200 text-[11px] leading-tight block">
-                  {selectedRow.displayDate}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200/70 dark:border-neutral-800">
-                <span className="text-[10px] font-bold text-neutral-500 dark:text-neutral-400 block">
-                  المدة المستغرقة
-                </span>
-                <span className="font-bold text-neutral-800 dark:text-neutral-200 text-[11px] leading-tight block">
-                  {selectedRow.submission.durationTakenSeconds || selectedRow.submission.durationTakenFormatted
-                    ? formatDetailedExamDuration(
-                        selectedRow.submission.durationTakenSeconds,
-                        selectedRow.submission.durationTakenFormatted
-                      )
-                    : 'غير مسجل'}
-                </span>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
-              {reviewLoading && (
-                <div className="flex items-center gap-2 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/50 text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>جاري تحميل تفاصيل الأسئلة ونموذج الإجابة...</span>
-                </div>
-              )}
-
-              {reviewError && (
-                <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 text-xs font-bold text-amber-800 dark:text-amber-300">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{reviewError}</span>
-                </div>
-              )}
-
-              {selectedRow.isLegacySummary ? (
-                <div className="p-8 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-neutral-800 text-center space-y-2">
-                  <Award className="w-9 h-9 text-indigo-500 mx-auto" />
-                  <p className="text-sm font-black text-neutral-800 dark:text-neutral-100">
-                    تم حفظ الدرجة الإجمالية فقط لهذه المحاولة السابقة
-                  </p>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-md mx-auto">
-                    أُجريت هذه المحاولة قبل تفعيل حفظ تفاصيل الأسئلة لكل محاولة، وجميع المحاولات الجديدة تعرض كل سؤال وإجابته بالكامل.
-                  </p>
-                </div>
-              ) : modalQuestions.length === 0 ? (
-                <div className="p-8 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-neutral-800 text-center space-y-2">
-                  <HelpCircle className="w-9 h-9 text-neutral-400 mx-auto" />
-                  <p className="text-sm font-black text-neutral-700 dark:text-neutral-200">
-                    لا توجد تفاصيل إجابات مسجلة لهذه المحاولة
-                  </p>
-                </div>
-              ) : (
-                modalQuestions.map((q) => {
-                  const sub = selectedRow.submission;
-                  const sol = reviewSolutions[q.id];
-                  const fallbackKey = `q_${q.index}`;
-                  const studentMcqRaw =
-                    sub.mcqAnswers?.[q.id] !== undefined
-                      ? sub.mcqAnswers[q.id]
-                      : sub.mcqAnswers?.[fallbackKey];
-                  const studentMcqIdx =
-                    studentMcqRaw !== undefined && studentMcqRaw !== null ? Number(studentMcqRaw) : null;
-                  const correctIdx =
-                    sol?.correctOptionIndex !== undefined && sol?.correctOptionIndex !== null
-                      ? Number(sol.correctOptionIndex)
-                      : q.localCorrectIndex !== undefined && q.localCorrectIndex !== null
-                      ? Number(q.localCorrectIndex)
-                      : null;
-                  const isMcqCorrect =
-                    q.type === 'mcq' && studentMcqIdx !== null && correctIdx !== null && studentMcqIdx === correctIdx;
-                  const isMcqWrong =
-                    q.type === 'mcq' && correctIdx !== null && (studentMcqIdx === null || studentMcqIdx !== correctIdx);
-
-                  const essayText = sub.essayAnswers?.[q.id] ?? sub.essayAnswers?.[fallbackKey] ?? '';
-                  const essayTranscript =
-                    sub.essayAnswerTranscripts?.[q.id] ?? sub.essayAnswerTranscripts?.[fallbackKey] ?? '';
-                  const essayImage = sub.essayAnswerImages?.[q.id] ?? sub.essayAnswerImages?.[fallbackKey] ?? '';
-                  const essayAudio = sub.essayAnswerAudio?.[q.id] ?? sub.essayAnswerAudio?.[fallbackKey] ?? '';
-                  const essayReview = sub.essayReviews?.[q.id] ?? sub.essayReviews?.[fallbackKey];
-                  const essayGrade = sub.essayGrades?.[q.id] ?? sub.essayGrades?.[fallbackKey];
-                  const modelAnswer = sol?.modelAnswer || q.localModelAnswer || '';
-                  const modelAnswerImage = sol?.modelAnswerImage || q.localModelAnswerImage || '';
-
-                  return (
-                    <div
-                      key={q.id}
-                      className="p-4 sm:p-5 rounded-xl bg-neutral-50/70 dark:bg-[#0D0D0F] border border-neutral-200 dark:border-neutral-800 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1.5 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-neutral-200 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 tabular-nums">
-                              س{q.index + 1}
-                            </span>
-                            <span className="text-[10px] font-bold text-neutral-500 dark:text-neutral-400">
-                              {q.type === 'mcq' ? 'اختيار من متعدد' : 'سؤال مقالي'}
-                            </span>
-                            {q.marks > 0 && (
-                              <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                                ({q.marks} درجة)
-                              </span>
-                            )}
-                          </div>
-                          {q.questionText && (
-                            <p className="text-sm font-bold text-neutral-900 dark:text-white leading-relaxed whitespace-pre-line">
-                              {q.questionText}
-                            </p>
-                          )}
-                        </div>
-
-                        {q.type === 'mcq' && correctIdx !== null && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ${
-                              isMcqCorrect
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                : 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300'
-                            }`}
-                          >
-                            {isMcqCorrect ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>صحيحة</span>
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>{studentMcqIdx === null ? 'متروك' : 'غير صحيحة'}</span>
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </div>
-
-                      {isSafeImageUrl(q.questionImage) && (
-                        <img
-                          src={q.questionImage}
-                          alt={`صورة السؤال ${q.index + 1}`}
-                          className="max-h-64 rounded-xl border border-neutral-200 dark:border-neutral-800 object-contain bg-white"
-                          referrerPolicy="no-referrer"
-                        />
-                      )}
-
-                      {q.type === 'mcq' ? (
-                        q.options.length > 0 ? (
-                          <div className="space-y-2">
-                            {q.options.map((optText, optIdx) => {
-                              const isChosen = studentMcqIdx === optIdx;
-                              const isCorrect = correctIdx === optIdx;
-                              let rowCls =
-                                'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141418] text-neutral-800 dark:text-neutral-200';
-                              if (isCorrect) {
-                                rowCls =
-                                  'border-emerald-400 dark:border-emerald-500/60 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200';
-                              } else if (isChosen && isMcqWrong) {
-                                rowCls =
-                                  'border-rose-400 dark:border-rose-500/60 bg-rose-50 dark:bg-rose-500/10 text-rose-900 dark:text-rose-200';
-                              } else if (isChosen) {
-                                rowCls =
-                                  'border-indigo-400 dark:border-indigo-500/60 bg-indigo-50 dark:bg-indigo-500/10 text-indigo-900 dark:text-indigo-200';
-                              }
-                              const optImg = q.optionImages[optIdx];
-                              return (
-                                <div
-                                  key={optIdx}
-                                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-3 ${rowCls}`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <span className="w-6 h-6 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 flex items-center justify-center font-black shrink-0 text-[11px]">
-                                      {ARABIC_OPTION_LETTERS[optIdx] || optIdx + 1}
-                                    </span>
-                                    <div className="space-y-1.5 min-w-0">
-                                      {optText && <span className="block break-words">{optText}</span>}
-                                      {isSafeImageUrl(optImg) && (
-                                        <img
-                                          src={optImg}
-                                          alt={`اختيار ${optIdx + 1}`}
-                                          className="max-h-32 rounded-lg border border-neutral-200 dark:border-neutral-700 object-contain bg-white"
-                                          referrerPolicy="no-referrer"
-                                        />
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-black">
-                                    {isChosen && (
-                                      <span className="px-2 py-0.5 rounded-md bg-neutral-900/10 dark:bg-white/10">
-                                        اختيارك
-                                      </span>
-                                    )}
-                                    {isCorrect && (
-                                      <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-300">
-                                        <Check className="w-3.5 h-3.5" />
-                                        <span>الصحيحة</span>
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-white dark:bg-[#141418] border border-neutral-200 dark:border-neutral-800 text-xs font-bold text-neutral-700 dark:text-neutral-200">
-                            {studentMcqIdx !== null
-                              ? `إجابتك المسجلة: الاختيار (${ARABIC_OPTION_LETTERS[studentMcqIdx] || studentMcqIdx + 1})`
-                              : 'لم يتم اختيار إجابة لهذا السؤال.'}
-                          </div>
-                        )
-                      ) : (
-                        <div className="space-y-2.5 text-xs">
-                          <div className="p-3.5 rounded-xl bg-white dark:bg-[#141418] border border-neutral-200 dark:border-neutral-800 space-y-2">
-                            <span className="text-[10px] font-extrabold text-neutral-500 dark:text-neutral-400 block">
-                              إجابتك:
-                            </span>
-                            {essayText ? (
-                              <p className="text-neutral-800 dark:text-neutral-100 leading-relaxed whitespace-pre-line font-medium">
-                                {essayText}
-                              </p>
-                            ) : !essayImage && !essayAudio ? (
-                              <p className="text-neutral-400 italic">لم تُكتب إجابة نصية.</p>
-                            ) : null}
-                            {essayTranscript && (
-                              <p className="text-[11px] text-neutral-600 dark:text-neutral-300 bg-neutral-50 dark:bg-neutral-900 p-2 rounded-lg">
-                                نص التسجيل الصوتي: {essayTranscript}
-                              </p>
-                            )}
-                            {isSafeImageUrl(essayImage) && (
-                              <img
-                                src={essayImage}
-                                alt={`إجابة الطالب للسؤال ${q.index + 1}`}
-                                className="max-h-64 rounded-lg border border-neutral-200 dark:border-neutral-700 object-contain bg-white"
-                                referrerPolicy="no-referrer"
-                              />
-                            )}
-                            {isSafeAudioUrl(essayAudio) && (
-                              <audio controls src={essayAudio} className="w-full max-w-md" />
-                            )}
-                          </div>
-
-                          {(essayReview?.isReviewed || essayGrade) ? (
-                            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-1">
-                              <span className="font-black text-emerald-800 dark:text-emerald-300 block tabular-nums">
-                                الدرجة الممنوحة:{' '}
-                                {essayReview?.awardedMarks ??
-                                  essayGrade?.awardedMarks ??
-                                  (essayReview as any)?.teacherScore ??
-                                  (essayGrade as any)?.score ??
-                                  0}
-                                {(essayReview?.maxMarks || essayGrade?.maxMarks || q.marks) > 0
-                                  ? ` / ${essayReview?.maxMarks || essayGrade?.maxMarks || q.marks}`
-                                  : ''}
-                              </span>
-                              {(essayReview?.feedback ||
-                                essayGrade?.feedback ||
-                                (essayReview as any)?.teacherFeedback) && (
-                                <p className="text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                                  ملاحظة المعلمة:{' '}
-                                  {essayReview?.feedback ||
-                                    essayGrade?.feedback ||
-                                    (essayReview as any)?.teacherFeedback}
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 font-bold text-[11px] flex items-center gap-1.5">
-                              <Clock className="w-3.5 h-3.5 shrink-0" />
-                              <span>هذا السؤال قيد التصحيح من المعلمة.</span>
-                            </div>
-                          )}
-
-                          {(modelAnswer || isSafeImageUrl(modelAnswerImage)) && (
-                            <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 space-y-1.5">
-                              <span className="text-[10px] font-black text-indigo-700 dark:text-indigo-300 block">
-                                الإجابة النموذجية:
-                              </span>
-                              {modelAnswer && (
-                                <p className="text-indigo-950 dark:text-indigo-100 leading-relaxed whitespace-pre-line">
-                                  {modelAnswer}
-                                </p>
-                              )}
-                              {isSafeImageUrl(modelAnswerImage) && (
-                                <img
-                                  src={modelAnswerImage}
-                                  alt="الإجابة النموذجية"
-                                  className="max-h-56 rounded-lg border border-indigo-200 dark:border-indigo-800 object-contain bg-white"
-                                  referrerPolicy="no-referrer"
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {sol?.explanation && (
-                        <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 text-xs text-indigo-950 dark:text-indigo-100 leading-relaxed">
-                          <span className="font-black text-indigo-700 dark:text-indigo-300 ml-1">التوضيح:</span>
-                          {sol.explanation}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-5 sm:px-6 py-3.5 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0D0D0F] flex items-center justify-end">
-              <button
-                type="button"
-                onClick={() => setSelectedRow(null)}
-                className="px-5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 text-white text-xs font-black transition-colors cursor-pointer"
-              >
-                إغلاق
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </section>

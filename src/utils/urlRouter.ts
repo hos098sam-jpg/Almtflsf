@@ -7,6 +7,7 @@ export interface ParsedAppRoute {
   videoId?: string;
   fileId?: string;
   examId?: string;
+  submissionId?: string;
   teacherId?: string;
   adminTab?: string;
   tab?: string;
@@ -80,6 +81,15 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   }
   if (lowerFirst === 'login' || lowerFirst === 'signin') {
     return { view: 'login' };
+  }
+
+  // Dedicated standalone exam review route: /exam-review/:submissionId
+  if (lowerFirst === 'exam-review') {
+    return {
+      view: 'exam_review',
+      submissionId: second || undefined,
+      isAuthRequiredRoute: true,
+    };
   }
 
   // Dedicated standalone exam route: /exam/:examId
@@ -248,6 +258,13 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
     if (sub === 'account') {
       return { view: 'my_account', isAuthRequiredRoute: true };
     }
+    if (sub === 'attempts' || sub === 'attempt') {
+      return {
+        view: 'exam_review',
+        submissionId: third || undefined,
+        isAuthRequiredRoute: true,
+      };
+    }
     if (sub === 'courses') {
       if (!third) {
         return { view: 'my_courses', isAuthRequiredRoute: true };
@@ -316,13 +333,14 @@ export function buildPathFromState(params: {
   view: AppView;
   courseId?: string | null;
   examId?: string | null;
+  submissionId?: string | null;
   reviewOnly?: boolean;
   media?: CourseMediaRouteParams | null;
   teacherId?: string | null;
   adminTab?: string | null;
   tab?: string | null;
 }): string {
-  const { view, courseId, examId, reviewOnly, media, teacherId, adminTab, tab } = params;
+  const { view, courseId, examId, submissionId, reviewOnly, media, teacherId, adminTab, tab } = params;
 
   switch (view) {
     case 'home':
@@ -349,6 +367,8 @@ export function buildPathFromState(params: {
       return '/userprofile/courses';
     case 'my_account':
       return '/userprofile/account';
+    case 'exam_review':
+      return submissionId ? `/userprofile/attempts/${encodeURIComponent(submissionId)}` : '/userprofile/account';
     case 'exam_take': {
       const rawExam = String(examId || media?.examId || '').trim();
       const rawCourse = String(courseId || '').trim();

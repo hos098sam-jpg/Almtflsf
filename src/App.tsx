@@ -46,6 +46,7 @@ import { LandingHome } from './components/LandingHome';
 import { CoursesView } from './components/CoursesView';
 import { CourseDetailView } from './components/CourseDetailView';
 import { ExamTakeView } from './components/ExamTakeView';
+import { ExamAttemptReviewPage } from './components/ExamAttemptReviewPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ParentPortalView } from './components/ParentPortalView';
 import { AuthModal } from './components/AuthModal';
@@ -347,6 +348,9 @@ export default function App() {
         }
       : null
   );
+  const [activeReviewSubmissionId, setActiveReviewSubmissionId] = useState<string | null>(
+    () => initialParsedRoute.submissionId || null
+  );
   const [remoteExamState, setRemoteExamState] = useState<{
     examId: string;
     loading: boolean;
@@ -548,6 +552,12 @@ export default function App() {
         setActiveExamRoute(null);
       }
 
+      if (parsed.view === 'exam_review' && parsed.submissionId) {
+        setActiveReviewSubmissionId(parsed.submissionId);
+      } else if (parsed.view !== 'exam_review') {
+        setActiveReviewSubmissionId(null);
+      }
+
       setCurrentView(parsed.view);
     };
 
@@ -695,6 +705,7 @@ export default function App() {
           ? activeExamRoute?.courseId || selectedCourse?.id || pendingCourseId
           : selectedCourse?.id || pendingCourseId,
       examId: currentView === 'exam_take' ? activeExamRoute?.examId : null,
+      submissionId: currentView === 'exam_review' ? activeReviewSubmissionId : null,
       reviewOnly: currentView === 'exam_take' ? Boolean(activeExamRoute?.reviewOnly) : false,
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
@@ -741,6 +752,7 @@ export default function App() {
     activeExamRoute?.examId,
     activeExamRoute?.courseId,
     activeExamRoute?.reviewOnly,
+    activeReviewSubmissionId,
     selectedTeacherForView?.id,
     pendingTeacherId,
     adminRequestedTab,
@@ -3302,7 +3314,39 @@ export default function App() {
                 onNavigateToCourses={() => setCurrentView('courses')}
               />
             )}
-            {currentView === 'my_account' && !isTeacherUser && <MyAccountView currentUser={currentUser} allCourses={courses} platformSettings={platformSettings} onLogout={handleLogout} onNavigate={setCurrentView} onUpdateUser={(updated) => { handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s))); setCurrentUser(updated); saveCurrentUser(updated); }} onUpdateCourses={handleUpdateCourses} onOpenAuth={(mode) => handleOpenAuth(mode)} />}
+            {currentView === 'my_account' && !isTeacherUser && (
+              <MyAccountView
+                currentUser={currentUser}
+                allCourses={courses}
+                platformSettings={platformSettings}
+                onLogout={handleLogout}
+                onNavigate={setCurrentView}
+                onUpdateUser={(updated) => {
+                  handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));
+                  setCurrentUser(updated);
+                  saveCurrentUser(updated);
+                }}
+                onUpdateCourses={handleUpdateCourses}
+                onOpenAuth={(mode) => handleOpenAuth(mode)}
+                onViewReview={(subId) => {
+                  setActiveReviewSubmissionId(subId);
+                  setCurrentView('exam_review');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+            {currentView === 'exam_review' && (
+              <ExamAttemptReviewPage
+                submissionId={activeReviewSubmissionId || ''}
+                currentUser={currentUser}
+                allCourses={courses}
+                onBack={() => {
+                  setCurrentView('my_account');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onRequireAuth={() => handleOpenAuth('login')}
+              />
+            )}
             {currentView === 'my_account' && isTeacherUser && effectiveTeacher && (
               <TeacherPermissionsDashboard
                 currentTeacher={effectiveTeacher}

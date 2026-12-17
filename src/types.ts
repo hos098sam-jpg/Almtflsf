@@ -559,6 +559,7 @@ export type AppView =
   | 'forum'
   | 'my_account'
   | 'exam_take'
+  | 'exam_review'
   | 'login'
   | 'signup'
   | 'admin'
