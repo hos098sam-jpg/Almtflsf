@@ -17,12 +17,13 @@ import {
   getSavedUsers,
   saveStudentEnrolledCourse,
 } from '../data/initialData';
+import { toCleanUrlId } from '../utils/urlRouter';
 
 interface CoursesViewProps {
   courses: Course[];
   currentUser: User | null;
   teachers?: User[];
-  onSelectCourse: (course: Course) => void;
+  onSelectCourse: (course: Course, tab?: 'lessons' | 'enroll' | 'about') => void;
   onSelectTeacher?: (teacher: User) => void;
   onUpdateUser?: (user: User) => void;
   onOpenAuth?: () => void;
@@ -122,15 +123,21 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 )
               : 0;
 
+            const cleanId = encodeURIComponent(toCleanUrlId(course.id));
+            const courseStandaloneUrl = `/course/${cleanId}`;
+            const courseEnrollUrl = `/course/${cleanId}?tab=enroll`;
+
             return (
               <div
                 key={course.id}
-                onClick={() => onSelectCourse(course)}
-                className="group flex h-full cursor-pointer flex-col justify-between overflow-hidden rounded-[28px] border border-neutral-200 bg-white transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl dark:border-neutral-800 dark:bg-[#16161A] hover:-translate-y-1"
+                className="group flex h-full flex-col justify-between overflow-hidden rounded-[28px] border border-neutral-200 bg-white transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl dark:border-neutral-800 dark:bg-[#16161A] hover:-translate-y-1"
               >
                 <div>
                   {/* Cover Aspect Container */}
-                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
+                  <a
+                    href={courseStandaloneUrl}
+                    className="block relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer"
+                  >
                     <img
                       src={course.coverImage || courseCoverFallback}
                       alt={`كورس ${course.title} - ${course.schoolYear}`}
@@ -153,25 +160,28 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         <Play className="h-5 w-5 fill-white pr-0.5" />
                       </div>
                     </div>
-                  </div>
+                  </a>
 
                   {/* Course Body Information */}
                   <div className="p-5 sm:p-6 space-y-3.5">
 
                     {/* Title */}
-                    <h3 className="font-display line-clamp-2 text-base sm:text-lg font-black leading-snug text-[#151515] transition-colors group-hover:text-[#E31B23] dark:text-white">
+                    <a
+                      href={courseStandaloneUrl}
+                      className="block font-display line-clamp-2 text-base sm:text-lg font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white"
+                    >
                       {course.title}
-                    </h3>
+                    </a>
 
                     {/* Academic Composition Badges Strip */}
                     <div className="grid grid-cols-3 gap-2 pt-1">
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <Video className="h-3.5 w-3.5 text-[#E31B23] shrink-0" />
-                        <span className="truncate">{course.deliveryMode === 'live' ? 'حصص مباشرة' : videosCount > 0 ? `${videosCount} فيديو` : `${lessonsCount} درس`}</span>
+                        <span className="truncate">{videosCount > 0 ? `${videosCount} فيديو` : `${lessonsCount} درس`}</span>
                       </div>
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <FileText className="h-3.5 w-3.5 text-[#1769D2] shrink-0" />
-                        <span className="truncate">{course.deliveryMode === 'live' ? 'جدول حصص' : pdfsCount > 0 ? `${pdfsCount} مذكرة` : 'مذكرة PDF'}</span>
+                        <span className="truncate">{pdfsCount > 0 ? `${pdfsCount} مذكرة` : 'مذكرة PDF'}</span>
                       </div>
                       <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
                         <ClipboardCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
@@ -184,42 +194,34 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 {/* Footer Call to Action (CTA) */}
                 <div className="border-t border-neutral-100 dark:border-neutral-800 px-5 py-4">
                   {isEnrolled ? (
-                    <div className="flex items-center justify-between text-xs font-black text-emerald-600 dark:text-emerald-400">
+                    <a
+                      href={courseStandaloneUrl}
+                      className="flex items-center justify-between text-xs font-black text-emerald-600 dark:text-emerald-400 hover:opacity-85 transition-opacity"
+                    >
                       <span className="flex items-center gap-1.5">
                         <Check className="h-4 w-4" />
                         <span>متابعة الحصص الآن</span>
                       </span>
                       <ArrowLeft className="h-4 w-4 transform group-hover:-translate-x-1 transition-transform" />
-                    </div>
+                    </a>
                   ) : course.price === 0 ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!currentUser) {
-                          onOpenAuth?.();
-                          return;
-                        }
-                        const prev = currentUser.enrolledCourseIds || [];
-                        const updatedIds = Array.from(new Set([...prev, course.id]));
-                        const updatedUser: User = {
-                          ...currentUser,
-                          enrolledCourseIds: updatedIds,
-                        };
-                        saveCurrentUser(updatedUser);
-                        saveStudentEnrolledCourse(currentUser.id, course.id);
-                        const allUsers = getSavedUsers();
-                        saveUsers(allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
-                        onUpdateUser?.(updatedUser);
-                        onSelectCourse(course);
-                      }}
-                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black transition-colors cursor-pointer shadow-sm"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>فتح الكورس مجاناً ←</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <a
+                        href={courseStandaloneUrl}
+                        className="flex items-center justify-center rounded-xl border border-neutral-300 dark:border-neutral-700 py-2.5 text-xs font-black text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      >
+                        الدخول للكورس
+                      </a>
+                      <a
+                        href={courseEnrollUrl}
+                        className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black transition-colors shadow-sm"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>دخول مجاني !</span>
+                      </a>
+                    </div>
                   ) : (
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         {hasDiscount && (
                           <span className="font-mono-num text-xs text-neutral-400 line-through">
@@ -230,10 +232,21 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                           {course.price} {course.priceCurrency || 'ج.م'}
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white px-4 py-2 text-xs font-black transition-colors shadow-sm">
-                        <span>اشتراك الآن</span>
-                        <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={courseStandaloneUrl}
+                          className="inline-flex items-center rounded-xl border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-xs font-black text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                        >
+                          الدخول
+                        </a>
+                        <a
+                          href={courseEnrollUrl}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white px-4 py-2 text-xs font-black transition-colors shadow-sm"
+                        >
+                          <span>الاشتراك الآن</span>
+                          <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
+                        </a>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -139,6 +139,16 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
     window.print();
   };
 
+  const openExternalWhatsapp = (url: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
   // Handle Share WhatsApp with Supervisor
   const handleShareWithSupervisor = () => {
     if (!selectedStudent) return;
@@ -150,7 +160,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       `أود الاستفسار ومتابعة أداء ابني. شكراً جزيلاً.`;
 
     const encoded = encodeURIComponent(msg);
-    window.open(`https://wa.me/201040672314?text=${encoded}`, '_blank');
+    openExternalWhatsapp(`https://wa.me/201040672314?text=${encoded}`);
   };
 
   // Handle Send Report directly to Guardian WhatsApp
@@ -167,7 +177,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       `🔐 حالة التوثيق: تم توثيق وحفظ بيانات الطالب برمز واتساب لولي الأمر بنجاح ✅\n` +
       `بإشراف المشرف العام: أ. ${platformSettings.supervisorName}`;
 
-    window.open(`https://wa.me/20${cleanEgyptNum}?text=${encodeURIComponent(msg)}`, '_blank');
+    openExternalWhatsapp(`https://wa.me/20${cleanEgyptNum}?text=${encodeURIComponent(msg)}`);
   };
 
   if (!selectedStudent) {

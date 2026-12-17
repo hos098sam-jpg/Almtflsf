@@ -60,8 +60,9 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
+  const liveCourses = courses.filter((course) => course.deliveryMode === 'live');
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
-    filterCourseId || courses[0]?.id || ''
+    filterCourseId || liveCourses[0]?.id || ''
   );
   const [scheduledAt, setScheduledAt] = useState<string>(() => {
     const d = new Date(Date.now() + 60 * 60 * 1000);
@@ -88,13 +89,17 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   };
 
   useEffect(() => {
-    if (!selectedCourseId && (filterCourseId || courses[0]?.id)) {
-      setSelectedCourseId(filterCourseId || courses[0]?.id || '');
+    const isSelectedLive = liveCourses.some((c) => c.id === selectedCourseId);
+    if (!isSelectedLive && (filterCourseId || liveCourses[0]?.id)) {
+      setSelectedCourseId(filterCourseId || liveCourses[0]?.id || '');
     }
   }, [courses, filterCourseId, selectedCourseId]);
 
   const loadSessions = useCallback(async () => {
-    if (!currentUser?.id) return;
+    if (!currentUser?.id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const headers = await getClientAuthHeaders();
@@ -104,8 +109,10 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       }
       const q = filterCourseId ? `?courseId=${encodeURIComponent(filterCourseId)}` : '';
       const [sessRes, cfgRes] = await Promise.all([
-        fetch(`/api/live/sessions${q}`, { headers }),
-        isStaff ? fetch('/api/live/agora/config').then((r) => r.json()).catch(() => null) : Promise.resolve(null),
+        fetch(`/api/live/sessions${q}`, { headers, signal: AbortSignal.timeout(12000) }),
+        isStaff
+          ? fetch('/api/live/agora/config', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null)
+          : Promise.resolve(null),
       ]);
       const sessData = await sessRes.json().catch(() => null);
       if (sessRes.status === 401) {
@@ -116,7 +123,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
               sessData.sessionKilled === true)
         );
         if (!isForceLogout) {
-          setAuthError(sessData?.error || 'انتهت صلاحية الجلسة أو الرمز غير صالح. يرجى تسجيل الدخول مجدداً.');
+          setAuthError(null);
         }
       } else if (sessRes.ok && sessData?.success && Array.isArray(sessData.sessions)) {
         setAuthError(null);
@@ -128,7 +135,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         setAgoraConfig(cfgRes);
       }
     } catch {
-      // ignore transient error
+      // ignore transient error or timeout
     } finally {
       setLoading(false);
     }
@@ -385,15 +392,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     } catch {}
   };
 
-  const liveCourses = courses.filter((course) => course.deliveryMode === 'live');
   const visibleSessions = sessions.filter((s) => {
     const course = liveCourses.find((c) => c.id === s.courseId);
     if (!course) return false;
     if (isStaff) return true;
-    // Students see sessions for courses they are enrolled in or free courses (or if filtered inside course detail)
+    // Students see sessions for courses they are enrolled in or free live courses (or if filtered inside course detail)
     if (filterCourseId) return s.courseId === filterCourseId;
     const isEnrolled = Boolean(currentUser?.enrolledCourseIds?.includes(s.courseId));
-    return isEnrolled;
+    return isEnrolled || Number(course.price || 0) === 0;
   });
 
   if (activeStudioSession && currentUser) {
@@ -565,17 +571,17 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
             </div>
 
             <div>
-              <label className="block mb-1 text-slate-700 dark:text-slate-300">الكورس المرتبط *:</label>
+              <label className="block mb-1 text-slate-700 dark:text-slate-300">الكورس المباشر المرتبط *:</label>
               <select
                 required
                 value={selectedCourseId}
                 onChange={(e) => setSelectedCourseId(e.target.value)}
                 className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
               >
-                {courses.length === 0 ? (
-                  <option value="">لا توجد كورسات — أنشئ كورساً أولاً</option>
+                {liveCourses.length === 0 ? (
+                  <option value="">لا توجد كورسات بث مباشر — أنشئ كورساً بنوع (مباشر) أولاً</option>
                 ) : (
-                  courses.map((c) => (
+                  liveCourses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.title}
                     </option>

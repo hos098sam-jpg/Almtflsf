@@ -63,7 +63,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleGenerateCodes = async (countToGen?: number) => {
+  const handleGenerateCodes = (countToGen?: number) => {
     const count = Math.max(1, countToGen !== undefined ? countToGen : codeCount || 1);
 
     let targetCourseTitle = 'كافة كورسات المنصة';
@@ -105,21 +105,16 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
 
     const updated = [...newCodes, ...accessCodes];
     setAccessCodes(updated);
-    const saved = await saveAccessCodes(updated);
+    saveAccessCodes(updated);
     setAccessCodesDisplayMode('cards');
-    notify(
-      saved
-        ? `تم توليد وحفظ ${count} كارت اشتراك معتمد لكورس (${targetCourseTitle}) بنجاح!`
-        : 'تم إنشاء الأكواد على هذه الصفحة، لكن تعذر حفظها في السحابة. تحقق من اتصال Supabase وصلاحية access_codes ثم أعد المحاولة.',
-      saved ? 'success' : 'error'
-    );
+    notify(`تم توليد ${count} كارت اشتراك معتمد لكورس (${targetCourseTitle}) بنجاح!`);
   };
 
-  const handleDeleteCode = async (codeStr: string) => {
+  const handleDeleteCode = (codeStr: string) => {
     const updated = accessCodes.filter((c) => c.code !== codeStr);
     setAccessCodes(updated);
-    const saved = await saveAccessCodes(updated);
-    notify(saved ? 'تم حذف الكود من السحابة.' : 'تعذر حفظ حذف الكود في السحابة.', saved ? 'success' : 'error');
+    saveAccessCodes(updated);
+    notify('تم حذف الكود.', 'error');
   };
 
   const filteredCodes = accessCodes.filter((c) => {

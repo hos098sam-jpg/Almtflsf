@@ -44,6 +44,95 @@ export function playNotificationSound(): void {
   }
 }
 
+export interface DeviceNotificationOptions {
+  title: string;
+  body: string;
+  tag?: string;
+  url?: string;
+  requireInteraction?: boolean;
+}
+
+const NOTIFIED_LIVE_EVENTS_KEY = 'al_motafalsifa_notified_live_events';
+
+/**
+ * Displays a native device/phone notification via ServiceWorkerRegistration.showNotification
+ * (required for Android Chrome & installed PWAs) with Web Notification fallback.
+ */
+export async function showDeviceNotification(opts: DeviceNotificationOptions): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+
+  const targetUrl = opts.url || window.location.pathname || '/';
+  const notifOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+    body: opts.body,
+    icon: '/favicon-192x192.png',
+    badge: '/favicon-192x192.png',
+    dir: 'rtl',
+    lang: 'ar',
+    tag: opts.tag || `notif_${Date.now()}`,
+    renotify: true,
+    requireInteraction: opts.requireInteraction ?? true,
+    vibrate: [240, 120, 240],
+    data: { url: targetUrl },
+  };
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+      ]);
+      if (reg && 'showNotification' in reg) {
+        await reg.showNotification(opts.title, notifOptions);
+        return true;
+      }
+    } catch {}
+  }
+
+  try {
+    const n = new Notification(opts.title, notifOptions);
+    n.onclick = () => {
+      try {
+        window.focus();
+        if (targetUrl && targetUrl !== window.location.pathname) {
+          window.history.pushState({}, '', targetUrl);
+        }
+        n.close();
+      } catch {}
+    };
+    return true;
+  } catch (err) {
+    console.warn('Could not display device notification', err);
+    return false;
+  }
+}
+
+/**
+ * Ensures a live broadcast phone alert + chime is fired once per device per eventKey.
+ */
+export async function notifyLiveLectureOnce(
+  eventKey: string,
+  opts: DeviceNotificationOptions
+): Promise<boolean> {
+  try {
+    const raw = localStorage.getItem(NOTIFIED_LIVE_EVENTS_KEY);
+    const seen: Record<string, number> = raw ? JSON.parse(raw) : {};
+    if (seen[eventKey]) return false;
+
+    seen[eventKey] = Date.now();
+    // Keep only last 100 entries
+    const entries = Object.entries(seen).sort((a, b) => b[1] - a[1]).slice(0, 100);
+    localStorage.setItem(NOTIFIED_LIVE_EVENTS_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {}
+
+  playNotificationSound();
+  return showDeviceNotification({
+    ...opts,
+    tag: opts.tag || eventKey,
+    requireInteraction: true,
+  });
+}
+
 /**
  * Sends a notification from Admin, saves it to Supabase / cloud storage and local cache,
  * broadcasts it to all connected users in realtime, and triggers device Web Notification.
@@ -80,22 +169,13 @@ export async function broadcastNotification(
   // Play auditory feedback
   playNotificationSound();
 
-  // Trigger Device Web Notification if supported and permitted
-  if (typeof window !== 'undefined' && 'Notification' in window) {
-    if (Notification.permission === 'granted') {
-      try {
-        new Notification(title, {
-          body: message,
-          icon: '/logo.png',
-          dir: 'rtl',
-          lang: 'ar',
-          badge: '/logo.png',
-        });
-      } catch (err) {
-        console.warn('Could not display device notification', err);
-      }
-    }
-  }
+  // Trigger Device Web Notification via Service Worker / Notification API
+  void showDeviceNotification({
+    title,
+    body: message,
+    tag: newNotif.id,
+    requireInteraction: priority === 'urgent',
+  });
 
   return newNotif;
 }

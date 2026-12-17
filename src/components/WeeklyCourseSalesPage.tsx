@@ -17,6 +17,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { getClientAuthHeaders } from '../utils/authToken';
+import { formatStudentDisplayName } from '../utils/nameUtils';
 
 interface SaleTransaction {
   id: string;
@@ -109,7 +110,10 @@ export const WeeklyCourseSalesPage: React.FC = () => {
     setError(null);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/admin/weekly-sales', { headers });
+      const res = await fetch('/api/admin/weekly-sales', {
+        headers,
+        signal: AbortSignal.timeout(15000),
+      });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(json?.error || 'تعذر تحميل تقرير المبيعات الأسبوعية.');
@@ -119,7 +123,11 @@ export const WeeklyCourseSalesPage: React.FC = () => {
         setExpandedWeekKey((prev) => prev || json.weeks[0].weekKey);
       }
     } catch (err: any) {
-      setError(err?.message || 'حدث خطأ أثناء تحميل بيانات المبيعات.');
+      setError(
+        err?.name === 'TimeoutError'
+          ? 'انتهت مهلة تحميل تقرير المبيعات. يرجى المحاولة مجدداً.'
+          : err?.message || 'حدث خطأ أثناء تحميل بيانات المبيعات.'
+      );
     } finally {
       setLoading(false);
     }
@@ -402,7 +410,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                               className="hover:bg-white dark:hover:bg-slate-900/80 transition-colors"
                             >
                               <td className="p-3.5 pr-5 font-black text-slate-900 dark:text-white">
-                                {tx.studentName}
+                                {formatStudentDisplayName(tx.studentName)}
                               </td>
                               <td
                                 className="p-3.5 font-mono text-slate-600 dark:text-slate-300"

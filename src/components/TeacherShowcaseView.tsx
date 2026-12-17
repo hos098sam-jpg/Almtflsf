@@ -18,6 +18,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { Course, PlatformSettings, User } from '../types';
+import { toCleanUrlId } from '../utils/urlRouter';
 
 interface TeacherShowcaseViewProps {
   teacher: User;
@@ -385,25 +386,27 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                 : 0;
 
               return (
-                <div
+                <a
                   key={course.id}
-                  onClick={() => onSelectCourse(course)}
+                  href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}`}
                   className="bg-white border border-slate-200 rounded-[28px] overflow-hidden shadow-xs hover:shadow-md hover:border-indigo-300 transition-all cursor-pointer group flex flex-col justify-between"
                 >
                   <div>
                     <div className="relative h-48 overflow-hidden bg-slate-100">
-                      <img
-                        src={course.coverImage}
-                        alt={`كورس ${course.title} - ${course.schoolYear}`}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src =
-                            'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?q=80&w=800&auto=format&fit=crop';
-                        }}
-                      />
+                      {course.coverImage ? (
+                        <img
+                          src={course.coverImage}
+                          alt={`كورس ${course.title} - ${course.schoolYear}`}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/30">
+                          <BookOpen className="w-10 h-10" />
+                        </div>
+                      )}
                       <div className="absolute top-3 right-3 flex flex-col gap-1.5 items-start">
                         <span className="text-[10px] font-black px-3 py-1 rounded-full bg-slate-900/80 text-white backdrop-blur-md">
                           {course.schoolYear}
@@ -488,22 +491,20 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                       )}
 
                       {/* Integrated stats indicators */}
-                      {!isLiveCourse && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 flex items-center gap-1">
-                            <Layers className="w-3 h-3" />
-                            <span>{lessonsCount} دروس</span>
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 flex items-center gap-1">
-                            <Video className="w-3 h-3" />
-                            <span>{videosCount} فيديو</span>
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 flex items-center gap-1">
-                            <FileText className="w-3 h-3" />
-                            <span>{pdfsCount} PDF</span>
-                          </span>
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 flex items-center gap-1">
+                          <Layers className="w-3 h-3" />
+                          <span>{lessonsCount} دروس</span>
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 flex items-center gap-1">
+                          <Video className="w-3 h-3" />
+                          <span>{videosCount} فيديو</span>
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 flex items-center gap-1">
+                          <FileText className="w-3 h-3" />
+                          <span>{pdfsCount} PDF</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -518,7 +519,7 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                </div>
+                </a>
               );
             })}
           </div>

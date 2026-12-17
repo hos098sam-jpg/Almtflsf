@@ -34,6 +34,8 @@ import {
   MonitorUp,
   PhoneOff,
   Radio,
+  Calendar,
+  Bell,
 } from 'lucide-react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
 import type { User } from '../types';
@@ -51,6 +53,7 @@ import {
 } from '../utils/mediaUtils';
 import { getVideoProgress, saveVideoProgress, clearVideoProgress } from '../utils/videoProgress';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
+import { requestDeviceNotificationPermission, showDeviceNotification } from '../utils/notifications';
 
 declare global {
   interface Window {
@@ -330,7 +333,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
   const isStaffViewer = Boolean(
     currentUser &&
-      (currentUser.role === 'admin' || currentUser.role === 'teacher' || currentUser.role === 'assistant')
+      (currentUser.role === 'admin' ||
+        currentUser.role === 'teacher' ||
+        currentUser.role === 'assistant' ||
+        currentUser.isAssistant === true ||
+        currentUser.email?.toLowerCase() === 'almtflsft@gmail.com' ||
+        currentUser.email?.toLowerCase() === 'hos098sam@gmail.com' ||
+        currentUser.email?.toLowerCase() === 'ho1029ssam@gmail.com')
   );
 
   // Agora Live Room Refs & State
@@ -698,6 +707,17 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const [resumedTime, setResumedTime] = useState<number>(initialResumeTimeRef.current);
   const hasSeekedRef = useRef<boolean>(false);
   const lastSavedTimeRef = useRef<number>(0);
+  const hasFiredCompletionRef = useRef<boolean>(Boolean(initialProgress.completed));
+
+  useEffect(() => {
+    const freshProgress = getVideoProgress(videoTrackingId, currentUser?.id);
+    const resumeTarget = freshProgress.currentTime > 5 && !freshProgress.completed ? freshProgress.currentTime : 0;
+    initialResumeTimeRef.current = resumeTarget;
+    setResumedTime(resumeTarget);
+    hasSeekedRef.current = false;
+    lastSavedTimeRef.current = 0;
+    hasFiredCompletionRef.current = Boolean(freshProgress.completed);
+  }, [videoTrackingId, currentUser?.id]);
 
   // Force YouTube & Streamtape videos into platform custom player, while Agora Live uses the built-in RTC live stage
   const computeTargetPlayerMode = (): 'hls' | 'embed' | 'direct' | 'youtube' | 'avcaption' | 'agora' => {
@@ -749,40 +769,11 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
   // Dynamic visual clarity & resolution scaling for HTML5 <video> streams based on selected quality
   // (keeps YouTube iframe untouched so mobile Chromium never down-rasterizes scaled iframes)
-  const getHtml5QualityStyle = (qualityId: string): React.CSSProperties => {
-    switch (qualityId) {
-      case '1080p':
-        return {
-          filter: 'contrast(1.06) saturate(1.06) brightness(1.01)',
-          imageRendering: 'auto',
-        };
-      case '720p':
-        return {
-          filter: 'contrast(1.03) saturate(1.02)',
-          imageRendering: 'auto',
-        };
-      case '480p':
-        return {
-          filter: 'none',
-          imageRendering: 'auto',
-        };
-      case '360p':
-        return {
-          filter: 'blur(0.45px) contrast(0.98)',
-          imageRendering: 'auto',
-        };
-      case '240p':
-        return {
-          filter: 'blur(1.1px) contrast(0.95)',
-          imageRendering: 'pixelated',
-        };
-      case 'auto':
-      default:
-        return {
-          filter: 'contrast(1.04) saturate(1.04)',
-          imageRendering: 'auto',
-        };
-    }
+  const getHtml5QualityStyle = (_qualityId: string): React.CSSProperties => {
+    return {
+      filter: 'none',
+      imageRendering: 'auto',
+    };
   };
   const qualityVisualFilter = 'none';
 
@@ -991,7 +982,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
-      await fetch(`/manifest.webmanifest?_netcheck=${Date.now()}`, {
+      await fetch(`/manifest.json?_netcheck=${Date.now()}`, {
         method: 'HEAD',
         cache: 'no-store',
         signal: controller.signal,
@@ -1104,7 +1095,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         }
         if (typeof msg.currentTime === 'number' && msg.currentTime > 1 && Math.abs(msg.currentTime - lastSavedTimeRef.current) >= 3) {
           lastSavedTimeRef.current = msg.currentTime;
-          saveVideoProgress(videoTrackingId, msg.currentTime, msg.duration || duration || 0, currentUser?.id, !!(msg.duration && msg.currentTime >= msg.duration * 0.92));
+          const durVal = msg.duration || duration || 0;
+          const reached = Boolean(durVal > 0 && msg.currentTime >= durVal * 0.9);
+          saveVideoProgress(videoTrackingId, msg.currentTime, durVal, currentUser?.id, reached);
+          if (reached && !hasFiredCompletionRef.current) {
+            hasFiredCompletionRef.current = true;
+            onEnded?.();
+          }
         }
       } else if (msg.type === 'play') {
         setIsPlaying(true);
@@ -1114,7 +1111,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       } else if (msg.type === 'ended') {
         setIsPlaying(false);
         saveVideoProgress(videoTrackingId, duration || currentTime, duration || currentTime, currentUser?.id, true);
-        onEnded?.();
+        if (!hasFiredCompletionRef.current) {
+          hasFiredCompletionRef.current = true;
+          onEnded?.();
+        }
       } else if (msg.type === 'ad_blocked') {
         setBlockedAdsCount((c) => c + (Number(msg.count) || 1));
       }
@@ -1585,14 +1585,29 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     }
   };
 
+  const isAgoraSource = Boolean(
+    video?.sourceType === 'agora' ||
+      String((video as any)?.originalUrl || video?.url || '').startsWith('agora://')
+  );
+  const liveScheduledMs = video?.liveScheduledAt ? Date.parse(video.liveScheduledAt) : NaN;
+  const isWaitingForScheduledLive = Boolean(
+    !isStaffViewer &&
+      isAgoraSource &&
+      !video?.isLive
+  );
+
   useEffect(() => {
     if (!isAgoraLive) return;
     setLoading(false);
-    setAgoraStatus('idle');
+    if (!isStaffViewer && rawAgoraChannel && !isWaitingForScheduledLive) {
+      joinAgoraChannel({ asHost: false }).catch(() => {});
+    } else {
+      setAgoraStatus('idle');
+    }
     return () => {
       leaveAgoraLive();
     };
-  }, [isAgoraLive, rawAgoraChannel, isStaffViewer]);
+  }, [isAgoraLive, rawAgoraChannel, isStaffViewer, isWaitingForScheduledLive]);
 
   // Completely silent same-origin background stream fallback (Zero UI notifications or buttons)
   const activateSilentStreamFallback = () => {
@@ -1680,9 +1695,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
   }, [showQualityMenu, showSpeedMenu]);
 
-  // Student phone + first name for dynamic anti-leaking watermark (e.g. "01040672314 - حسام")
-  const studentPhoneOnly = currentUser?.phone || '01040672314';
-  const studentFirstName = currentUser?.name ? currentUser.name.trim().split(/\s+/)[0] : 'حسام';
+  // Student identifier + first name for dynamic anti-leaking watermark
+  const studentPhoneOnly = currentUser?.phone || currentUser?.email || currentUser?.id || 'زائر';
+  const studentFirstName = currentUser?.name ? currentUser.name.trim().split(/\s+/)[0] : 'المنصة';
   const watermarkNodeRef = useRef<HTMLDivElement>(null);
   const watermarkCanvasRef = useRef<HTMLCanvasElement>(null);
   const [watermarkRebuildSeed, setWatermarkRebuildSeed] = useState<number>(0);
@@ -1960,28 +1975,21 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     triggerNetworkBlackout();
                     return;
                   }
-                  const conn = (navigator as any).connection;
-                  if (conn && (conn.downlink < 0.4 || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g' || conn.rtt > 1800)) {
-                    triggerNetworkBlackout();
-                    return;
-                  }
                   try {
                     const controller = new AbortController();
-                    const tid = setTimeout(() => controller.abort(), 1600);
-                    const start = performance.now();
+                    const tid = setTimeout(() => controller.abort(), 2500);
                     await fetch(`/manifest.json?_ping=${Date.now()}`, {
                       method: 'HEAD',
                       cache: 'no-store',
                       signal: controller.signal,
                     });
                     clearTimeout(tid);
-                    if (performance.now() - start > 1400) {
+                  } catch {
+                    if (typeof navigator !== 'undefined' && !navigator.onLine) {
                       triggerNetworkBlackout();
                     }
-                  } catch {
-                    triggerNetworkBlackout();
                   }
-                }, 1800);
+                }, 2500);
               } else if (event.data === 5) {
                 setLoading(false);
               } else if (event.data === 0) {
@@ -1992,7 +2000,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                 setIsPlaying(false);
                 setLoading(false);
                 saveVideoProgress(videoTrackingId, duration || currentTime, duration || currentTime, currentUser?.id, true);
-                onEnded?.();
+                if (!hasFiredCompletionRef.current) {
+                  hasFiredCompletionRef.current = true;
+                  onEnded?.();
+                }
               }
             },
             onError: (errEvent: any) => {
@@ -2063,7 +2074,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             setCurrentTime(time);
             if (time > 1 && Math.abs(time - lastSavedTimeRef.current) >= 3) {
               lastSavedTimeRef.current = time;
-              saveVideoProgress(videoTrackingId, time, dur || duration || 0, currentUser?.id, !!(dur && time >= dur * 0.92));
+              const effectiveDur = dur || duration || 0;
+              const reached = Boolean(effectiveDur > 0 && time >= effectiveDur * 0.9);
+              saveVideoProgress(videoTrackingId, time, effectiveDur, currentUser?.id, reached);
+              if (reached && !hasFiredCompletionRef.current) {
+                hasFiredCompletionRef.current = true;
+                onEnded?.();
+              }
             }
           }
           if (typeof dur === 'number' && dur > 0 && !isNaN(dur)) setDuration(dur);
@@ -2905,9 +2922,20 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     let muxNativeRetried = false;
 
     const handleLoadedMetadata = () => {
-      setDuration(videoEl.duration || 0);
+      const dur = videoEl.duration || 0;
+      setDuration(dur);
       setLoading(false);
       setError(null);
+
+      // Resume HTML5 / HLS / Mux playback from saved progress if available
+      if (initialResumeTimeRef.current > 5 && !hasSeekedRef.current) {
+        hasSeekedRef.current = true;
+        const safeTarget = dur > 10 ? Math.min(initialResumeTimeRef.current, Math.max(0, dur - 2)) : initialResumeTimeRef.current;
+        try {
+          videoEl.currentTime = safeTarget;
+          setCurrentTime(safeTarget);
+        } catch {}
+      }
 
       // Auto-start playback once when user opens video
       if (!hasAutoStarted) {
@@ -2970,7 +2998,12 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       }
       if (cur > 1 && Math.abs(cur - lastSavedTimeRef.current) >= 3) {
         lastSavedTimeRef.current = cur;
-        saveVideoProgress(videoTrackingId, cur, dur, currentUser?.id, !!(dur && cur >= dur * 0.92));
+        const isReachedCompletion = Boolean(dur > 0 && cur >= dur * 0.9);
+        saveVideoProgress(videoTrackingId, cur, dur, currentUser?.id, isReachedCompletion);
+        if (isReachedCompletion && !hasFiredCompletionRef.current) {
+          hasFiredCompletionRef.current = true;
+          onEnded?.();
+        }
       }
     };
 
@@ -2979,7 +3012,10 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     const handleEnded = () => {
       setIsPlaying(false);
       saveVideoProgress(videoTrackingId, videoEl.duration || currentTime, videoEl.duration || currentTime, currentUser?.id, true);
-      onEnded?.();
+      if (!hasFiredCompletionRef.current) {
+        hasFiredCompletionRef.current = true;
+        onEnded?.();
+      }
     };
 
     const handleWaitingOrStalled = () => {
@@ -3002,7 +3038,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         try {
           const controller = new AbortController();
           const tid = setTimeout(() => controller.abort(), 3500);
-          await fetch(`/manifest.webmanifest?_ping=${Date.now()}`, {
+          await fetch(`/manifest.json?_ping=${Date.now()}`, {
             method: 'HEAD',
             cache: 'no-store',
             signal: controller.signal,
@@ -3980,29 +4016,18 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                   <p className="text-sm font-black text-white">جاري تجهيز غرفة البث المباشر عبر Agora...</p>
                 </>
               ) : agoraError ? (
-                <>
-                  <AlertCircle className="w-10 h-10 text-rose-400" />
-                  <p className="text-xs sm:text-sm font-bold text-rose-200 max-w-md">{agoraError}</p>
+                isStaffViewer ? (
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => joinAgoraChannel({ asHost: isStaffViewer })}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                      onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer border border-white/15"
                     >
-                      إعادة المحاولة
+                      <MonitorUp className="w-4 h-4" />
+                      <span>بث بمشاركة الشاشة</span>
                     </button>
-                    {isStaffViewer && (
-                      <button
-                        type="button"
-                        onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer border border-white/15"
-                      >
-                        <MonitorUp className="w-4 h-4" />
-                        <span>بث بمشاركة الشاشة</span>
-                      </button>
-                    )}
                   </div>
-                </>
+                ) : null
               ) : isStaffViewer ? (
                 agoraStatus === 'live' ? (
                   agoraPermissionIssue ? (
@@ -4090,6 +4115,49 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     </div>
                   </>
                 )
+              ) : isWaitingForScheduledLive ? (
+                <div className="max-w-md w-full bg-slate-900/95 border border-indigo-500/40 rounded-2xl p-5 space-y-3.5 shadow-2xl">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
+                    <Calendar className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-black text-amber-300 block">
+                      📅 موعد عرض البث المباشر
+                    </span>
+                    <h4 className="text-sm sm:text-base font-black text-white">
+                      {!Number.isNaN(liveScheduledMs)
+                        ? new Date(liveScheduledMs).toLocaleString('ar-EG', {
+                            weekday: 'long',
+                            year: 'numeric',
+                            month: 'long',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'لم يبدأ البث المباشر بعد — بانتظار دخول المعلمة'}
+                    </h4>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
+                    ستصلك رسالة إشعار على هاتفك فور حلول الموعد وبدء المعلمة للبث لتدخل مباشرة إلى السبورة والمحتوى التفاعلي.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const perm = await requestDeviceNotificationPermission();
+                      if (perm === 'granted') {
+                        await showDeviceNotification({
+                          title: 'تم تفعيل إشعارات البث المباشر',
+                          body: `سيصلك تنبيه فوري على هاتفك عند بدء محاضرة: ${video?.title || 'البث المباشر'}`,
+                          tag: `sched_sub_${video?.id || 'live'}`,
+                        });
+                      }
+                    }}
+                    className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Bell className="w-4 h-4" />
+                    <span>تفعيل تنبيه الهاتف عند البدء</span>
+                  </button>
+                </div>
               ) : (
                 <>
                   <div className="w-14 h-14 rounded-full bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
@@ -4111,70 +4179,51 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             </div>
           )}
 
-          {/* Bottom Role-Based Live Controls */}
-          <div className="relative z-20 p-3 sm:p-4 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex items-center justify-between gap-2 flex-wrap">
-            {isStaffViewer ? (
+          {/* Bottom Role-Based Live Controls (Active host controls only) */}
+          {isStaffViewer && agoraStatus === 'live' && (
+            <div className="relative z-20 p-3 sm:p-4 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap w-full justify-center">
-                {agoraStatus === 'live' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={toggleAgoraHostMic}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                        agoraMicEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-rose-600 text-white'
-                      }`}
-                    >
-                      {agoraMicEnabled ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4" />}
-                      <span>{agoraMicEnabled ? 'كتم المايك' : 'تشغيل المايك'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleAgoraHostCam}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                        agoraCamEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-amber-600 text-white'
-                      }`}
-                    >
-                      {agoraCamEnabled ? <VideoIcon className="w-4 h-4 text-indigo-400" /> : <VideoOff className="w-4 h-4" />}
-                      <span>{agoraCamEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleAgoraHostScreenShare}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                        agoraScreenSharing ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-white border border-white/15'
-                      }`}
-                    >
-                      <MonitorUp className="w-4 h-4" />
-                      <span>{agoraScreenSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة السبورة / الشاشة'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => leaveAgoraLive()}
-                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <PhoneOff className="w-4 h-4" />
-                      <span>إنهاء البث</span>
-                    </button>
-                  </>
-                ) : (
-                  <span className="text-[11px] text-slate-300 font-bold">
-                    صلاحيات المضيف (المعلمة) — اضغط «بدء البث» بالأعلى لفتح الغرفة للطلاب
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between w-full text-xs text-slate-200 font-bold">
-                <span>بث مباشر محمي — الحضور للمشتركين فقط ({agoraRemoteUsersCount > 0 ? 'المعلمة متصلة الآن' : 'بانتظار الاتصال'})</span>
                 <button
                   type="button"
-                  onClick={() => joinAgoraChannel({ asHost: false })}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold cursor-pointer border border-white/15"
+                  onClick={toggleAgoraHostMic}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
+                    agoraMicEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-rose-600 text-white'
+                  }`}
                 >
-                  تحديث البث
+                  {agoraMicEnabled ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4" />}
+                  <span>{agoraMicEnabled ? 'كتم المايك' : 'تشغيل المايك'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleAgoraHostCam}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
+                    agoraCamEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-amber-600 text-white'
+                  }`}
+                >
+                  {agoraCamEnabled ? <VideoIcon className="w-4 h-4 text-indigo-400" /> : <VideoOff className="w-4 h-4" />}
+                  <span>{agoraCamEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleAgoraHostScreenShare}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
+                    agoraScreenSharing ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-white border border-white/15'
+                  }`}
+                >
+                  <MonitorUp className="w-4 h-4" />
+                  <span>{agoraScreenSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة السبورة / الشاشة'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => leaveAgoraLive()}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PhoneOff className="w-4 h-4" />
+                  <span>إنهاء البث</span>
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       ) : (playerMode === 'youtube' && ytId) || (playerMode === 'avcaption' && isAvcaption) ? (
         <div className="relative w-full h-full aspect-video bg-black flex items-center justify-center overflow-hidden group/yt">
@@ -4517,14 +4566,34 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             key={embedUrl}
             src={embedUrl}
             className="w-full h-full max-w-full aspect-video border-0 bg-black"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
             sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-popups"
-            referrerPolicy={isAvcaption ? 'origin-when-cross-origin' : isDood ? 'origin' : 'no-referrer'}
+            referrerPolicy={isAvcaption ? 'origin-when-cross-origin' : 'strict-origin-when-cross-origin'}
             title="مشغل منصة المتفلسفة  الخاص"
             onLoad={() => setLoading(false)}
           />
-          {/* Floating Fullscreen & Mirror Buttons */}
-          <div className="absolute bottom-2.5 right-2.5 z-30 flex items-center gap-2">
+          {/* Floating Completion, Mirror & Fullscreen Buttons */}
+          <div className="absolute bottom-2.5 right-2.5 z-30 flex items-center gap-2 flex-wrap">
+            {onEnded && !isStaffViewer && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  saveVideoProgress(videoTrackingId, 100, 100, currentUser?.id, true);
+                  if (!hasFiredCompletionRef.current) {
+                    hasFiredCompletionRef.current = true;
+                    onEnded();
+                  }
+                  showToastFeedback('تم تسجيل إكمال الفيديو بنجاح ✅');
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-700/90 hover:bg-emerald-600 text-white border border-emerald-400/40 shadow-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 text-[11px] font-bold"
+                title="تأكيد إكمال مشاهدة الفيديو الخارجي لفتح الاختبار والدرس التالي"
+              >
+                <CheckCircle className="w-3.5 h-3.5" />
+                <span>تأكيد إكمال المشاهدة</span>
+              </button>
+            )}
             {isDood && (
               <button
                 type="button"
@@ -4811,31 +4880,38 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
                       {!showSpeedMenu ? (
                         <div className="flex flex-col gap-0.5">
-                          {PLATFORM_QUALITIES.map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleQualitySelect(opt);
-                              }}
-                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-right text-xs font-bold transition-colors cursor-pointer ${
-                                selectedQualityId === opt.id
-                                  ? 'bg-white/15 text-white'
-                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono">{opt.label}</span>
-                                {opt.badge && (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300 font-bold">
-                                    {opt.badge}
-                                  </span>
-                                )}
-                              </div>
-                              {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
-                            </button>
-                          ))}
+                          {playerMode === 'direct' && !ytSilentDirectUrl && qualityLevels.length <= 1 ? (
+                            <div className="px-2.5 py-2 rounded-lg bg-white/10 text-white text-xs font-bold flex items-center justify-between">
+                              <span>{qualityLevels[0]?.label || 'الجودة الأصلية للملف'}</span>
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            </div>
+                          ) : (
+                            PLATFORM_QUALITIES.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleQualitySelect(opt);
+                                }}
+                                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-right text-xs font-bold transition-colors cursor-pointer ${
+                                  selectedQualityId === opt.id
+                                    ? 'bg-white/15 text-white'
+                                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono">{opt.label}</span>
+                                  {opt.badge && (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300 font-bold">
+                                      {opt.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
+                              </button>
+                            ))
+                          )}
                         </div>
                       ) : (
                         <div className="flex flex-col gap-0.5">

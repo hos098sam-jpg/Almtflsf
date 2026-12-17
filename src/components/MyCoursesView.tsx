@@ -15,6 +15,7 @@ import {
   BookmarkCheck
 } from 'lucide-react';
 import { Course, User, AppView } from '../types';
+import { toCleanUrlId } from '../utils/urlRouter';
 
 interface MyCoursesViewProps {
   currentUser: User | null;
@@ -309,8 +310,8 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
 
                 {/* Footer Action */}
                 <div className="p-5 pt-0">
-                  <button
-                    onClick={() => onSelectCourse(course)}
+                  <a
+                    href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}${!isDirectlyEnrolled && !isFree ? '?tab=enroll' : ''}`}
                     className={`w-full py-3 px-4 rounded-2xl font-black text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer ${
                       isDirectlyEnrolled || isFree
                         ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/20'
@@ -325,7 +326,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
                         ? 'دخول وتثبيت الكورس المجاني'
                         : 'تفعيل الاشتراك بالكود'}
                     </span>
-                  </button>
+                  </a>
                 </div>
               </div>
             );

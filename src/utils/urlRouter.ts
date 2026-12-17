@@ -9,6 +9,7 @@ export interface ParsedAppRoute {
   examId?: string;
   teacherId?: string;
   adminTab?: string;
+  tab?: string;
   isProtectedMediaRoute?: boolean;
   isAuthRequiredRoute?: boolean;
 }
@@ -20,11 +21,11 @@ export interface CourseMediaRouteParams {
   examId?: string;
 }
 
-const ENTITY_PREFIX_REGEX = /^(course|lesson|sec|section|vid|video|pdf|file|exam|user|teacher)[-_]/i;
+const ENTITY_PREFIX_REGEX = /^(?:(?:course|lesson|sec|section|vid|video|pdf|file|exam|user|teacher)[-_])+/i;
 
 /**
  * Strips common internal prefixes (e.g. `course-2140713070631` -> `2140713070631`,
- * `vid_874798` -> `874798`) so URLs stay clean and readable with entity names and IDs.
+ * `course-teacher-1797005683062` -> `1797005683062`) so URLs stay clean and match reliably.
  */
 export function toCleanUrlId(rawId?: string | null): string {
   const val = String(rawId || '').trim();
@@ -42,15 +43,18 @@ export function matchesUrlId(entityId?: string | null, urlSegment?: string | nul
     rawSeg = decodeURIComponent(rawSeg);
   } catch {}
   if (!rawEntity || !rawSeg) return false;
-  if (rawEntity === rawSeg) return true;
-  return toCleanUrlId(rawEntity) === toCleanUrlId(rawSeg);
+  if (rawEntity === rawSeg || rawEntity.toLowerCase() === rawSeg.toLowerCase()) return true;
+  const cleanEntity = toCleanUrlId(rawEntity);
+  const cleanSeg = toCleanUrlId(rawSeg);
+  return Boolean(cleanEntity && cleanSeg && (cleanEntity === cleanSeg || cleanEntity.toLowerCase() === cleanSeg.toLowerCase()));
 }
 
 /**
  * Parses a browser pathname into an AppView and clean route parameters.
  */
 export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
-  const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  const [pathPart, queryPart] = (pathname || '/').split('?');
+  const cleanPath = pathPart.replace(/\/+$/, '') || '/';
   const segments = cleanPath.split('/').filter(Boolean).map((s) => {
     try {
       return decodeURIComponent(s);
@@ -58,6 +62,9 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
       return s;
     }
   });
+
+  const queryParams = new URLSearchParams(queryPart || '');
+  const urlTab = queryParams.get('tab') || undefined;
 
   if (segments.length === 0) {
     return { view: 'home' };
@@ -72,6 +79,65 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   if (lowerFirst === 'login' || lowerFirst === 'signin') {
     return { view: 'login' };
   }
+
+  // Independent Course direct routes: /course/:courseId or /courses/:courseId
+  if (lowerFirst === 'course' || (lowerFirst === 'courses' && second)) {
+    const courseId = second;
+    if (!courseId) {
+      return { view: 'courses' };
+    }
+
+    if ((third || '').toLowerCase() === 'sections' && fourth) {
+      const lessonId = fourth;
+      const mediaKind = (fifth || '').toLowerCase();
+      if (mediaKind === 'video' && sixth) {
+        return {
+          view: 'course_detail',
+          courseId,
+          lessonId,
+          videoId: sixth,
+          tab: urlTab,
+          isProtectedMediaRoute: true,
+          isAuthRequiredRoute: true,
+        };
+      }
+      if ((mediaKind === 'files' || mediaKind === 'file' || mediaKind === 'pdf') && sixth) {
+        return {
+          view: 'course_detail',
+          courseId,
+          lessonId,
+          fileId: sixth,
+          tab: urlTab,
+          isProtectedMediaRoute: true,
+          isAuthRequiredRoute: true,
+        };
+      }
+      if (mediaKind === 'exam' && sixth) {
+        return {
+          view: 'course_detail',
+          courseId,
+          lessonId,
+          examId: sixth,
+          tab: urlTab,
+          isProtectedMediaRoute: true,
+          isAuthRequiredRoute: true,
+        };
+      }
+      return {
+        view: 'course_detail',
+        courseId,
+        lessonId,
+        tab: urlTab,
+      };
+    }
+
+    return {
+      view: 'course_detail',
+      courseId,
+      tab: urlTab,
+    };
+  }
+
   if (lowerFirst === 'courses') {
     return { view: 'courses' };
   }
@@ -95,9 +161,32 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   }
 
   if (lowerFirst === 'admin') {
+    const sub = (second || '').toLowerCase();
+    if (sub === 'courses') {
+      if (!third) {
+        return { view: 'admin', adminTab: 'courses', isAuthRequiredRoute: true };
+      }
+      const thirdLower = third.toLowerCase();
+      if (thirdLower === 'new') {
+        return { view: 'admin_course_add', isAuthRequiredRoute: true };
+      }
+      const action = (fourth || '').toLowerCase();
+      if (action === 'lessons') {
+        return { view: 'admin_course_lessons', courseId: third, isAuthRequiredRoute: true };
+      }
+      if (action === 'discount') {
+        return { view: 'admin_course_discount', courseId: third, isAuthRequiredRoute: true };
+      }
+      if (action === 'edit' || !fourth) {
+        return { view: 'admin_course_edit', courseId: third, isAuthRequiredRoute: true };
+      }
+    }
+
+    const queryCourseId = queryParams.get('courseId') || undefined;
     return {
       view: 'admin',
       adminTab: second || undefined,
+      courseId: queryCourseId,
       isAuthRequiredRoute: true,
     };
   }
@@ -199,8 +288,9 @@ export function buildPathFromState(params: {
   media?: CourseMediaRouteParams | null;
   teacherId?: string | null;
   adminTab?: string | null;
+  tab?: string | null;
 }): string {
-  const { view, courseId, media, teacherId, adminTab } = params;
+  const { view, courseId, media, teacherId, adminTab, tab } = params;
 
   switch (view) {
     case 'home':
@@ -230,21 +320,47 @@ export function buildPathFromState(params: {
     case 'course_detail': {
       const cleanCourse = toCleanUrlId(courseId);
       if (!cleanCourse) return '/courses';
-      const base = `/userprofile/courses/course/${encodeURIComponent(cleanCourse)}`;
+      const base = `/course/${encodeURIComponent(cleanCourse)}`;
       const cleanLesson = toCleanUrlId(media?.lessonId);
+      let fullPath = base;
       if (cleanLesson && media?.videoId) {
-        return `${base}/sections/${encodeURIComponent(cleanLesson)}/video/${encodeURIComponent(toCleanUrlId(media.videoId))}`;
+        fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}/video/${encodeURIComponent(toCleanUrlId(media.videoId))}`;
+      } else if (cleanLesson && media?.fileId) {
+        fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}/files/${encodeURIComponent(toCleanUrlId(media.fileId))}`;
+      } else if (cleanLesson && media?.examId) {
+        fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}/exam/${encodeURIComponent(toCleanUrlId(media.examId))}`;
+      } else if (cleanLesson) {
+        fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}`;
       }
-      if (cleanLesson && media?.fileId) {
-        return `${base}/sections/${encodeURIComponent(cleanLesson)}/files/${encodeURIComponent(toCleanUrlId(media.fileId))}`;
+      if (tab && tab !== 'lessons' && !media?.videoId && !media?.fileId && !media?.examId) {
+        fullPath += `?tab=${encodeURIComponent(tab)}`;
       }
-      if (cleanLesson && media?.examId) {
-        return `${base}/sections/${encodeURIComponent(cleanLesson)}/exam/${encodeURIComponent(toCleanUrlId(media.examId))}`;
+      return fullPath;
+    }
+    case 'admin': {
+      const base = adminTab ? `/admin/${encodeURIComponent(adminTab)}` : '/admin';
+      if (adminTab === 'manual_exam' && courseId) {
+        const cleanCourse = toCleanUrlId(courseId);
+        if (cleanCourse) {
+          return `${base}?courseId=${encodeURIComponent(cleanCourse)}`;
+        }
       }
       return base;
     }
-    case 'admin':
-      return adminTab ? `/admin/${encodeURIComponent(adminTab)}` : '/admin';
+    case 'admin_course_add':
+      return '/admin/courses/new';
+    case 'admin_course_lessons': {
+      const cleanCourse = toCleanUrlId(courseId);
+      return cleanCourse ? `/admin/courses/${encodeURIComponent(cleanCourse)}/lessons` : '/admin/courses';
+    }
+    case 'admin_course_edit': {
+      const cleanCourse = toCleanUrlId(courseId);
+      return cleanCourse ? `/admin/courses/${encodeURIComponent(cleanCourse)}/edit` : '/admin/courses';
+    }
+    case 'admin_course_discount': {
+      const cleanCourse = toCleanUrlId(courseId);
+      return cleanCourse ? `/admin/courses/${encodeURIComponent(cleanCourse)}/discount` : '/admin/courses';
+    }
     case 'teacher_dashboard':
       return '/teacher/dashboard';
     case 'teacher_add_course':

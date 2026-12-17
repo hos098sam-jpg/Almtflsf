@@ -55,15 +55,14 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
   const [courseTitle, setCourseTitle] = useState(existingCourse?.title || '');
   const [deliveryMode, setDeliveryMode] = useState<CourseDeliveryMode>(existingCourse?.deliveryMode || 'recorded');
   const [courseYear, setCourseYear] = useState<SchoolYearGrade>(existingCourse?.schoolYear as SchoolYearGrade || 'الصف الأول الثانوي');
-  const [courseDivision, setCourseDivision] = useState<string>(existingCourse?.division || teacherSpecialty || 'عام لجميع الشعب');
-  const [coursePrice, setCoursePrice] = useState<number>(existingCourse?.price || 0);
+  const [courseDivision, setCourseDivision] = useState<string>(
+    existingCourse?.division || (teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب' ? teacherSpecialty : '')
+  );
+  const [coursePrice, setCoursePrice] = useState<number | ''>(existingCourse ? existingCourse.price : '');
   const [coursePaymentPhone, setCoursePaymentPhone] = useState<string>(existingCourse?.paymentPhone || '');
   const [coursePaymentQrCode, setCoursePaymentQrCode] = useState<string>(existingCourse?.paymentQrCode || '');
   const [courseDescription, setCourseDescription] = useState(existingCourse?.description || '');
-  const [courseCoverImage, setCourseCoverImage] = useState(
-    existingCourse?.coverImage ||
-    'https://images.unsplash.com/photo-1532094349884-543bc11b234d?q=80&w=800&auto=format&fit=crop'
-  );
+  const [courseCoverImage, setCourseCoverImage] = useState(existingCourse?.coverImage || '');
 
   const [managingLessonsCourse, setManagingLessonsCourse] = useState<Course | null>(null);
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -117,10 +116,6 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
     }
     if (!courseTitle.trim()) {
       showToast('يرجى إدخال اسم الكورس', 'error');
-      return;
-    }
-    if (deliveryMode === 'live' && existingCourse && ((existingCourse.lessons || []).length || (existingCourse.exams || []).length)) {
-      showToast('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر. أنشئي كورساً مباشراً منفصلاً.', 'error');
       return;
     }
 
@@ -181,8 +176,8 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
       const updated = [newCourse, ...allCourses];
       onUpdateCourses(updated);
       saveCourses(updated);
-      showToast(deliveryMode === 'live' ? 'تم إنشاء الكورس المباشر. أضيفي جدول الحصص من مركز البث المباشر.' : 'تم إنشاء الكورس المسجل بنجاح!');
-      if (deliveryMode === 'recorded') setTimeout(() => setManagingLessonsCourse(newCourse), 700);
+      showToast('تم إنشاء الكورس بنجاح! يمكنك إضافة الدروس والحصص الآن.');
+      setTimeout(() => setManagingLessonsCourse(newCourse), 700);
     }
   };
 
@@ -291,7 +286,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                 className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-indigo-500 text-right"
               >
                 <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
+                <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
               </select>
             </div>
 
@@ -333,6 +328,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                     onChange={(e) => setCourseDivision(e.target.value)}
                     className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold text-right"
                   >
+                    <option value="">اختر الشعبة...</option>
                     <option value="بكالوريا">بكالوريا</option>
                     <option value="عام">عام</option>
                     <option value="أزهر">أزهر</option>
@@ -354,7 +350,8 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   type="number"
                   min="0"
                   value={coursePrice}
-                  onChange={(e) => setCoursePrice(Number(e.target.value))}
+                  onChange={(e) => setCoursePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="0 = مجاني بالكامل"
                   className="w-full p-3.5 pl-14 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-bold text-right"
                 />
                 <span className="absolute left-4 top-3.5 text-xs text-slate-400 font-black">ج.م</span>
@@ -383,11 +380,11 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   dir="ltr"
                   value={coursePaymentPhone}
                   onChange={(e) => setCoursePaymentPhone(e.target.value)}
-                  placeholder="مثال: 01040672314"
+                  placeholder="مثال: 01030102744"
                   className="w-full p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-black font-mono text-left"
                 />
                 <p className="text-[10px] text-slate-500">
-                  في حال تركه فارغاً سيظهر رقم فودافون كاش الافتراضي للمنصة تلقائياً (01040672314).
+                  في حال تركه فارغاً سيظهر رقم فودافون كاش الافتراضي للمنصة تلقائياً (01030102744).
                 </p>
               </div>
 
@@ -449,15 +446,38 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
               صورة غلاف الكورس
             </label>
             <div className="flex flex-col sm:flex-row items-center gap-4">
-              <div className="w-full sm:w-48 h-32 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
-                <img
-                  src={courseCoverImage}
-                  alt="غلاف الكورس"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+              {courseCoverImage ? (
+                <div className="relative w-full sm:w-48 h-32 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
+                  <img
+                    src={courseCoverImage}
+                    alt="غلاف الكورس"
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCourseCoverImage('')}
+                    className="absolute top-2 left-2 w-6 h-6 rounded-full bg-rose-600 text-white text-xs font-black flex items-center justify-center cursor-pointer shadow"
+                    title="حذف الصورة"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : (
+                <div className="w-full sm:w-48 h-32 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-col items-center justify-center text-slate-400 text-[11px] font-bold shrink-0 gap-1">
+                  <ImageIcon className="w-6 h-6" />
+                  <span>لم يتم رفع صورة بعد</span>
+                </div>
+              )}
 
               <div className="flex-1 space-y-2 w-full">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={courseCoverImage.startsWith('data:') ? '' : courseCoverImage}
+                  onChange={(e) => setCourseCoverImage(e.target.value)}
+                  placeholder="رابط الصورة (URL) - اختياري..."
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono text-left"
+                />
                 <input
                   type="file"
                   accept="image/*"
@@ -465,7 +485,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
                 />
                 <p className="text-[11px] text-slate-400">
-                  يمكنك رفع صورة من جهازك، أو استخدام الصورة الافتراضية.
+                  يمكنك رفع صورة من جهازك أو لصق رابط مباشر (اختياري).
                 </p>
               </div>
             </div>

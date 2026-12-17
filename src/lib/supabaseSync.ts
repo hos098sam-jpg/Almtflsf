@@ -14,6 +14,13 @@ import type {
   WalletRechargeCode,
 } from '../types';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
+import {
+  extractRegistrationProfileFields,
+  formatStudentDisplayName,
+  isPlaceholderPersonName,
+  mergePreservingUserFields,
+  resolvePreferredPersonName,
+} from '../utils/nameUtils';
 
 let lastSupabaseError: string | null = null;
 
@@ -334,6 +341,7 @@ export function hydrateCourseWithProtectedMedia(
 function mapRowToUser(row: any): User | null {
   if (!row || !row.id) return null;
   const profile = (row.profile_data && typeof row.profile_data === 'object') ? row.profile_data : {};
+  const extracted = extractRegistrationProfileFields({ ...profile, profile_data: profile, name: row.name || profile.name, phone: row.phone || profile.phone, email: row.email || profile.email });
   const rowEnrolled = Array.isArray(row.enrolled_course_ids) ? row.enrolled_course_ids.filter(Boolean) : [];
   const profileEnrolled = Array.isArray(profile.enrolledCourseIds) ? profile.enrolledCourseIds.filter(Boolean) : [];
   const resolvedEnrolled =
@@ -345,13 +353,20 @@ function mapRowToUser(row: any): User | null {
   const rawStatus = row.status || profile.status || 'active';
   const normalizedStatus = rawStatus === 'approved' ? 'active' : rawStatus;
 
+  const resolvedName =
+    resolvePreferredPersonName(extracted, row, profile) ||
+    (!isPlaceholderPersonName(row.name) ? String(row.name).trim() : '') ||
+    (!isPlaceholderPersonName(profile.name) ? String(profile.name).trim() : '') ||
+    formatStudentDisplayName({ ...extracted, phone: row.phone || profile.phone }, row.phone || profile.phone);
+
   const merged: User = {
     ...profile,
+    ...extracted,
     id: row.id,
     uid: row.auth_uid || profile.uid || row.id,
-    email: row.email || profile.email || '',
-    phone: row.phone || profile.phone || '',
-    name: row.name || profile.name || 'مستخدم المنصة',
+    email: row.email || profile.email || extracted.email || '',
+    phone: row.phone || profile.phone || extracted.phone || '',
+    name: resolvedName,
     role: row.role || profile.role || 'student',
     status: normalizedStatus,
     walletBalance:
@@ -361,9 +376,9 @@ function mapRowToUser(row: any): User | null {
     enrolledCourseIds: Array.from(new Set(resolvedEnrolled)),
     updatedAt: profile.updatedAt || row.updated_at || undefined,
     _enrolledSynced: true,
-    registeredAt: profile.registeredAt || new Date().toISOString().split('T')[0],
-    schoolYear: profile.schoolYear || 'الصف الأول الثانوي',
-    parentPhone: profile.parentPhone || '',
+    registeredAt: profile.registeredAt || extracted.registeredAt || new Date().toISOString().split('T')[0],
+    schoolYear: profile.schoolYear || extracted.schoolYear || 'الصف الأول الثانوي',
+    parentPhone: profile.parentPhone || extracted.parentPhone || extracted.fatherPhone || extracted.motherPhone || '',
     platform: 'al_motafalsifa',
   };
   delete (merged as any).password;
@@ -373,12 +388,17 @@ function mapRowToUser(row: any): User | null {
 function mapUserToRow(user: User, authUid?: string | null) {
   const enrolled = Array.from(new Set((Array.isArray(user.enrolledCourseIds) ? user.enrolledCourseIds : []).filter(Boolean)));
   const updatedAt = user.updatedAt || new Date().toISOString();
+  const safeName = resolvePreferredPersonName(user) || (!isPlaceholderPersonName(user.name) ? String(user.name || '').trim() : '');
   const cleanProfile = {
     ...user,
+    ...(safeName ? { name: safeName } : {}),
     enrolledCourseIds: enrolled,
     updatedAt,
     _enrolledSynced: true,
   };
+  if (isPlaceholderPersonName(cleanProfile.name)) {
+    cleanProfile.name = '';
+  }
   delete (cleanProfile as any).password;
   delete (cleanProfile as any)._freshServerSession;
   const rawStatus = user.status || 'active';
@@ -388,7 +408,7 @@ function mapUserToRow(user: User, authUid?: string | null) {
     ...(authUid ? { auth_uid: authUid } : {}),
     email: (user.email || '').trim().toLowerCase() || null,
     phone: (user.phone || '').trim() || null,
-    name: user.name || '',
+    name: safeName,
     role: user.role || 'student',
     status: dbStatus,
     wallet_balance: Number(user.walletBalance || 0),
@@ -460,7 +480,9 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
           .then(() => {}, () => {});
       }
       const mapped = mapRowToUser({ ...matched, auth_uid: matched.auth_uid || authUser.id });
-      return mapped ? { ...mapped, uid: authUser.id } : null;
+      if (!mapped) return null;
+      const metaFields = extractRegistrationProfileFields({ user_metadata: authUser.user_metadata });
+      return mergePreservingUserFields<User>(metaFields, { ...mapped, uid: authUser.id }, { preferIncomingReal: true });
     }
 
     return null;
@@ -519,30 +541,57 @@ export async function supabaseLoginWithIdentifier(
         void client.auth.signOut({ scope: 'others' }).catch(() => {});
       }
 
+      const meta = (authUser.user_metadata || {}) as Record<string, any>;
+      const metaFields = extractRegistrationProfileFields({ user_metadata: meta });
+
       if (!profile) {
-        const meta = (authUser.user_metadata || {}) as Record<string, any>;
+        const metaResolvedName = resolvePreferredPersonName(metaFields, meta);
+        const fallbackPhone = metaFields.phone || meta.phone || (isAdminEmail ? '01040672314' : cleanDigits || '');
         const synthesized: User = {
           id: authUser.id,
           uid: authUser.id,
+          ...metaFields,
           name:
-            meta.name ||
-            (isAdminEmail ? 'إدارة المنصة' : isTeacherEmail ? 'أ/ سوزان كريم فهمي' : 'طالب منصة المتفلسفة'),
+            metaResolvedName ||
+            (isAdminEmail ? 'إدارة المنصة' : isTeacherEmail ? 'أ/ سوزان كريم فهمي' : formatStudentDisplayName(metaFields, fallbackPhone)),
+          firstName: metaFields.firstName || meta.firstName || '',
+          secondName: metaFields.secondName || meta.secondName || '',
+          thirdName: metaFields.thirdName || meta.thirdName || '',
+          lastName: metaFields.lastName || meta.lastName || '',
           email: lowerEmail,
-          phone: meta.phone || (isAdminEmail ? '01040672314' : cleanDigits || ''),
-          parentPhone: meta.parentPhone || '',
-          schoolYear: 'الصف الأول الثانوي',
+          phone: fallbackPhone,
+          parentPhone: metaFields.parentPhone || metaFields.fatherPhone || metaFields.motherPhone || meta.parentPhone || '',
+          fatherPhone: metaFields.fatherPhone || meta.fatherPhone || '',
+          motherPhone: metaFields.motherPhone || meta.motherPhone || '',
+          parentJob: metaFields.parentJob || meta.parentJob || '',
+          schoolName: metaFields.schoolName || meta.schoolName || '',
+          governorate: metaFields.governorate || meta.governorate || '',
+          educationSystem: metaFields.educationSystem || meta.educationSystem || '',
+          division: metaFields.division || meta.division || '',
+          gender: metaFields.gender || meta.gender || '',
+          religion: metaFields.religion || meta.religion || '',
+          schoolYear: metaFields.schoolYear || meta.schoolYear || 'الصف الأول الثانوي',
           role: isAdminEmail ? 'admin' : isTeacherEmail ? 'teacher' : 'student',
           status: 'active',
           enrolledCourseIds: [],
           walletBalance: 0,
-          registeredAt: new Date().toISOString().split('T')[0],
+          registeredAt: metaFields.registeredAt || new Date().toISOString().split('T')[0],
           platform: 'al_motafalsifa',
         };
-        void client
-          .from('platform_users')
-          .upsert(mapUserToRow(synthesized, authUser.id), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        if (!metaResolvedName && !metaFields.schoolName && !metaFields.fatherPhone) {
+          (synthesized as any)._isFallbackStub = true;
+        }
+        // Only upsert into platform_users immediately if we have actual registration details (or admin/teacher),
+        // so an empty metadata login never overwrites an existing fuller record in platform_users.
+        if (metaResolvedName || metaFields.schoolName || metaFields.fatherPhone || isAdminEmail || isTeacherEmail) {
+          void client
+            .from('platform_users')
+            .upsert(mapUserToRow(synthesized, authUser.id), { onConflict: 'id' })
+            .then(() => {}, () => {});
+        }
         profile = synthesized;
+      } else {
+        profile = mergePreservingUserFields<User>(metaFields, profile, { preferIncomingReal: true });
       }
 
       // Strip any previous device's session tokens so new login mints a fresh single-device token
@@ -570,6 +619,9 @@ export async function supabaseSignupStudent(
 
   const cleanEmail = email.trim().toLowerCase();
   const cleanPass = password.trim();
+  const resolvedFullName = resolvePreferredPersonName(profileData);
+  const cleanPhoneVal = (profileData.phone || '').trim();
+  const cleanParentVal = (profileData.parentPhone || profileData.fatherPhone || profileData.motherPhone || '').trim();
 
   try {
     const { data, error } = await client.auth.signUp({
@@ -577,9 +629,23 @@ export async function supabaseSignupStudent(
       password: cleanPass,
       options: {
         data: {
-          name: profileData.name || '',
-          phone: profileData.phone || '',
-          parentPhone: profileData.parentPhone || '',
+          name: resolvedFullName,
+          firstName: (profileData.firstName || '').trim(),
+          secondName: (profileData.secondName || '').trim(),
+          thirdName: (profileData.thirdName || '').trim(),
+          lastName: (profileData.lastName || '').trim(),
+          phone: cleanPhoneVal,
+          parentPhone: cleanParentVal,
+          fatherPhone: (profileData.fatherPhone || '').trim(),
+          motherPhone: (profileData.motherPhone || '').trim(),
+          parentJob: (profileData.parentJob || '').trim(),
+          schoolYear: (profileData.schoolYear || '').trim(),
+          division: (profileData.division || '').trim(),
+          governorate: (profileData.governorate || '').trim(),
+          schoolName: (profileData.schoolName || '').trim(),
+          educationSystem: (profileData.educationSystem || '').trim(),
+          gender: (profileData.gender || '').trim(),
+          religion: (profileData.religion || '').trim(),
         },
       },
     });
@@ -599,29 +665,30 @@ export async function supabaseSignupStudent(
     const finalUser: User = {
       id: authUser.id,
       uid: authUser.id,
-      name: (profileData.name || 'طالب منصة المتفلسفة').trim(),
-      firstName: profileData.firstName || '',
-      secondName: profileData.secondName || '',
-      thirdName: profileData.thirdName || '',
-      lastName: profileData.lastName || '',
+      name: (resolvedFullName || formatStudentDisplayName(profileData, cleanPhoneVal)).trim(),
+      firstName: (profileData.firstName || '').trim(),
+      secondName: (profileData.secondName || '').trim(),
+      thirdName: (profileData.thirdName || '').trim(),
+      lastName: (profileData.lastName || '').trim(),
       email: cleanEmail,
-      phone: (profileData.phone || '').trim(),
-      parentPhone: (profileData.parentPhone || profileData.fatherPhone || profileData.motherPhone || '').trim(),
-      fatherPhone: profileData.fatherPhone || '',
-      motherPhone: profileData.motherPhone || '',
-      schoolName: profileData.schoolName || '',
-      governorate: profileData.governorate || 'السويس',
-      educationSystem: profileData.educationSystem || 'عربي',
-      division: profileData.division || '',
-      gender: profileData.gender || 'ذكر',
-      religion: profileData.religion || 'التربية الدينية الإسلامية',
-      schoolYear: profileData.schoolYear || 'الصف الأول الثانوي',
+      phone: cleanPhoneVal,
+      parentPhone: cleanParentVal,
+      fatherPhone: (profileData.fatherPhone || '').trim(),
+      motherPhone: (profileData.motherPhone || '').trim(),
+      parentJob: (profileData.parentJob || '').trim(),
+      schoolName: (profileData.schoolName || '').trim(),
+      governorate: (profileData.governorate || 'السويس').trim(),
+      educationSystem: (profileData.educationSystem || 'عربي').trim(),
+      division: (profileData.division || '').trim(),
+      gender: (profileData.gender || 'ذكر').trim() as any,
+      religion: (profileData.religion || 'التربية الدينية الإسلامية').trim(),
+      schoolYear: (profileData.schoolYear || 'الصف الأول الثانوي').trim() as any,
       role: 'student',
       status: 'active',
       enrolledCourseIds: [],
       walletBalance: 0,
       examResults: {},
-      registeredAt: new Date().toISOString().split('T')[0],
+      registeredAt: profileData.registeredAt || new Date().toISOString().split('T')[0],
       platform: 'al_motafalsifa',
     };
 
@@ -892,34 +959,29 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
       if (mediaErr) {
         setLastSupabaseError(
           /row-level security|permission denied/i.test(mediaErr.message || '')
-            ? 'رفض RLS حفظ محتوى الدروس المحمي: تأكد من صلاحيات الحساب.'
+            ? 'رفض RLS حفظ ملفات وميديا الكورس: تأكد من تسجيل الدخول بحساب الإدارة على Supabase Auth.'
             : mediaErr.message
         );
         return false;
       }
     }
 
-    // Remove course rows explicitly marked deleted (or all rows if caller explicitly cleared everything)
+    // Remove any course rows in Supabase that were deleted or cleared
     try {
-      const explicitDeletes = Array.isArray(deletedCourseIds) ? deletedCourseIds.filter(Boolean) : [];
-      if (explicitDeletes.length > 0) {
-        const { error: delErr } = await client.from('courses').delete().in('id', explicitDeletes);
-        if (delErr) {
-          setLastSupabaseError(delErr.message);
-          return false;
-        }
-      } else if (courses.length === 0) {
-        const { data: existingRows } = await client.from('courses').select('id');
-        if (Array.isArray(existingRows) && existingRows.length > 0) {
-          const allIds = existingRows.map((r: any) => r?.id).filter(Boolean);
-          if (allIds.length > 0) {
-            const { error: delErr } = await client.from('courses').delete().in('id', allIds);
-            if (delErr) {
-              setLastSupabaseError(delErr.message);
-              return false;
-            }
+      const { data: existingRows } = await client.from('courses').select('id');
+      if (Array.isArray(existingRows)) {
+        const toDelete = existingRows
+          .map((r: any) => r?.id)
+          .filter((id: string) => id && (deletedCourseIds.includes(id) || !activeIds.has(id)));
+        if (toDelete.length > 0) {
+          const { error: delErr } = await client.from('courses').delete().in('id', toDelete);
+          if (delErr) {
+            setLastSupabaseError(delErr.message);
+            return false;
           }
         }
+      } else if (deletedCourseIds.length > 0) {
+        await client.from('courses').delete().in('id', deletedCourseIds);
       }
     } catch {}
 
@@ -956,13 +1018,35 @@ export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: s
 
   try {
     if (isPrivileged) {
-      const { data, error } = await client.from('platform_users').select('*');
-      if (error || !Array.isArray(data)) {
-        if (error) setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر قراءة المستخدمين من Supabase'));
+      const [{ data, error }, storeUsers] = await Promise.all([
+        client.from('platform_users').select('*'),
+        loadStoreKeyFromSupabase('users').catch(() => null),
+      ]);
+      const tableUsers = !error && Array.isArray(data)
+        ? data.map(mapRowToUser).filter((u): u is User => Boolean(u))
+        : [];
+      const fallbackStoreUsers = Array.isArray(storeUsers)
+        ? (storeUsers as User[]).filter((u) => u && u.id)
+        : [];
+
+      if (error && fallbackStoreUsers.length === 0) {
+        setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر قراءة المستخدمين من Supabase'));
         return null;
       }
+
+      const mergedMap = new Map<string, User>();
+      for (const su of fallbackStoreUsers) {
+        if (!su?.id) continue;
+        mergedMap.set(su.id, su);
+      }
+      for (const tu of tableUsers) {
+        if (!tu?.id) continue;
+        const prev = mergedMap.get(tu.id);
+        mergedMap.set(tu.id, prev ? mergePreservingUserFields<User>(prev, tu, { preferIncomingReal: true }) : tu);
+      }
+
       setLastSupabaseError(null);
-      return data.map(mapRowToUser).filter((u): u is User => Boolean(u));
+      return Array.from(mergedMap.values());
     }
 
     const resultMap = new Map<string, User>();
@@ -1013,16 +1097,38 @@ export async function saveSingleUserToSupabase(user: User): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client || !user?.id) return false;
   try {
-    const { data: sessionData } = await client.auth.getSession();
+    const sessionData = await Promise.race([
+      client.auth.getSession().then((r) => r.data).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
     const authUid =
       sessionData?.session?.user && (user.id === sessionData.session.user.id || user.email === sessionData.session.user.email)
         ? sessionData.session.user.id
         : undefined;
-    const { error } = await client
-      .from('platform_users')
-      .upsert(mapUserToRow(user, authUid), { onConflict: 'id' });
-    if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ بيانات المستخدم في Supabase'));
+
+    let userToSave = user;
+    try {
+      const { data: existingRows } = await client
+        .from('platform_users')
+        .select('*')
+        .eq('id', user.id)
+        .limit(1);
+      if (Array.isArray(existingRows) && existingRows[0]) {
+        const existingMapped = mapRowToUser(existingRows[0]);
+        if (existingMapped) {
+          userToSave = mergePreservingUserFields<User>(existingMapped, user, { preferIncomingReal: true });
+        }
+      }
+    } catch {}
+
+    const upsertOutcome = await Promise.race([
+      client.from('platform_users').upsert(mapUserToRow(userToSave, authUid), { onConflict: 'id' }),
+      new Promise<{ error: { message: string } }>((resolve) =>
+        setTimeout(() => resolve({ error: { message: 'انتهت مهلة الحفظ في السحابة.' } }), 6000)
+      ),
+    ]);
+    if (upsertOutcome?.error) {
+      setLastSupabaseError(formatSupabaseSyncError(upsertOutcome.error, 'تعذر حفظ بيانات المستخدم في Supabase'));
       return false;
     }
     setLastSupabaseError(null);
@@ -1038,44 +1144,12 @@ export async function saveUsersToSupabase(users: User[]): Promise<boolean> {
   if (!client || !Array.isArray(users)) return false;
   if (users.length === 0) return true;
   try {
-    const byId = new Map<string, ReturnType<typeof mapUserToRow>>();
-    for (const u of users) {
-      if (!u?.id) continue;
-      byId.set(String(u.id), mapUserToRow(u));
-    }
-    const dedupedRows = Array.from(byId.values());
-    if (dedupedRows.length === 0) return true;
-
-    const seenEmails = new Set<string>();
-    const rows = dedupedRows.map((r) => {
-      if (r.email) {
-        if (seenEmails.has(r.email)) {
-          return { ...r, email: null };
-        }
-        seenEmails.add(r.email);
-      }
-      return r;
-    });
-
+    const rows = users.filter((u) => u?.id).map((u) => mapUserToRow(u));
+    if (rows.length === 0) return true;
     const { error } = await client.from('platform_users').upsert(rows, { onConflict: 'id' });
     if (error) {
-      // Retry per row so one conflicting row doesn't block other student subscriptions
-      let anySuccess = false;
-      for (const row of rows) {
-        const { error: singleErr } = await client.from('platform_users').upsert(row, { onConflict: 'id' });
-        if (!singleErr) {
-          anySuccess = true;
-        } else if (row.email && /unique|duplicate/i.test(singleErr.message || '')) {
-          const { error: retryErr } = await client
-            .from('platform_users')
-            .upsert({ ...row, email: null }, { onConflict: 'id' });
-          if (!retryErr) anySuccess = true;
-        }
-      }
-      if (!anySuccess) {
-        setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في Supabase'));
-        return false;
-      }
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في Supabase'));
+      return false;
     }
     setLastSupabaseError(null);
     return true;

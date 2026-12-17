@@ -244,12 +244,27 @@ export function getSyncAuthTokenForBeacon(): string | null {
   return null;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 async function getValidSupabaseToken(
   activeIdentity: { id: string; uid: string; email: string; phone: string; role: string },
   forceRefresh: boolean
 ): Promise<string | null> {
   if (!isSupabaseConfigured()) {
-    await initSupabaseConfigFromServer().catch(() => false);
+    await withTimeout(initSupabaseConfigFromServer().catch(() => false), 1800, false);
   }
   if (!isSupabaseConfigured()) return null;
 
@@ -257,8 +272,11 @@ async function getValidSupabaseToken(
     const sb = getSupabaseClient();
     if (!sb) return null;
 
-    const { data } = await sb.auth.getSession();
+    const { data } = await withTimeout(sb.auth.getSession(), 2000, { data: { session: null } } as any);
     let session = data?.session || null;
+    if (!session && !forceRefresh) {
+      return null;
+    }
 
     const nowSec = Math.floor(Date.now() / 1000);
     const expiringSoon =
@@ -267,9 +285,13 @@ async function getValidSupabaseToken(
       (typeof session.expires_at === 'number' && session.expires_at <= nowSec + 90) ||
       isAuthTokenExpired(session.access_token, 90);
 
-    if (expiringSoon) {
+    if (expiringSoon && session?.refresh_token) {
       try {
-        const { data: refreshed } = await sb.auth.refreshSession();
+        const { data: refreshed } = await withTimeout(
+          sb.auth.refreshSession(),
+          2500,
+          { data: { session: null } } as any
+        );
         if (refreshed?.session?.access_token) {
           session = refreshed.session;
         }
@@ -304,10 +326,13 @@ export async function getClientAuthToken(forceRefresh = false): Promise<string |
       doesServerTokenMatchIdentity(savedServerToken, activeIdentity)
   );
 
-  // Cloudflare Pages Functions (including Mux playback-token) validates the
-  // Supabase JWT through auth.getUser(). Prefer it whenever available. The
-  // server-issued token remains a fallback for the legacy Node deployment.
-  const sbToken = await getValidSupabaseToken(activeIdentity, forceRefresh);
+  // If we already hold a valid server HMAC token and caller didn't force refresh,
+  // don't let slow Supabase network refreshes stall the UI.
+  const sbToken = await withTimeout(
+    getValidSupabaseToken(activeIdentity, forceRefresh),
+    hasValidServerToken && !forceRefresh ? 1500 : 4500,
+    null
+  );
   if (sbToken) {
     return sbToken;
   }

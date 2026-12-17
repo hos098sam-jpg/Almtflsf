@@ -11,7 +11,7 @@ export interface DoodConfig {
 }
 
 export function getDoodConfig(): DoodConfig {
-  let fileKey = '580005mrplbue013uqbfpk';
+  let fileKey = '';
   let fileBaseUrl = 'https://doodapi.co/api';
   try {
     if (fs.existsSync(CONFIG_FILE_PATH)) {
@@ -21,7 +21,7 @@ export function getDoodConfig(): DoodConfig {
       if (parsed.baseUrl) fileBaseUrl = parsed.baseUrl;
     }
   } catch {}
-  const apiKey = (process.env.DOOD_API_KEY || fileKey || '580005mrplbue013uqbfpk').trim();
+  const apiKey = (process.env.DOOD_API_KEY || fileKey || '').trim();
   const baseUrl = (process.env.DOOD_API_BASE_URL || fileBaseUrl || 'https://doodapi.co/api').trim().replace(/\/+$/, '');
   return {
     apiKey,
@@ -57,6 +57,9 @@ export function isDoodConfigured(): boolean {
 // Helper to make GET requests to DoodStream API
 async function doodGet(endpoint: string, params: Record<string, any> = {}) {
   const cfg = getDoodConfig();
+  if (!cfg.apiKey) {
+    throw new Error('مفتاح DoodStream API غير مضبوط. يرجى إضافة DOOD_API_KEY في متغيرات البيئة.');
+  }
   const url = `${cfg.baseUrl.replace(/\/api$/, '')}/api${endpoint}`;
   const response = await axios.get(url, {
     params: {

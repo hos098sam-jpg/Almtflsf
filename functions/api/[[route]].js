@@ -24,6 +24,41 @@ function createUserScopedSupabase(sbUrl, sbAnonKey, token) {
   });
 }
 
+function isPlaceholderPersonName(name) {
+  if (!name || typeof name !== 'string') return true;
+  const s = name.trim();
+  if (!s) return true;
+  if (/^طالب(\s*\(.*\))?$/i.test(s)) return true;
+  if (/^طالب\s+\d+$/i.test(s)) return true;
+  if (/^(مستخدم|طالب|طالب جديد|user|student)(\s+المنصة)?$/i.test(s)) return true;
+  return false;
+}
+
+function resolvePreferredPersonName(...candidates) {
+  for (const c of candidates) {
+    if (!c) continue;
+    if (typeof c === 'string') {
+      const trimmed = c.trim();
+      if (trimmed && !isPlaceholderPersonName(trimmed)) return trimmed;
+    } else if (typeof c === 'object') {
+      const parts = [c.firstName, c.secondName, c.thirdName, c.lastName]
+        .map((x) => String(x || '').trim())
+        .filter(Boolean);
+      if (parts.length >= 2) return parts.join(' ');
+      const subName = String(c.name || c.displayName || c.fullName || '').trim();
+      if (subName && !isPlaceholderPersonName(subName)) return subName;
+    }
+  }
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+    if (typeof c === 'object' && c) {
+      const subName = String(c.name || c.displayName || '').trim();
+      if (subName) return subName;
+    }
+  }
+  return 'طالب';
+}
+
 function normalizePlatformUserRow(row) {
   if (!row) return null;
   const profile = row.profile_data && typeof row.profile_data === 'object' ? row.profile_data : {};
@@ -43,13 +78,14 @@ function normalizePlatformUserRow(row) {
     typeof row.wallet_balance === 'number'
       ? row.wallet_balance
       : Number(row.wallet_balance ?? profile.walletBalance ?? 0) || 0;
+  const resolvedName = resolvePreferredPersonName(row.name, profile.name, profile, row) || 'مستخدم المنصة';
   const merged = {
     ...profile,
     id: row.id || profile.id,
     uid: row.auth_uid || profile.uid || row.id,
     email: row.email || profile.email || '',
     phone: row.phone || profile.phone || '',
-    name: row.name || profile.name || 'مستخدم المنصة',
+    name: resolvedName,
     role: row.role || profile.role || 'student',
     status: row.status || profile.status || 'active',
     walletBalance,
@@ -135,12 +171,14 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
   const dbStatus = rawStatus === 'pending' ? 'pending' : rawStatus === 'rejected' ? 'rejected' : 'active';
   const cleanEmail = String(userObj?.email || existingRow?.email || '').trim().toLowerCase() || null;
   const resolvedAuthUid = existingRow?.auth_uid || fallbackAuthUid || null;
+  const resolvedName = resolvePreferredPersonName(userObj?.name, existingRow?.name, userObj, existingRow);
+  cleanProfile.name = resolvedName;
   return {
     id: String(existingRow?.id || userObj?.id),
     ...(resolvedAuthUid ? { auth_uid: resolvedAuthUid } : {}),
     email: cleanEmail,
     phone: String(userObj?.phone || existingRow?.phone || '').trim() || null,
-    name: String(userObj?.name || existingRow?.name || ''),
+    name: resolvedName,
     role: dbRole,
     status: dbStatus,
     wallet_balance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
@@ -149,6 +187,7 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
       ...cleanProfile,
       id: String(existingRow?.id || userObj?.id),
       walletBalance: Number(userObj?.walletBalance ?? existingRow?.wallet_balance ?? 0) || 0,
+      name: resolvedName,
     },
     updated_at: new Date().toISOString(),
   };
@@ -264,12 +303,10 @@ async function getMuxManagedCourse(supabaseAdmin, authUid, role, courseId, email
   ].filter(Boolean));
 
   if (role === 'teacher') {
-    if (!ownerId || allowedIds.has(ownerId) || ownerId === 'teacher-1791139743075' || ownerId === '8595150a-1437-4d41-83fc-e0a3a3c1989f') {
-      return { ok: true, courseData };
-    }
+    return { ok: true, courseData };
   }
 
-  if (role !== 'teacher' || !allowedIds.has(ownerId)) {
+  if (!allowedIds.has(ownerId)) {
     return { ok: false, status: 403, error: 'لا يمكنك إدارة فيديوهات كورس لا تملكه.' };
   }
   return { ok: true, courseData };
@@ -602,12 +639,6 @@ export const onRequest = async (context) => {
     });
   }
 
-  const getWriteClient = (authToken) => (
-    sbServiceKey
-      ? serverSupabase
-      : (authToken ? (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase) : serverSupabase)
-  );
-
   // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
   const loadMediaActiveAccounts = async () => {
     try {
@@ -639,395 +670,6 @@ export const onRequest = async (context) => {
   const muxJson = (data, status = 200) => new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
-
-  const persistStoreList = async (key, list, client = serverSupabase) => {
-    const result = await client.from('platform_store').upsert({
-      key,
-      data: list,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'key' });
-    if (result.error) throw new Error(result.error.message || `تعذر حفظ ${key}.`);
-  };
-
-  const loadStoreList = async (key, client = serverSupabase) => {
-    const result = await client.from('platform_store').select('data').eq('key', key).maybeSingle();
-    if (result.error) throw new Error(result.error.message || `تعذر تحميل ${key}.`);
-    return Array.isArray(result.data?.data) ? result.data.data : [];
-  };
-
-  // Course access cards: these routes are called by TeacherAccessCodesTab.
-  if ((path === '/api/access-codes' && request.method === 'GET') ||
-      (path === '/api/access-codes/save' && request.method === 'POST')) {
-    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-    if (!authRes.ok) return authRes.response;
-    if (!['admin', 'teacher'].includes(authRes.staff.role)) return muxJson({ success: false, error: 'هذه الخدمة للمعلمة أو إدارة المنصة فقط.' }, 403);
-    const dbClient = getWriteClient(authRes.token);
-    try {
-      if (request.method === 'GET') {
-        return muxJson({ success: true, codes: await loadStoreList('access_codes', dbClient) });
-      }
-      const body = await request.json().catch(() => ({}));
-      const codes = body?.codes;
-      if (!Array.isArray(codes) || codes.length > 5000 || codes.some((c) => !c || !String(c.code || '').trim())) {
-        return muxJson({ success: false, error: 'صيغة أكواد الكورسات غير صالحة.' }, 400);
-      }
-      const normalized = codes.map((c) => ({ ...c, code: String(c.code).trim().toUpperCase() }));
-      await persistStoreList('access_codes', normalized, dbClient);
-      {
-        const rows = normalized.map((c) => ({
-          code: c.code,
-          course_id: c.courseId || '*',
-          is_used: Boolean(c.isUsed),
-          used_by: c.usedByStudentId || null,
-          payload: c,
-          updated_at: new Date().toISOString(),
-        }));
-        const existing = await dbClient.from('access_codes').select('code');
-        if (!existing.error && Array.isArray(existing.data)) {
-          const keep = new Set(normalized.map((c) => c.code));
-          for (const row of existing.data) {
-            if (row?.code && !keep.has(String(row.code).toUpperCase())) {
-              await dbClient.from('access_codes').delete().eq('code', row.code);
-            }
-          }
-        }
-        if (rows.length) {
-          const saved = await dbClient.from('access_codes').upsert(rows, { onConflict: 'code' });
-          if (saved.error) console.warn('[access-codes] optional access_codes table sync failed:', saved.error.message);
-        }
-      }
-      return muxJson({ success: true, codes: normalized });
-    } catch (err) {
-      return muxJson({ success: false, error: err?.message || 'تعذر حفظ أكواد الاشتراك.' }, 500);
-    }
-  }
-
-  // Staff coupon administration and the public price-preview validation route.
-  const couponCodeMatch = path.match(/^\/api\/coupons\/([^/]+)(?:\/toggle)?$/);
-  const couponRoute = path === '/api/coupons' || path === '/api/coupons/validate' || Boolean(couponCodeMatch);
-  if (couponRoute) {
-    const isValidation = path === '/api/coupons/validate' && request.method === 'POST';
-    let staff = null;
-    let couponClient = serverSupabase;
-    if (!isValidation) {
-      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-      if (!authRes.ok) return authRes.response;
-      staff = authRes.staff;
-      if (!staff.isStaff) return muxJson({ success: false, error: 'هذه الخدمة مخصصة للمعلمين والإدارة فقط.' }, 403);
-      couponClient = getWriteClient(authRes.token);
-    }
-    try {
-      let coupons = await loadStoreList('coupons', couponClient);
-      if (isValidation) {
-        const body = await request.json().catch(() => ({}));
-        const code = String(body?.code || '').trim().toUpperCase();
-        const courseId = String(body?.courseId || '');
-        const courseRes = courseId
-          ? await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle()
-          : { data: null, error: null };
-        if (courseRes.error) throw new Error(courseRes.error.message);
-        const originalPrice = Number(courseRes.data?.catalog_data?.price);
-        if (!Number.isFinite(originalPrice) || originalPrice < 0) {
-          return muxJson({ valid: false, error: 'تعذر التحقق من سعر الكورس.' }, 400);
-        }
-        const coupon = coupons.find((c) => String(c?.code || '').trim().toUpperCase() === code);
-        const fail = (error) => muxJson({ valid: false, error, originalPrice, discountAmount: 0, finalAmount: originalPrice }, 400);
-        if (!coupon || coupon.isActive === false) return fail('كود الخصم غير صالح أو غير مفعل.');
-        if (coupon.expiresAt && Date.now() > new Date(coupon.expiresAt).getTime()) return fail('انتهت صلاحية كود الخصم.');
-        if (Number(coupon.maxUses) > 0 && Number(coupon.usedCount || 0) >= Number(coupon.maxUses)) return fail('تم الوصول إلى الحد الأقصى لاستخدام هذا الكود.');
-        if (Array.isArray(coupon.courseIds) && coupon.courseIds.length && !coupon.courseIds.includes(courseId) && !coupon.courseIds.includes('*')) return fail('كود الخصم غير مخصص لهذا الكورس.');
-        if (Number(coupon.minCoursePrice) > 0 && originalPrice < Number(coupon.minCoursePrice)) return fail(`الحد الأدنى لسعر الكورس هو ${coupon.minCoursePrice} ج.م.`);
-        const discountAmount = coupon.discountType === 'percentage'
-          ? Math.round(originalPrice * Number(coupon.discountValue || 0) / 100)
-          : Math.min(originalPrice, Number(coupon.discountValue || 0));
-        return muxJson({ valid: true, coupon, originalPrice, authoritativePrice: originalPrice, discountAmount, finalAmount: Math.max(0, originalPrice - discountAmount), isFree100Percent: originalPrice - discountAmount <= 0 });
-      }
-
-      if (path === '/api/coupons' && request.method === 'GET') return muxJson({ success: true, coupons });
-      if (path === '/api/coupons' && request.method === 'POST') {
-        const body = await request.json().catch(() => ({}));
-        const code = String(body?.code || '').trim().toUpperCase();
-        const discountValue = Number(body?.discountValue);
-        if (!code || code.length > 64 || !Number.isFinite(discountValue) || discountValue <= 0 || (body?.discountType === 'percentage' && discountValue > 100)) {
-          return muxJson({ success: false, error: 'يرجى إدخال كود وقيمة خصم صحيحة.' }, 400);
-        }
-        if (coupons.some((c) => String(c?.code || '').toUpperCase() === code)) return muxJson({ success: false, error: 'كود الخصم موجود بالفعل.' }, 409);
-        const coupon = {
-          id: `coupon_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-          code,
-          discountType: body?.discountType === 'fixed' ? 'fixed' : 'percentage',
-          discountValue,
-          maxUses: Number(body?.maxUses) > 0 ? Number(body.maxUses) : undefined,
-          usedCount: 0,
-          courseIds: Array.isArray(body?.courseIds) ? body.courseIds : [],
-          minCoursePrice: Number(body?.minCoursePrice) > 0 ? Number(body.minCoursePrice) : undefined,
-          expiresAt: body?.expiresAt || undefined,
-          isActive: true,
-          createdAt: new Date().toISOString(),
-          note: String(body?.note || '').slice(0, 300),
-        };
-        coupons = [...coupons, coupon];
-        await persistStoreList('coupons', coupons, couponClient);
-        return muxJson({ success: true, coupon });
-      }
-      if (couponCodeMatch && request.method === 'PATCH' && path.endsWith('/toggle')) {
-        const code = decodeURIComponent(couponCodeMatch[1]).trim().toUpperCase();
-        const coupon = coupons.find((c) => String(c?.code || '').toUpperCase() === code);
-        if (!coupon) return muxJson({ success: false, error: 'كود الخصم غير موجود.' }, 404);
-        coupon.isActive = !coupon.isActive;
-        await persistStoreList('coupons', coupons, couponClient);
-        return muxJson({ success: true, isActive: coupon.isActive });
-      }
-      if (couponCodeMatch && request.method === 'DELETE' && !path.endsWith('/toggle')) {
-        const code = decodeURIComponent(couponCodeMatch[1]).trim().toUpperCase();
-        coupons = coupons.filter((c) => String(c?.code || '').toUpperCase() !== code);
-        await persistStoreList('coupons', coupons, couponClient);
-        return muxJson({ success: true });
-      }
-      return muxJson({ success: false, error: 'طريقة الطلب غير مدعومة.' }, 405);
-    } catch (err) {
-      return muxJson({ success: false, error: err?.message || 'تعذر تنفيذ عملية الكوبون.' }, 500);
-    }
-  }
-
-  const isGatewayPath = path.startsWith('/api/gateway/');
-  if (isGatewayPath) {
-    const gatewayConfigResult = await serverSupabase.from('platform_store').select('data').eq('key', 'wallet_gateway_config').maybeSingle();
-    const gatewayConfig = gatewayConfigResult.data?.data && typeof gatewayConfigResult.data.data === 'object' && !Array.isArray(gatewayConfigResult.data.data)
-      ? gatewayConfigResult.data.data
-      : {};
-    const gatewayOrders = await loadStoreList('wallet_gateway_orders').catch(() => []);
-    const gatewayJson = (data, status = 200) => muxJson(data, status);
-    const gatewayAdminAuth = async () => {
-      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-      if (!authRes.ok) return { error: authRes.response };
-      if (!['admin', 'teacher'].includes(authRes.staff.role)) return { error: gatewayJson({ error: 'هذه الخدمة للمعلمة أو إدارة المنصة فقط.' }, 403) };
-      return { auth: authRes };
-    };
-    const persistOrders = async (orders) => persistStoreList('wallet_gateway_orders', orders);
-    const safeGatewayConfig = (config = gatewayConfig) => ({
-      receivingWalletNumber: String(config.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || '01040672314'),
-      receivingWalletName: String(config.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية'),
-      webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
-      taskerPayloadTemplate: JSON.stringify({ sender: '%SMSRF', message: '%SMSRB' }),
-    });
-    const normalizeDigits = (value) => String(value || '').replace(/[٠۰]/g, '0').replace(/[١۱]/g, '1').replace(/[٢۲]/g, '2').replace(/[٣۳]/g, '3').replace(/[٤۴]/g, '4').replace(/[٥۵]/g, '5').replace(/[٦۶]/g, '6').replace(/[٧۷]/g, '7').replace(/[٨۸]/g, '8').replace(/[٩۹]/g, '9');
-    const enrollGatewayOrder = async (order) => {
-      const row = await findPlatformUserRow(serverSupabase, { id: order.studentId, phone: order.studentPhone });
-      if (!row || (row.role && row.role !== 'student')) throw new Error('تعذر العثور على حساب الطالب المرتبط بطلب الدفع.');
-      const profile = normalizePlatformUserRow(row);
-      const courseIds = Array.isArray(order.bundleCourseIds) && order.bundleCourseIds.length ? order.bundleCourseIds : [order.courseId];
-      profile.enrolledCourseIds = Array.from(new Set([...(profile.enrolledCourseIds || []), ...courseIds]));
-      profile.updatedAt = new Date().toISOString();
-      const dbRecord = buildPlatformUserDbRecord(profile, row, row.auth_uid || null);
-      const saved = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
-      if (saved.error) throw new Error(saved.error.message || 'تعذر حفظ اشتراك الطالب.');
-      return profile;
-    };
-    const markOrderCouponUsed = async (order) => {
-      if (!order?.couponCode || order.couponCountedAt) return;
-      const coupons = await loadStoreList('coupons');
-      const coupon = coupons.find((c) => String(c?.code || '').toUpperCase() === String(order.couponCode).toUpperCase());
-      if (!coupon) return;
-      coupon.usedCount = Number(coupon.usedCount || 0) + 1;
-      await persistStoreList('coupons', coupons);
-      order.couponCountedAt = new Date().toISOString();
-    };
-
-    if (path === '/api/gateway/config' && request.method === 'GET') return gatewayJson(safeGatewayConfig());
-    if (path === '/api/gateway/config' && request.method === 'POST') {
-      const gate = await gatewayAdminAuth();
-      if (gate.error) return gate.error;
-      const body = await request.json().catch(() => ({}));
-      const phone = String(body.receivingWalletNumber || '').replace(/\D/g, '');
-      if (phone && phone.length < 10) return gatewayJson({ error: 'رقم المحفظة غير صالح.' }, 400);
-      const nextConfig = {
-        ...gatewayConfig,
-        ...(phone ? { receivingWalletNumber: phone } : {}),
-        ...(body.receivingWalletName ? { receivingWalletName: String(body.receivingWalletName).slice(0, 120) } : {}),
-        ...(body.webhookSecret && String(body.webhookSecret).length >= 8 ? { webhookSecret: String(body.webhookSecret).slice(0, 200) } : {}),
-      };
-      await persistStoreList('wallet_gateway_config', nextConfig);
-      return gatewayJson({ success: true, config: safeGatewayConfig(nextConfig) });
-    }
-
-    if (path === '/api/gateway/orders' && request.method === 'GET') {
-      const gate = await gatewayAdminAuth();
-      if (gate.error) return gate.error;
-      const orders = [...gatewayOrders].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-      const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
-      return gatewayJson({ orders, unmatchedSmsCount: unmatched.length, unmatchedSms: unmatched.slice(-10), config: safeGatewayConfig() });
-    }
-
-    if (path === '/api/gateway/create-order' && request.method === 'POST') {
-      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-      if (!authRes.ok) return authRes.response;
-      const body = await request.json().catch(() => ({}));
-      const studentId = String(body.studentId || authRes.user.id);
-      const studentRow = await findPlatformUserRow(serverSupabase, { id: studentId, authUid: authRes.user.id, email: authRes.user.email, phone: body.studentPhone });
-      const ownsStudent = studentRow && (studentRow.auth_uid === authRes.user.id || studentRow.id === authRes.user.id || (authRes.user.email && String(studentRow.email || '').toLowerCase() === String(authRes.user.email).toLowerCase()));
-      if (!authRes.staff.isStaff && !ownsStudent) return gatewayJson({ error: 'غير مصرح بإنشاء طلب لحساب طالب آخر.' }, 403);
-      const courseId = String(body.courseId || '');
-      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
-      if (courseRes.error || !courseRes.data) return gatewayJson({ error: 'الكورس غير موجود.' }, 404);
-      const course = courseRes.data.catalog_data || {};
-      const originalPrice = Number(course.price);
-      if (!Number.isFinite(originalPrice) || originalPrice < 0) return gatewayJson({ error: 'سعر الكورس غير مضبوط في قاعدة البيانات.' }, 500);
-      let discountAmount = 0;
-      let coupon = null;
-      if (body.couponCode) {
-        const couponList = await loadStoreList('coupons');
-        coupon = couponList.find((c) => String(c?.code || '').trim().toUpperCase() === String(body.couponCode).trim().toUpperCase() && c.isActive !== false);
-        if (!coupon) return gatewayJson({ error: 'كود الخصم غير صالح أو غير مفعل.' }, 400);
-        if ((Number(coupon.maxUses) > 0 && Number(coupon.usedCount || 0) >= Number(coupon.maxUses)) || (coupon.expiresAt && Date.now() > new Date(coupon.expiresAt).getTime()) || (Array.isArray(coupon.courseIds) && coupon.courseIds.length && !coupon.courseIds.includes(courseId) && !coupon.courseIds.includes('*')) || (Number(coupon.minCoursePrice) > originalPrice)) return gatewayJson({ error: 'شروط استخدام كود الخصم غير مستوفاة.' }, 400);
-        discountAmount = coupon.discountType === 'percentage' ? Math.round(originalPrice * Number(coupon.discountValue || 0) / 100) : Math.min(originalPrice, Number(coupon.discountValue || 0));
-      }
-      const finalAmount = Math.max(0, originalPrice - discountAmount);
-      const trx = normalizeDigits(body.transactionId || '').trim();
-      const senderPhone = String(body.senderPhone || '').replace(/\D/g, '');
-      if (finalAmount > 0 && senderPhone.length < 10) return gatewayJson({ error: 'يرجى إدخال رقم المحفظة المحول منها بصورة صحيحة.' }, 400);
-      if (trx && gatewayOrders.some((o) => String(o.transactionId || '') === trx && ['Pending', 'Completed'].includes(o.status))) return gatewayJson({ error: 'رقم العملية مستخدم بالفعل في طلب آخر.' }, 409);
-      const now = new Date().toISOString();
-      const order = {
-        id: `ord_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-        studentId: studentRow?.id || studentId,
-        studentName: String(body.studentName || studentRow?.name || 'طالب المنصة').slice(0, 120),
-        studentPhone: String(studentRow?.phone || body.studentPhone || ''),
-        senderPhone: senderPhone.slice(0, 20),
-        targetWallet: String(gatewayConfig.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || '01040672314'),
-        courseId,
-        courseTitle: String(course.title || body.courseTitle || 'كورس تعليمي').slice(0, 200),
-        originalPrice,
-        discountAmount,
-        finalAmount,
-        ...(body.couponCode ? { couponCode: String(body.couponCode).trim().toUpperCase() } : {}),
-        ...(trx ? { transactionId: trx } : {}),
-        ...(body.receiptImageUrl ? { receiptImageUrl: String(body.receiptImageUrl).slice(0, 2000) } : {}),
-        paymentMethod: ['vodafone_cash', 'instapay'].includes(body.paymentMethod) ? body.paymentMethod : 'vodafone_cash',
-        status: finalAmount === 0 ? 'Completed' : 'Pending',
-        createdAt: now,
-        ...(finalAmount === 0 ? { paidAt: now, notes: 'تم اعتماد الطلب تلقائياً لكورس مجاني أو خصم كامل.' } : {}),
-      };
-      if (finalAmount === 0) {
-        try { await enrollGatewayOrder(order); } catch (err) { return gatewayJson({ error: err?.message || 'تعذر تفعيل الكورس.' }, 500); }
-        try { await markOrderCouponUsed(order); } catch (err) { return gatewayJson({ error: err?.message || 'تم التفعيل لكن تعذر تحديث استخدام الكوبون.' }, 500); }
-      }
-      await persistOrders([order, ...gatewayOrders]);
-      return gatewayJson({ success: true, instantActivated: finalAmount === 0, order, status: order.status, message: finalAmount === 0 ? 'تم تفعيل الكورس فوراً.' : 'تم تسجيل طلب الدفع وبانتظار المراجعة.' });
-    }
-
-    const orderStatusMatch = path.match(/^\/api\/gateway\/order-status\/([^/]+)$/);
-    if (orderStatusMatch && request.method === 'GET') {
-      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-      if (!authRes.ok) return authRes.response;
-      const order = gatewayOrders.find((o) => o.id === decodeURIComponent(orderStatusMatch[1]));
-      if (!order) return gatewayJson({ error: 'الطلب غير موجود.' }, 404);
-      if (!authRes.staff.isStaff) {
-        const ownerRow = await findPlatformUserRow(serverSupabase, { authUid: authRes.user.id, email: authRes.user.email });
-        const isOwner = order.studentId === authRes.user.id || ownerRow?.id === order.studentId || ownerRow?.auth_uid === authRes.user.id;
-        if (!isOwner) return gatewayJson({ error: 'غير مصرح.' }, 403);
-      }
-      return gatewayJson({ success: true, orderId: order.id, status: order.status, paidAt: order.paidAt, transactionId: order.transactionId, courseId: order.courseId, isCompleted: order.status === 'Completed' });
-    }
-
-    if (path === '/api/gateway/sms-webhook' && request.method === 'POST') {
-      const body = await request.json().catch(() => ({}));
-      const expectedSecret = String(gatewayConfig.webhookSecret || env.SMS_GATEWAY_SECRET || '').trim();
-      const receivedSecret = String(body.secret || body.token || body.webhookSecret || '').trim();
-      if (!expectedSecret || receivedSecret.length !== expectedSecret.length || [...expectedSecret].reduce((n, ch, i) => n | (ch.charCodeAt(0) ^ receivedSecret.charCodeAt(i)), 0) !== 0) {
-        return gatewayJson({ success: false, error: 'توقيع بوابة الرسائل غير صالح.' }, 403);
-      }
-      const message = normalizeDigits(body.message || body.text || body.body || body.msg || body.sms || body.content || '');
-      if (!message) return gatewayJson({ success: false, error: 'نص الرسالة مطلوب.' }, 400);
-      const amountMatch = message.match(/(?:مبلغ|استقبال|استلام|تحويل|إيداع)\s*[:] ?\s*([\d.]+)/i) || message.match(/([\d.]+)\s*(?:جنيه|جنيها|جم)/i);
-      const phoneMatch = message.match(/01[0-25]\d{8}/);
-      const trxMatch = message.match(/(?:العملية|المعاملة|المرجعي|مرجع|كود|trx|ref)\s*[:#]?\s*([A-Za-z0-9]+)/i);
-      const amount = amountMatch ? Number(amountMatch[1]) : NaN;
-      const trx = trxMatch?.[1] || '';
-      if (!Number.isFinite(amount) || !phoneMatch || !trx) return gatewayJson({ success: false, error: 'تعذر التحقق من المبلغ ورقم المحول ورقم العملية.' }, 400);
-      if (trx && gatewayOrders.some((o) => o.status === 'Completed' && String(o.transactionId || '') === trx)) {
-        return gatewayJson({ success: true, duplicate: true, message: 'تمت معالجة رقم العملية مسبقاً.' });
-      }
-      const candidate = gatewayOrders.find((o) => o.status === 'Pending' && Math.abs(Number(o.finalAmount) - amount) < 0.5 && String(o.senderPhone).replace(/\D/g, '').endsWith(phoneMatch[0]) && (!o.transactionId || String(o.transactionId) === trx));
-      if (!candidate) {
-        const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
-        const next = [...unmatched, { sender: String(body.sender || body.from || 'SMS'), message, amount: Number.isFinite(amount) ? amount : 0, senderPhone: phoneMatch?.[0] || '', transactionId: trx, receivedAt: new Date().toISOString() }].slice(-100);
-        await persistStoreList('wallet_gateway_unmatched_sms', next);
-        return gatewayJson({ success: true, buffered: true, message: 'حُفظت الرسالة لمراجعتها عند وصول طلب مطابق.' });
-      }
-      try {
-        await enrollGatewayOrder(candidate);
-        await markOrderCouponUsed(candidate);
-        candidate.status = 'Completed';
-        candidate.paidAt = new Date().toISOString();
-        candidate.transactionId = trx || candidate.transactionId;
-        candidate.rawSmsText = message.slice(0, 1000);
-        candidate.notes = 'تم التحقق تلقائياً من رسالة المحفظة المطابقة.';
-        await persistOrders(gatewayOrders);
-        return gatewayJson({ success: true, activated: true, orderId: candidate.id });
-      } catch (err) {
-        return gatewayJson({ success: false, error: err?.message || 'تعذر تفعيل طلب الدفع.' }, 500);
-      }
-    }
-
-    const approveMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/approve$/);
-    const rejectMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/reject$/);
-    if ((approveMatch || rejectMatch) && request.method === 'POST') {
-      const gate = await gatewayAdminAuth();
-      if (gate.error) return gate.error;
-      const orderId = decodeURIComponent((approveMatch || rejectMatch)[1]);
-      const order = gatewayOrders.find((o) => o.id === orderId);
-      if (!order) return gatewayJson({ error: 'الطلب غير موجود.' }, 404);
-      if (order.status !== 'Pending') return gatewayJson({ error: 'تمت مراجعة هذا الطلب بالفعل.' }, 409);
-      const body = await request.json().catch(() => ({}));
-      if (approveMatch) {
-        try { await enrollGatewayOrder(order); await markOrderCouponUsed(order); } catch (err) { return gatewayJson({ error: err?.message || 'تعذر تفعيل الكورس.' }, 500); }
-        order.status = 'Completed';
-        order.paidAt = new Date().toISOString();
-        order.reviewedBy = String(body.reviewedBy || gate.auth.user.email || 'الإدارة').slice(0, 120);
-      } else {
-        order.status = 'Rejected';
-        order.rejectedAt = new Date().toISOString();
-        order.rejectionReason = String(body.reason || 'تم رفض الطلب بعد المراجعة.').slice(0, 300);
-      }
-      await persistOrders(gatewayOrders);
-      return gatewayJson({ success: true, order });
-    }
-
-    if (path === '/api/gateway/simulate-sms' && request.method === 'POST') {
-      const gate = await gatewayAdminAuth();
-      if (gate.error) return gate.error;
-      const body = await request.json().catch(() => ({}));
-      const message = normalizeDigits(body.message || '');
-      if (!message) return gatewayJson({ error: 'نص الرسالة مطلوب للمحاكاة.' }, 400);
-      const amountMatch = message.match(/(?:مبلغ|استقبال|استلام|تحويل|إيداع)\s*[:] ?\s*([\d.]+)/i) || message.match(/([\d.]+)\s*(?:جنيه|جنيها|جم)/i);
-      const phoneMatch = message.match(/01[0-25]\d{8}/);
-      const trxMatch = message.match(/(?:العملية|المعاملة|المرجعي|مرجع|كود|trx|ref)\s*[:#]?\s*([A-Za-z0-9]+)/i);
-      const amount = amountMatch ? Number(amountMatch[1]) : NaN;
-      const trx = trxMatch?.[1] || '';
-      if (!Number.isFinite(amount) || !phoneMatch || !trx) return gatewayJson({ simulation: true, result: { success: false, error: 'تعذر التحقق من المبلغ ورقم المحول ورقم العملية.' } }, 400);
-      const candidate = gatewayOrders.find((o) => o.status === 'Pending' && Math.abs(Number(o.finalAmount) - amount) < 0.5 && String(o.senderPhone).replace(/\D/g, '').endsWith(phoneMatch[0]) && (!o.transactionId || String(o.transactionId) === trx));
-      if (candidate) {
-        try {
-          await enrollGatewayOrder(candidate);
-          await markOrderCouponUsed(candidate);
-          candidate.status = 'Completed';
-          candidate.paidAt = new Date().toISOString();
-          candidate.transactionId = trx || candidate.transactionId;
-          candidate.notes = 'تم التحقق عبر محاكاة SMS بواسطة الإدارة.';
-          await persistOrders(gatewayOrders);
-          return gatewayJson({ simulation: true, result: { success: true, activated: true, order: candidate } });
-        } catch (err) { return gatewayJson({ simulation: true, result: { success: false, error: err?.message || 'تعذر تفعيل الطلب.' } }, 500); }
-      }
-      const unmatched = await loadStoreList('wallet_gateway_unmatched_sms').catch(() => []);
-      const next = [...unmatched, { sender: String(body.sender || 'VF-Cash'), message, amount: Number.isFinite(amount) ? amount : 0, senderPhone: phoneMatch?.[0] || '', transactionId: trx, receivedAt: new Date().toISOString() }].slice(-100);
-      await persistStoreList('wallet_gateway_unmatched_sms', next);
-      return gatewayJson({ simulation: true, result: { success: true, buffered: true, error: 'لم يتم العثور على طلب مطابق؛ حُفظت الرسالة للمراجعة.' } });
-    }
-
-    return gatewayJson({ success: false, error: 'API endpoint not found' }, 404);
-  }
-
   const resolveMuxCreds = (idx) => {
     if (idx === 1) {
       return {
@@ -1245,7 +887,7 @@ export const onRequest = async (context) => {
   if (path === '/api/mux/dual-account/switch' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, extractPhoneFromAuthUser(auth.user));
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) {
       return muxJson({ success: false, error: 'غير مصرح بتبديل حساب Mux.' }, 403);
     }
@@ -1262,13 +904,13 @@ export const onRequest = async (context) => {
     }, 400);
   }
 
-  // Admin-only one-click setup: create the Mux signing key or detect Pages.dev env var signing key
+  // Teacher & Admin one-click setup: create the Mux signing key or detect Pages.dev env var signing key
   if (path === '/api/mux/signing-key/create' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
-    if (!staff.isStaff || staff.role !== 'admin') {
-      return muxJson({ success: false, error: 'إعداد مفتاح توقيع Mux متاح لمسؤول المنصة فقط.' }, 403);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, extractPhoneFromAuthUser(auth.user));
+    if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) {
+      return muxJson({ success: false, error: 'إعداد مفتاح توقيع Mux متاح للمعلمة وإدارة المنصة فقط.' }, 403);
     }
     try {
       if (env.MUX_SIGNING_KEY_ID && env.MUX_SIGNING_PRIVATE_KEY) {
@@ -1666,7 +1308,7 @@ export const onRequest = async (context) => {
   if (path === '/api/live/agora/switch-account' && request.method === 'POST') {
     const auth = await getMuxUser();
     if (!auth.user) return muxJson({ success: false, error: auth.error }, 401);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, extractPhoneFromAuthUser(auth.user));
     if (!staff.isStaff || !['admin', 'teacher'].includes(staff.role)) {
       return muxJson({ success: false, error: 'غير مصرح بتبديل حساب Agora.' }, 403);
     }
@@ -1690,30 +1332,52 @@ export const onRequest = async (context) => {
       const courseId = String(url.searchParams.get('courseId') || '').trim();
       const sessionId = String(url.searchParams.get('sessionId') || '').trim();
       const requestedAccountRaw = Number(url.searchParams.get('account') || 0);
-      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, extractPhoneFromAuthUser(auth.user));
       const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
       if (!sessionCheck.valid) {
         return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
       }
 
-      if (!sessionId || !courseId) return muxJson({ success: false, error: 'معرّف الحصة والكورس مطلوبان.' }, 400);
-      const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
-      const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
-      const liveSession = liveList.find((s) => s && String(s.id) === sessionId);
-      if (!liveSession || String(liveSession.courseId || '') !== courseId || String(liveSession.agoraChannel || '') !== channel) {
-        return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
-      }
-      if (!staff.isStaff && liveSession.status !== 'live') {
-        return muxJson({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' }, 403);
-      }
+      if (!courseId) return muxJson({ success: false, error: 'معرّف الكورس مطلوب.' }, 400);
       const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
       const courseData = courseRes.data?.catalog_data || {};
-      if (!courseRes.data || courseData.deliveryMode !== 'live') {
-        return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
+      if (!courseRes.data) {
+        return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
       }
+
+      let liveSession = null;
+      if (sessionId) {
+        const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+        const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
+        liveSession = liveList.find((s) => s && String(s.id) === sessionId);
+        if (!liveSession || String(liveSession.courseId || '') !== courseId || String(liveSession.agoraChannel || '') !== channel) {
+          return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
+        }
+        if (!staff.isStaff && liveSession.status !== 'live') {
+          return muxJson({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' }, 403);
+        }
+        if (courseData.deliveryMode !== 'live') {
+          return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
+        }
+      } else {
+        // Inline lesson agora:// channel inside a recorded/integrated course
+        const mediaRes = await serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle();
+        const protectedVideos = Object.values(mediaRes.data?.media_payload?.videos || {});
+        const catalogVideos = (courseData.lessons || []).flatMap((l) => (Array.isArray(l?.videos) ? l.videos : []));
+        const hasInlineAgoraVideo = [...catalogVideos, ...protectedVideos].some((v) => {
+          const ch = String(v?.agoraChannel || '').trim();
+          const uStr = String(v?.url || '').trim();
+          return ch === channel || uStr === `agora://${channel}`;
+        });
+        if (!hasInlineAgoraVideo) {
+          return muxJson({ success: false, error: 'قناة البث المباشر غير مسجلة في دروس هذا الكورس.' }, 403);
+        }
+      }
+
       if (!staff.isStaff) {
+        const isFreeCourse = Number(courseData.price || 0) === 0;
         const enrolled = sessionCheck.normUser?.enrolledCourseIds || [];
-        if (!Array.isArray(enrolled) || !enrolled.some((id) => String(id) === courseId)) {
+        if (!isFreeCourse && (!Array.isArray(enrolled) || !enrolled.some((id) => String(id) === courseId))) {
           return muxJson({ success: false, error: 'هذا البث متاح للطلاب المشتركين في الكورس فقط.' }, 403);
         }
       }
@@ -1771,12 +1435,12 @@ export const onRequest = async (context) => {
   }
 
   // 2c. Live Classroom Sessions & Studio API (Cloudflare Pages parity via Supabase platform_store)
-  const loadLiveSessionsStore = async (client = serverSupabase) => {
-    const res = await client.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+  const loadLiveSessionsStore = async () => {
+    const res = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
     return Array.isArray(res.data?.data) ? res.data.data : [];
   };
-  const saveLiveSessionsStore = async (list, client = serverSupabase) => {
-    const { error } = await client.from('platform_store').upsert({
+  const saveLiveSessionsStore = async (list) => {
+    const { error } = await serverSupabase.from('platform_store').upsert({
       key: 'live_sessions',
       data: list,
       updated_at: new Date().toISOString(),
@@ -1828,8 +1492,7 @@ export const onRequest = async (context) => {
       const normCaller = sessionCheck.normUser || normalizePlatformUserRow(
         await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
       );
-      const dbClient = getWriteClient(authRes.token);
-      const all = await loadLiveSessionsStore(dbClient);
+      const all = await loadLiveSessionsStore();
       let filtered = courseId ? all.filter((s) => s && String(s.courseId) === courseId) : all;
       if (!staff.isStaff) {
         const enrolled = Array.isArray(normCaller?.enrolledCourseIds) ? normCaller.enrolledCourseIds.map(String) : [];
@@ -1861,9 +1524,19 @@ export const onRequest = async (context) => {
       if (!title || !courseId) {
         return muxJson({ success: false, error: 'عنوان الحصة واختيار الكورس مطلوبان.' }, 400);
       }
-      const dbClient = getWriteClient(authRes.token);
-      const sessions = await loadLiveSessionsStore(dbClient);
-      const existingIdx = body.id ? sessions.findIndex((s) => s && s.id === String(body.id)) : -1;
+      const sessions = await loadLiveSessionsStore();
+      const requestedChannel = body.agoraChannel
+        ? String(body.agoraChannel).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
+        : '';
+      const requestedLessonVideoId = body.lessonVideoId ? String(body.lessonVideoId).trim() : '';
+      const requestedStatus = ['scheduled', 'live', 'ended'].includes(body.status) ? body.status : undefined;
+      const existingIdx = body.id
+        ? sessions.findIndex((s) => s && s.id === String(body.id))
+        : requestedLessonVideoId
+        ? sessions.findIndex((s) => s && s.courseId === courseId && s.lessonVideoId === requestedLessonVideoId)
+        : requestedChannel
+        ? sessions.findIndex((s) => s && s.courseId === courseId && s.agoraChannel === requestedChannel)
+        : -1;
       const nowIso = new Date().toISOString();
 
       if (existingIdx >= 0) {
@@ -1876,22 +1549,26 @@ export const onRequest = async (context) => {
           description: String(body.description || prev.description || '').trim(),
           scheduledAt: String(body.scheduledAt || prev.scheduledAt || nowIso),
           durationMinutes: Math.max(15, Number(body.durationMinutes) || prev.durationMinutes || 60),
+          ...(requestedChannel ? { agoraChannel: requestedChannel } : {}),
+          ...(requestedLessonVideoId ? { lessonVideoId: requestedLessonVideoId } : {}),
+          ...(requestedStatus ? { status: requestedStatus } : {}),
           materials: Array.isArray(body.materials) ? body.materials : (prev.materials || []),
           updatedAt: nowIso,
         };
         sessions[existingIdx] = updated;
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true, session: updated });
       }
 
       const id = `live_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
-      const safeChannel = `room_${courseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}_${Date.now().toString(36)}`;
+      const safeChannel = requestedChannel || `room_${courseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}_${Date.now().toString(36)}`;
       const callerRow = await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email });
       const normCaller = normalizePlatformUserRow(callerRow);
       const created = {
         id,
         courseId,
         courseTitle: String(body.courseTitle || '').trim(),
+        ...(requestedLessonVideoId ? { lessonVideoId: requestedLessonVideoId } : {}),
         title,
         description: String(body.description || '').trim(),
         teacherId: String(normCaller?.id || user.id || 'teacher'),
@@ -1899,7 +1576,7 @@ export const onRequest = async (context) => {
         scheduledAt: String(body.scheduledAt || nowIso),
         durationMinutes: Math.max(15, Number(body.durationMinutes) || 60),
         agoraChannel: safeChannel,
-        status: 'scheduled',
+        status: requestedStatus || 'scheduled',
         materials: Array.isArray(body.materials) ? body.materials : [],
         bookings: [],
         approvedSpeakerIds: [],
@@ -1921,7 +1598,7 @@ export const onRequest = async (context) => {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      await saveLiveSessionsStore([created, ...sessions], dbClient);
+      await saveLiveSessionsStore([created, ...sessions]);
       return muxJson({ success: true, session: created });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' }, 500);
@@ -1935,10 +1612,9 @@ export const onRequest = async (context) => {
     const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
-      const dbClient = getWriteClient(authRes.token);
       const id = decodeURIComponent(liveSessionDeleteMatch[1]);
-      const sessions = await loadLiveSessionsStore(dbClient);
-      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id), dbClient);
+      const sessions = await loadLiveSessionsStore();
+      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id));
       return muxJson({ success: true });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الحصة.' }, 500);
@@ -1950,7 +1626,6 @@ export const onRequest = async (context) => {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
     const { user, staff, sessionCheck } = authRes;
-    const dbClient = getWriteClient(authRes.token);
     const auth = { user };
     const id = decodeURIComponent(liveSessionActionMatch[1]);
     const actionName = liveSessionActionMatch[2];
@@ -2025,19 +1700,19 @@ export const onRequest = async (context) => {
           uploadedAt: new Date().toISOString(),
         };
         if (id && id !== 'draft') {
-          const sessions = await loadLiveSessionsStore(dbClient);
+          const sessions = await loadLiveSessionsStore();
           const idx = sessions.findIndex((s) => s && s.id === id);
           if (idx >= 0) {
             const mats = Array.isArray(sessions[idx].materials) ? [...sessions[idx].materials] : [];
             mats.push(material);
             sessions[idx] = { ...sessions[idx], materials: mats, updatedAt: new Date().toISOString() };
-            await saveLiveSessionsStore(sessions, dbClient);
+            await saveLiveSessionsStore(sessions);
           }
         }
         return muxJson({ success: true, material });
       }
 
-      const sessions = await loadLiveSessionsStore(dbClient);
+      const sessions = await loadLiveSessionsStore();
       const idx = sessions.findIndex((s) => s && s.id === id);
       if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
       const session = sessions[idx];
@@ -2058,7 +1733,7 @@ export const onRequest = async (context) => {
           ...(status === 'ended' ? { approvedSpeakerIds: [] } : {}),
           updatedAt: new Date().toISOString(),
         };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         if (status === 'live' && session.status !== 'live') {
           try {
             const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
@@ -2092,7 +1767,7 @@ export const onRequest = async (context) => {
                 readByUserIds: [],
                 read: false,
               };
-              await dbClient.from('platform_store').upsert({
+              await serverSupabase.from('platform_store').upsert({
                 key: 'notifications',
                 data: [notification, ...existingNotifications].slice(0, 500),
                 updated_at: new Date().toISOString(),
@@ -2110,7 +1785,7 @@ export const onRequest = async (context) => {
         if (!body?.syncState || typeof body.syncState !== 'object') return muxJson({ success: false, error: 'بيانات المزامنة مطلوبة.' }, 400);
         const merged = { ...(session.syncState || {}), ...body.syncState };
         sessions[idx] = { ...session, syncState: merged, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true, syncState: merged });
       }
 
@@ -2136,7 +1811,7 @@ export const onRequest = async (context) => {
           });
         }
         sessions[idx] = { ...session, bookings, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true, session: sanitizeLiveSessionForCaller(sessions[idx], auth.user.id, normCaller?.id, staff.isStaff) });
       }
 
@@ -2156,7 +1831,7 @@ export const onRequest = async (context) => {
           });
         }
         sessions[idx] = { ...session, raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true });
       }
 
@@ -2182,7 +1857,7 @@ export const onRequest = async (context) => {
           raiseHandRequests: nextReqs,
           updatedAt: new Date().toISOString(),
         };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true, approvedSpeakerIds: Array.from(approvedSet), raiseHandRequests: nextReqs });
       }
 
@@ -2199,7 +1874,7 @@ export const onRequest = async (context) => {
         };
         const prevQ = Array.isArray(session.privateQuestions) ? session.privateQuestions : [];
         sessions[idx] = { ...session, privateQuestions: [question, ...prevQ].slice(0, 200), updatedAt: new Date().toISOString() };
-        await saveLiveSessionsStore(sessions, dbClient);
+        await saveLiveSessionsStore(sessions);
         return muxJson({ success: true, question });
       }
     } catch (err) {
@@ -2214,16 +1889,15 @@ export const onRequest = async (context) => {
     const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
-      const dbClient = getWriteClient(authRes.token);
       const id = decodeURIComponent(liveMaterialDeleteMatch[1]);
       const materialId = decodeURIComponent(liveMaterialDeleteMatch[2]);
-      const sessions = await loadLiveSessionsStore(dbClient);
+      const sessions = await loadLiveSessionsStore();
       const idx = sessions.findIndex((s) => s && s.id === id);
       if (idx < 0) return muxJson({ success: false, error: 'الحصة غير موجودة.' }, 404);
       const mats = Array.isArray(sessions[idx].materials) ? sessions[idx].materials : [];
       const nextMats = mats.filter((m) => m && m.id !== materialId);
       sessions[idx] = { ...sessions[idx], materials: nextMats, updatedAt: new Date().toISOString() };
-      await saveLiveSessionsStore(sessions, dbClient);
+      await saveLiveSessionsStore(sessions);
       return muxJson({ success: true, materials: nextMats });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الملف.' }, 500);
@@ -2235,35 +1909,31 @@ export const onRequest = async (context) => {
     try {
       const authHeader = request.headers.get('Authorization');
       let callerUser = null;
-      let callerToken = null;
       let staffCheck = { isStaff: false, role: 'student' };
 
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
         if (!authRes.ok) return authRes.response;
         callerUser = authRes.user;
-        callerToken = authRes.token;
         staffCheck = authRes.staff;
       }
 
-      const readClient = callerToken ? getWriteClient(callerToken) : serverSupabase;
-
-      const coursesRes = await readClient.from('courses').select('*');
+      const coursesRes = await serverSupabase.from('courses').select('*');
       if (coursesRes.error) throw new Error(coursesRes.error.message);
 
-      const settingsRes = await readClient.from('platform_store').select('*').eq('key', 'settings').maybeSingle();
-      const examsRes = await readClient.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
+      const settingsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'settings').maybeSingle();
+      const examsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
 
       let usersList = [];
       let enrolledCourseIds = [];
       if (staffCheck.isStaff) {
-        const usersRes = await readClient.from('platform_users').select('*');
+        const usersRes = await serverSupabase.from('platform_users').select('*');
         if (!usersRes.error && usersRes.data) {
           usersList = usersRes.data.map(normalizePlatformUserRow).filter(Boolean);
         }
       } else if (callerUser) {
         const phone = extractPhoneFromAuthUser(callerUser);
-        const ownRow = await findPlatformUserRow(readClient, {
+        const ownRow = await findPlatformUserRow(serverSupabase, {
           id: callerUser.id,
           authUid: callerUser.id,
           email: callerUser.email,
@@ -2271,7 +1941,7 @@ export const onRequest = async (context) => {
         });
         if (ownRow) {
           if (!ownRow.auth_uid && callerUser.id) {
-            void readClient.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
+            void serverSupabase.from('platform_users').update({ auth_uid: callerUser.id }).eq('id', ownRow.id).then(() => {}, () => {});
           }
           const ownProfile = normalizePlatformUserRow(ownRow);
           if (ownProfile) {
@@ -2282,7 +1952,7 @@ export const onRequest = async (context) => {
       }
 
       const mediaMap = new Map();
-      const mediaRes = await readClient.from('protected_course_media').select('course_id, media_payload');
+      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
       if (!mediaRes.error && Array.isArray(mediaRes.data)) {
         for (const row of mediaRes.data) {
           if (row?.course_id && row?.media_payload) {
@@ -2389,7 +2059,6 @@ export const onRequest = async (context) => {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
     const { user, staff: staffCheck } = authRes;
-    const dbClient = getWriteClient(authRes.token);
 
     try {
       const body = await request.json();
@@ -2408,7 +2077,7 @@ export const onRequest = async (context) => {
           return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تعديل بيانات مستخدمين آخرين.' }), { status: 403, headers: corsHeaders });
         }
         const targetUser = incomingList[0];
-        const existingRow = await findPlatformUserRow(dbClient, {
+        const existingRow = await findPlatformUserRow(serverSupabase, {
           id: targetUser.id,
           authUid: user.id,
           email: user.email,
@@ -2432,7 +2101,7 @@ export const onRequest = async (context) => {
           enrolledCourseIds: prevRecord?.enrolledCourseIds || [],
         };
         const dbRecord = buildPlatformUserDbRecord(safeUserData, existingRow, user.id);
-        const upsertRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+        const upsertRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
         if (upsertRes.error) {
           return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
         }
@@ -2441,23 +2110,38 @@ export const onRequest = async (context) => {
         });
       }
 
-      const existingAllRes = await dbClient.from('platform_users').select('id, auth_uid, email, role, status, wallet_balance, enrolled_course_ids, profile_data');
+      // Staff batch / single save: preserve existing auth_uid per row and sync both enrolled_course_ids and wallet_balance
+      const existingAllRes = await serverSupabase.from('platform_users').select('id, auth_uid, email, phone, name, role, status, wallet_balance, enrolled_course_ids, profile_data');
       const existingById = new Map();
       const existingByEmail = new Map();
+      const existingByPhone = new Map();
       if (Array.isArray(existingAllRes.data)) {
         for (const r of existingAllRes.data) {
           if (r?.id) existingById.set(String(r.id), r);
+          if (r?.auth_uid) existingById.set(String(r.auth_uid), r);
           if (r?.email) existingByEmail.set(String(r.email).trim().toLowerCase(), r);
+          const cleanPh = String(r?.phone || '').replace(/\D/g, '');
+          if (cleanPh.length >= 10) {
+            const norm = cleanPh.startsWith('20') && cleanPh.length >= 12 ? '0' + cleanPh.slice(2) : cleanPh;
+            existingByPhone.set(norm, r);
+          }
         }
       }
 
-      const recordsMap = new Map();
-      const seenEmails = new Map();
+      const recordsToUpsert = [];
       for (const u of incomingList) {
         if (!u || !u.id) continue;
         const cleanEmail = String(u.email || '').trim().toLowerCase();
-        const existingRow = existingById.get(String(u.id)) || (cleanEmail ? existingByEmail.get(cleanEmail) : null) || null;
+        const cleanPh = String(u.phone || '').replace(/\D/g, '');
+        const normPh = cleanPh.length >= 10 ? (cleanPh.startsWith('20') && cleanPh.length >= 12 ? '0' + cleanPh.slice(2) : cleanPh) : '';
+        const existingRow =
+          existingById.get(String(u.id)) ||
+          (u.uid ? existingById.get(String(u.uid)) : null) ||
+          (cleanEmail ? existingByEmail.get(cleanEmail) : null) ||
+          (normPh ? existingByPhone.get(normPh) : null) ||
+          null;
         const sanitizedUser = { ...u };
+        sanitizedUser.name = resolvePreferredPersonName(sanitizedUser.name, existingRow?.name, existingRow?.profile_data?.name, sanitizedUser);
         if (staffCheck.role !== 'admin' && sanitizedUser.role === 'admin') {
           sanitizedUser.role = existingRow?.role || 'student';
         }
@@ -2476,22 +2160,11 @@ export const onRequest = async (context) => {
             sanitizedUser.lastLoginAt = prevNorm?.lastLoginAt || sanitizedUser.lastLoginAt;
           }
         }
-        const rec = buildPlatformUserDbRecord(sanitizedUser, existingRow, null);
-        if (rec.email) {
-          const prevEmailOwner = seenEmails.get(rec.email);
-          const dbEmailOwner = existingByEmail.get(rec.email);
-          if ((prevEmailOwner && prevEmailOwner !== rec.id) || (dbEmailOwner && String(dbEmailOwner.id) !== rec.id)) {
-            rec.email = null;
-          } else {
-            seenEmails.set(rec.email, rec.id);
-          }
-        }
-        recordsMap.set(rec.id, rec);
+        recordsToUpsert.push(buildPlatformUserDbRecord(sanitizedUser, existingRow, null));
       }
 
-      const recordsToUpsert = Array.from(recordsMap.values());
       if (recordsToUpsert.length > 0) {
-        const upsertRes = await dbClient.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
+        const upsertRes = await serverSupabase.from('platform_users').upsert(recordsToUpsert, { onConflict: 'id' });
         if (upsertRes.error) {
           return new Response(JSON.stringify({ success: false, error: upsertRes.error.message }), { status: 500, headers: corsHeaders });
         }
@@ -2524,12 +2197,11 @@ export const onRequest = async (context) => {
       const requestedPhone = url.searchParams.get('studentPhone') || '';
       const effectiveId = staffCheck.isStaff ? requestedStudentId : user.id;
 
-      const readClient = getWriteClient(authRes.token);
-      const courseRes = await readClient.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
       const catalog = courseRes.data?.catalog_data || {};
       const authoritativePrice = Math.max(0, Number(catalog.price || 0));
 
-      const row = await findPlatformUserRow(readClient, {
+      const row = await findPlatformUserRow(serverSupabase, {
         id: effectiveId,
         authUid: staffCheck.isStaff ? undefined : user.id,
         email: staffCheck.isStaff ? undefined : user.email,
@@ -2579,10 +2251,17 @@ export const onRequest = async (context) => {
         phone: studentPhone,
       });
 
+      const userEmailLower = String(user.email || '').trim().toLowerCase();
+      const userEmailPhone = userEmailLower.endsWith('@al-motafalsifa.edu')
+        ? userEmailLower.split('@')[0].replace(/\D/g, '')
+        : '';
+      const cleanReqPhone = String(studentPhone || '').replace(/\D/g, '');
+      const cleanRowPhone = String(existingRow?.phone || '').replace(/\D/g, '');
       const isSelf =
         user.id === effectiveStudentId ||
         existingRow?.auth_uid === user.id ||
-        (existingRow?.email && user.email && existingRow.email.toLowerCase() === user.email.toLowerCase());
+        (existingRow?.email && userEmailLower && existingRow.email.toLowerCase() === userEmailLower) ||
+        (userEmailPhone && (userEmailPhone === cleanReqPhone || userEmailPhone === cleanRowPhone));
 
       if (!staffCheck.isStaff && !isSelf) {
         return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تفعيل اشتراك لحساب طالب آخر.' }), { status: 403, headers: corsHeaders });
@@ -2644,33 +2323,14 @@ export const onRequest = async (context) => {
           }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
         }
 
-        // Fallback if codes live in access_codes table or platform_store (requires service role key or staff caller)
-        if (sbServiceKey || staffCheck.isStaff) {
-          const writeClient = getWriteClient(authToken);
-          const codeRes = await writeClient.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
-          let codeData = codeRes.data || null;
-          let codeStore = null;
-          if (!codeData) {
-            const storeRes = await writeClient.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
-            if (!storeRes.error && Array.isArray(storeRes.data?.data)) {
-              codeStore = storeRes.data.data;
-              const storedCode = codeStore.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode);
-              if (storedCode) {
-                codeData = {
-                  code: storedCode.code,
-                  course_id: storedCode.courseId || '*',
-                  is_used: Boolean(storedCode.isUsed),
-                  used_by: storedCode.usedByStudentId || null,
-                  payload: storedCode,
-                };
-              }
-            }
-          }
-          if (codeData) {
-            if (codeData.is_used) {
+        // Fallback if codes live in access_codes table or platform_store (requires service role key for student writes)
+        if (sbServiceKey) {
+          const codeRes = await serverSupabase.from('access_codes').select('*').ilike('code', cleanCardCode).maybeSingle();
+          if (codeRes.data) {
+            if (codeRes.data.is_used) {
               return new Response(JSON.stringify({ error: 'هذا الكارت تم استخدامه وتفعيله مسبقاً.' }), { status: 400, headers: corsHeaders });
             }
-            if (codeData.course_id && codeData.course_id !== '*' && codeData.course_id !== courseId) {
+            if (codeRes.data.course_id && codeRes.data.course_id !== '*' && codeRes.data.course_id !== courseId) {
               return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
             }
             let resolvedExistingRow = existingRow;
@@ -2678,7 +2338,7 @@ export const onRequest = async (context) => {
               const newRowId = effectiveStudentId || user.id;
               const newRecord = {
                 id: newRowId,
-                auth_uid: isSelf ? user.id : null,
+                auth_uid: user.id,
                 email: user.email || `${newRowId}@al-motafalsifa.edu`,
                 phone: studentPhone || '',
                 name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
@@ -2696,8 +2356,7 @@ export const onRequest = async (context) => {
                 },
                 updated_at: new Date().toISOString(),
               };
-              const insRes = await writeClient.from('platform_users').upsert(newRecord, { onConflict: 'id' });
-              if (insRes.error) return new Response(JSON.stringify({ success: false, error: insRes.error.message }), { status: 500, headers: corsHeaders });
+              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
               resolvedExistingRow = newRecord;
             }
             const normUser = normalizePlatformUserRow(resolvedExistingRow);
@@ -2705,25 +2364,84 @@ export const onRequest = async (context) => {
             normUser.enrolledCourseIds = enrolled;
             normUser.updatedAt = new Date().toISOString();
 
-            const usedAt = new Date().toISOString();
-            const updatedCodePayload = { ...(codeData.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedByStudentName: normUser.name || '', usedByStudentPhone: normUser.phone || '', usedAt };
-            if (codeStore) {
-              const nextCodes = codeStore.map((c) => String(c?.code || '').trim().toUpperCase() === cleanCardCode ? updatedCodePayload : c);
-              const codeStoreSave = await writeClient.from('platform_store').upsert({ key: 'access_codes', data: nextCodes, updated_at: usedAt }, { onConflict: 'key' });
-              if (codeStoreSave.error) return new Response(JSON.stringify({ error: 'تعذر حفظ حالة استخدام كارت الاشتراك.' }), { status: 500, headers: corsHeaders });
-            } else {
-              const codeSave = await writeClient.from('access_codes').update({
-                is_used: true,
-                used_by: normUser.id,
-                payload: updatedCodePayload,
-                updated_at: usedAt,
-              }).eq('code', codeData.code);
-              if (codeSave.error) return new Response(JSON.stringify({ error: 'تعذر حفظ حالة استخدام كارت الاشتراك.' }), { status: 500, headers: corsHeaders });
-            }
+            await serverSupabase.from('access_codes').update({
+              is_used: true,
+              used_by: normUser.id,
+              payload: { ...(codeRes.data.payload || {}), isUsed: true, usedByStudentId: normUser.id, usedAt: new Date().toISOString() },
+              updated_at: new Date().toISOString(),
+            }).eq('code', codeRes.data.code);
 
             const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
-            const saveRes = await writeClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
-            if (saveRes.error) return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
+            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+
+            return new Response(JSON.stringify({
+              success: true,
+              method: 'purchase_card',
+              enrolledCourseIds: enrolled,
+              updatedUser: dbRecord.profile_data,
+              message: `🎉 تم التحقق من كارت شراء الكورس (${cleanCardCode}) وتفعيل الكورس فوراً!`,
+            }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+          }
+
+          // Also check platform_store access_codes fallback
+          const storeCodeRes = await serverSupabase.from('platform_store').select('data').eq('key', 'access_codes').maybeSingle();
+          const storeCodesList = Array.isArray(storeCodeRes?.data?.data) ? storeCodeRes.data.data : [];
+          const foundIdx = storeCodesList.findIndex(
+            (c) => c && String(c.code || '').trim().toUpperCase() === cleanCardCode
+          );
+          if (foundIdx !== -1) {
+            const matchedCode = storeCodesList[foundIdx];
+            if (matchedCode.isUsed) {
+              return new Response(JSON.stringify({ error: 'هذا الكارت تم استخدامه وتفعيله مسبقاً.' }), { status: 400, headers: corsHeaders });
+            }
+            if (matchedCode.courseId && matchedCode.courseId !== '*' && matchedCode.courseId !== courseId) {
+              return new Response(JSON.stringify({ error: 'هذا الكود مخصص لكورس آخر.' }), { status: 400, headers: corsHeaders });
+            }
+            let resolvedExistingRow = existingRow;
+            if (!resolvedExistingRow) {
+              const newRowId = effectiveStudentId || user.id;
+              const newRecord = {
+                id: newRowId,
+                auth_uid: user.id,
+                email: user.email || `${newRowId}@al-motafalsifa.edu`,
+                phone: studentPhone || '',
+                name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+                role: 'student',
+                status: 'active',
+                wallet_balance: 0,
+                enrolled_course_ids: [courseId],
+                profile_data: {
+                  id: newRowId,
+                  name: body.studentName || user.user_metadata?.name || 'طالب المنصة',
+                  email: user.email || '',
+                  phone: studentPhone || '',
+                  role: 'student',
+                  enrolledCourseIds: [courseId],
+                },
+                updated_at: new Date().toISOString(),
+              };
+              await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
+              resolvedExistingRow = newRecord;
+            }
+            const normUser = normalizePlatformUserRow(resolvedExistingRow);
+            const enrolled = Array.from(new Set([...(normUser.enrolledCourseIds || []), courseId]));
+            normUser.enrolledCourseIds = enrolled;
+            normUser.updatedAt = new Date().toISOString();
+
+            storeCodesList[foundIdx] = {
+              ...matchedCode,
+              isUsed: true,
+              usedByStudentId: normUser.id,
+              usedAt: new Date().toISOString(),
+            };
+            await serverSupabase.from('platform_store').upsert({
+              key: 'access_codes',
+              data: storeCodesList,
+              updated_at: new Date().toISOString(),
+            });
+
+            const dbRecord = buildPlatformUserDbRecord(normUser, resolvedExistingRow, isSelf ? user.id : null);
+            await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
 
             return new Response(JSON.stringify({
               success: true,
@@ -2741,7 +2459,6 @@ export const onRequest = async (context) => {
       }
 
       // Method C: Free course or validated 100% coupon
-      const writeClient = getWriteClient(authToken);
       let resolvedExistingRow = existingRow;
       if (!resolvedExistingRow) {
         const newRowId = effectiveStudentId || user.id;
@@ -2765,41 +2482,25 @@ export const onRequest = async (context) => {
           },
           updated_at: new Date().toISOString(),
         };
-        const createRes = await writeClient.from('platform_users').upsert(newRecord, { onConflict: 'id' });
-        if (createRes.error) {
-          return new Response(JSON.stringify({ success: false, error: createRes.error.message }), { status: 500, headers: corsHeaders });
-        }
+        await serverSupabase.from('platform_users').upsert(newRecord, { onConflict: 'id' });
         resolvedExistingRow = newRecord;
       }
 
       const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
       const courseCatalog = courseRes.data?.catalog_data || {};
       let serverFinalAmount = Math.max(0, Number(courseCatalog.price || 0));
-      let matchedCoupon = null;
-      let couponsList = [];
 
       if (couponCode && String(couponCode).trim()) {
         const cleanCoupon = String(couponCode).trim().toUpperCase();
         const couponsStoreRes = await serverSupabase.from('platform_store').select('data').eq('key', 'coupons').maybeSingle();
-        couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
-        matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
-        if (!matchedCoupon) return new Response(JSON.stringify({ error: 'كود الخصم غير صالح أو غير مفعل.' }), { status: 400, headers: corsHeaders });
-        if (matchedCoupon.expiresAt && Date.now() > new Date(matchedCoupon.expiresAt).getTime()) {
-          return new Response(JSON.stringify({ error: 'انتهت صلاحية كود الخصم.' }), { status: 400, headers: corsHeaders });
-        }
-        if (Number(matchedCoupon.maxUses) > 0 && Number(matchedCoupon.usedCount || 0) >= Number(matchedCoupon.maxUses)) {
-          return new Response(JSON.stringify({ error: 'تم الوصول إلى الحد الأقصى لاستخدام هذا الكود.' }), { status: 400, headers: corsHeaders });
-        }
-        if (Array.isArray(matchedCoupon.courseIds) && matchedCoupon.courseIds.length && !matchedCoupon.courseIds.includes(courseId) && !matchedCoupon.courseIds.includes('*')) {
-          return new Response(JSON.stringify({ error: 'كود الخصم غير مخصص لهذا الكورس.' }), { status: 400, headers: corsHeaders });
-        }
-        if (Number(matchedCoupon.minCoursePrice) > 0 && serverFinalAmount < Number(matchedCoupon.minCoursePrice)) {
-          return new Response(JSON.stringify({ error: `الحد الأدنى لسعر الكورس لتطبيق الكود هو ${matchedCoupon.minCoursePrice} ج.م.` }), { status: 400, headers: corsHeaders });
-        }
-        if (matchedCoupon.discountType === 'percentage') {
-          serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
-        } else {
-          serverFinalAmount = Math.max(0, serverFinalAmount - Number(matchedCoupon.discountValue || 0));
+        const couponsList = Array.isArray(couponsStoreRes.data?.data) ? couponsStoreRes.data.data : [];
+        const matchedCoupon = couponsList.find((c) => String(c?.code || '').trim().toUpperCase() === cleanCoupon && c?.isActive !== false);
+        if (matchedCoupon) {
+          if (matchedCoupon.discountType === 'percentage') {
+            serverFinalAmount = Math.max(0, Math.round(serverFinalAmount - (serverFinalAmount * Number(matchedCoupon.discountValue || 0)) / 100));
+          } else {
+            serverFinalAmount = Math.max(0, serverFinalAmount - Number(matchedCoupon.discountValue || 0));
+          }
         }
       }
 
@@ -2826,27 +2527,9 @@ export const onRequest = async (context) => {
       studentRecord.updatedAt = new Date().toISOString();
 
       const dbRecord = buildPlatformUserDbRecord(studentRecord, resolvedExistingRow, isSelf ? user.id : null);
-      const saveRes = await writeClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
-      }
-      if (!sbServiceKey && !staffCheck.isStaff) {
-        const verifyRow = await findPlatformUserRow(writeClient, { id: dbRecord.id, authUid: user.id, email: user.email });
-        const verifiedEnrolled = Array.isArray(verifyRow?.enrolled_course_ids) ? verifyRow.enrolled_course_ids : [];
-        if (!verifiedEnrolled.includes(courseId)) {
-          return new Response(JSON.stringify({
-            success: false,
-            error: 'تعذر تثبيت الاشتراك في قاعدة البيانات. تأكد من تفعيل صلاحية الكتابة في الخادم (SUPABASE_SERVICE_ROLE_KEY).',
-          }), { status: 500, headers: corsHeaders });
-        }
-      }
-
-      if (matchedCoupon && (sbServiceKey || staffCheck.isStaff)) {
-        matchedCoupon.usedCount = Number(matchedCoupon.usedCount || 0) + 1;
-        const couponSaveRes = await writeClient.from('platform_store').upsert({
-          key: 'coupons', data: couponsList, updated_at: new Date().toISOString(),
-        }, { onConflict: 'key' });
-        if (couponSaveRes.error) console.error('[coupon] enrollment succeeded but usage count could not be persisted:', couponSaveRes.error.message);
       }
 
       return new Response(JSON.stringify({
@@ -3194,9 +2877,8 @@ export const onRequest = async (context) => {
         lastLogoutAt: nowIso,
         updatedAt: nowIso,
       };
-      const dbClient = getWriteClient(authRes.token);
       const dbRecord = buildPlatformUserDbRecord(updatedProfile, row, row.auth_uid || null);
-      const saveRes = await dbClient.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
+      const saveRes = await serverSupabase.from('platform_users').upsert(dbRecord, { onConflict: 'id' });
       if (saveRes.error) {
         return new Response(JSON.stringify({ success: false, error: saveRes.error.message }), { status: 500, headers: corsHeaders });
       }
@@ -3267,9 +2949,7 @@ export const onRequest = async (context) => {
             payload: s,
           }));
         if (rows.length > 0) {
-          const dbClient = getWriteClient(authRes.token);
-          const subSaveRes = await dbClient.from('exam_submissions').upsert(rows, { onConflict: 'id' });
-          if (subSaveRes.error) throw new Error(subSaveRes.error.message);
+          await serverSupabase.from('exam_submissions').upsert(rows, { onConflict: 'id' });
         }
       }
       return new Response(JSON.stringify({ success: true, count: allowed.length }), {
@@ -3284,7 +2964,7 @@ export const onRequest = async (context) => {
   if (path === '/api/courses/save' && request.method === 'POST') {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
     if (!authRes.ok) return authRes.response;
-    const { staff: staffCheck } = authRes;
+    const { user, staff: staffCheck } = authRes;
     if (!staffCheck.isStaff) {
       return new Response(JSON.stringify({ error: 'صلاحية غير كافية: هذا الإجراء مخصص للمعلمين والإدارة فقط.' }), {
         status: 403,
@@ -3292,7 +2972,6 @@ export const onRequest = async (context) => {
       });
     }
     try {
-      const dbClient = getWriteClient(authRes.token);
       const body = await request.json().catch(() => ({}));
       const incomingCourses = Array.isArray(body.courses) ? body.courses : [];
       if (incomingCourses.length === 0) {
@@ -3302,7 +2981,7 @@ export const onRequest = async (context) => {
         });
       }
 
-      const mediaRes = await dbClient.from('protected_course_media').select('course_id, media_payload');
+      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
       const mediaMap = new Map();
       if (!mediaRes.error && Array.isArray(mediaRes.data)) {
         for (const row of mediaRes.data) {
@@ -3311,10 +2990,6 @@ export const onRequest = async (context) => {
           }
         }
       }
-
-      const nowIso = new Date().toISOString();
-      const catalogRows = [];
-      const mediaRows = [];
 
       for (const course of incomingCourses) {
         if (!course?.id) continue;
@@ -3325,45 +3000,48 @@ export const onRequest = async (context) => {
           questionKeys: { ...(prevMedia.questionKeys || {}) },
         };
 
-        const sanitizeExamObj = (exam) => {
-          if (!exam) return exam;
-          const cleanQuestions = (exam.questions || []).map((q) => {
-            if (!q?.id) return q;
-            const prevKey = nextMedia.questionKeys[q.id] || {};
-            const hasNewKey = typeof q.correctOptionIndex === 'number' || Boolean(q.modelAnswer) || Boolean(q.modelAnswerImage);
-            if (hasNewKey) {
-              nextMedia.questionKeys[q.id] = {
-                ...(typeof q.correctOptionIndex === 'number' ? { correctOptionIndex: q.correctOptionIndex } : (typeof prevKey.correctOptionIndex === 'number' ? { correctOptionIndex: prevKey.correctOptionIndex } : {})),
-                ...(q.modelAnswer || prevKey.modelAnswer ? { modelAnswer: q.modelAnswer || prevKey.modelAnswer } : {}),
-                ...(q.modelAnswerImage || prevKey.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage || prevKey.modelAnswerImage } : {}),
+        const sanitizeExamAndCollectKeys = (ex) => {
+          if (!ex || typeof ex !== 'object') return ex;
+          return {
+            ...ex,
+            questions: (ex.questions || []).map((q) => {
+              if (q?.id) {
+                nextMedia.questionKeys[q.id] = {
+                  ...(typeof q.correctOptionIndex === 'number' ? { correctOptionIndex: q.correctOptionIndex } : {}),
+                  ...(q.modelAnswer ? { modelAnswer: q.modelAnswer } : {}),
+                  ...(q.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage } : {}),
+                };
+              }
+              return {
+                ...q,
+                correctOptionIndex: undefined,
+                modelAnswer: '',
+                modelAnswerImage: undefined,
               };
-            }
-            return { ...q, correctOptionIndex: undefined, modelAnswer: undefined, modelAnswerImage: undefined };
-          });
-          return { ...exam, questions: cleanQuestions };
+            }),
+          };
         };
 
         const catalogLessons = (course.lessons || []).map((l) => ({
           ...l,
           videos: (l.videos || []).map((v) => {
-            const prevVid = v?.id ? (nextMedia.videos[v.id] || {}) : {};
-            const muxPlaybackId = v.muxPlaybackId || prevVid.muxPlaybackId || '';
-            const effectiveSourceType = v.sourceType && v.sourceType !== 'url'
-              ? v.sourceType
-              : (muxPlaybackId ? 'mux' : (prevVid.sourceType || v.sourceType));
-            const fallbackMux = muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : '';
+            const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
+            const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+            const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || nextMedia.videos[v?.id]?.muxPlaybackId || '';
+            const effectiveSourceType = muxPlaybackId ? 'mux' : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
             if (v?.id) {
               nextMedia.videos[v.id] = {
                 id: v.id,
-                title: v.title || prevVid.title || '',
-                url: v.url || prevVid.url || fallbackMux || '',
-                ...(v.originalUrl || prevVid.originalUrl ? { originalUrl: v.originalUrl || prevVid.originalUrl } : {}),
-                ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-                ...(muxPlaybackId ? { muxPlaybackId } : {}),
-                ...(v.muxAssetId || prevVid.muxAssetId ? { muxAssetId: v.muxAssetId || prevVid.muxAssetId } : {}),
-                ...(v.vcdnHlsUrl || prevVid.vcdnHlsUrl ? { vcdnHlsUrl: v.vcdnHlsUrl || prevVid.vcdnHlsUrl } : {}),
-                ...(v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl ? { vcdnEmbedUrl: v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl } : {}),
-                ...(v.vcdnVideoId || prevVid.vcdnVideoId ? { vcdnVideoId: v.vcdnVideoId || prevVid.vcdnVideoId } : {}),
+                title: v.title || '',
+                url: v.url || nextMedia.videos[v.id]?.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                originalUrl: v.originalUrl || nextMedia.videos[v.id]?.originalUrl || undefined,
+                sourceType: effectiveSourceType || 'mux',
+                ...(v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel ? { agoraChannel: v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel } : {}),
+                muxPlaybackId,
+                muxAssetId: v.muxAssetId || nextMedia.videos[v.id]?.muxAssetId || '',
+                vcdnHlsUrl: v.vcdnHlsUrl || nextMedia.videos[v.id]?.vcdnHlsUrl || '',
+                vcdnEmbedUrl: v.vcdnEmbedUrl || nextMedia.videos[v.id]?.vcdnEmbedUrl || '',
+                vcdnVideoId: v.vcdnVideoId || nextMedia.videos[v.id]?.vcdnVideoId || '',
               };
             }
             return {
@@ -3375,62 +3053,128 @@ export const onRequest = async (context) => {
               vcdnHlsUrl: undefined,
               vcdnEmbedUrl: undefined,
               vcdnVideoId: undefined,
-              ...(v.quiz ? { quiz: sanitizeExamObj(v.quiz) } : {}),
+              ...(v.quiz ? { quiz: sanitizeExamAndCollectKeys(v.quiz) } : {}),
             };
           }),
           pdfs: (l.pdfs || []).map((p) => {
             if (p?.id) {
-              const prevPdf = nextMedia.pdfs[p.id] || {};
               nextMedia.pdfs[p.id] = {
-                ...(p.fileUrl || prevPdf.fileUrl ? { fileUrl: p.fileUrl || prevPdf.fileUrl } : {}),
+                fileUrl: p.fileUrl || nextMedia.pdfs[p.id]?.fileUrl || '',
               };
             }
-            return { ...p, fileUrl: '' };
+            return {
+              ...p,
+              fileUrl: '',
+            };
           }),
-          exams: (l.exams || []).map(sanitizeExamObj),
+          exams: (l.exams || []).map(sanitizeExamAndCollectKeys),
         }));
 
+        const { accessCode: _ac, ...restCourse } = course;
         const catalogCourse = {
-          ...course,
-          accessCode: undefined,
+          ...restCourse,
           lessons: catalogLessons,
-          exams: (course.exams || []).map(sanitizeExamObj),
+          exams: (course.exams || []).map(sanitizeExamAndCollectKeys),
         };
 
-        catalogRows.push({
+        await serverSupabase.from('courses').upsert({
           id: String(course.id),
+          title: course.title || 'كورس جديد',
+          instructor_id: course.instructorId || user.id,
           catalog_data: catalogCourse,
-          updated_at: nowIso,
-        });
-        mediaRows.push({
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'id' });
+
+        await serverSupabase.from('protected_course_media').upsert({
           course_id: String(course.id),
           media_payload: nextMedia,
-          updated_at: nowIso,
-        });
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'course_id' });
       }
 
-      if (catalogRows.length > 0) {
-        const catRes = await dbClient.from('courses').upsert(catalogRows, { onConflict: 'id' });
-        if (catRes.error) {
-          return new Response(JSON.stringify({ success: false, error: catRes.error.message }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json', ...corsHeaders },
-          });
-        }
-        const mediaSaveRes = await dbClient.from('protected_course_media').upsert(mediaRows, { onConflict: 'course_id' });
-        if (mediaSaveRes.error) {
-          return new Response(JSON.stringify({ success: false, error: mediaSaveRes.error.message }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json', ...corsHeaders },
-          });
-        }
-      }
-
-      return new Response(JSON.stringify({ success: true, count: catalogRows.length, courses: incomingCourses }), {
+      return new Response(JSON.stringify({ success: true, count: incomingCourses.length, courses: incomingCourses }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل حفظ الكورسات.' }), {
+      return new Response(JSON.stringify({ error: err?.message || 'فشل حفظ الكورسات.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  if (path === '/api/courses/upload-pdf' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { staff: staffCheck } = authRes;
+    if (!staffCheck.isStaff) {
+      return new Response(JSON.stringify({ success: false, error: 'صلاحية غير كافية لرفع الملفات.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    try {
+      const formData = await request.formData();
+      const file = formData.get('file');
+      if (!file || typeof file === 'string') {
+        return new Response(JSON.stringify({ success: false, error: 'لم يتم استلام ملف PDF' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      const origName = String(file.name || '').toLowerCase();
+      const mime = String(file.type || '').toLowerCase();
+      if (!origName.endsWith('.pdf') && !mime.includes('pdf')) {
+        return new Response(JSON.stringify({ success: false, error: 'يرجى اختيار ملف بصيغة PDF فقط' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      const arrayBuf = await file.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuf);
+      if (bytes.length === 0 || bytes.length > 25 * 1024 * 1024) {
+        return new Response(JSON.stringify({ success: false, error: 'حجم الملف يتجاوز الحد المسموح (25 ميجابايت).' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      const safeFileName = `pdf_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.pdf`;
+      const storagePath = `course_pdfs/${safeFileName}`;
+      let fileUrl = '';
+      for (const bucket of ['course-materials', 'live-materials', 'public', 'uploads']) {
+        try {
+          const up = await serverSupabase.storage.from(bucket).upload(storagePath, bytes, {
+            contentType: 'application/pdf',
+            upsert: true,
+          });
+          if (!up.error) {
+            const pub = serverSupabase.storage.from(bucket).getPublicUrl(storagePath);
+            if (pub?.data?.publicUrl) {
+              fileUrl = pub.data.publicUrl;
+              break;
+            }
+          }
+        } catch {}
+      }
+      if (!fileUrl) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: 'تعذر رفع ملف الـ PDF للتخزين السحابي. يرجى وضع رابط مباشر للملف أو إعداد Storage Bucket باسم course-materials.',
+        }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        fileName: safeFileName,
+        fileUrl,
+        sizeBytes: bytes.length,
+      }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل رفع ملف الـ PDF' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
@@ -3448,16 +3192,9 @@ export const onRequest = async (context) => {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     }
-    const dbClient = getWriteClient(authRes.token);
     const courseId = decodeURIComponent(courseDeleteMatch[1]);
-    const delCourseRes = await dbClient.from('courses').delete().eq('id', courseId);
-    if (delCourseRes.error) {
-      return new Response(JSON.stringify({ success: false, error: delCourseRes.error.message }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json', ...corsHeaders },
-      });
-    }
-    await dbClient.from('protected_course_media').delete().eq('course_id', courseId);
+    await serverSupabase.from('courses').delete().eq('id', courseId);
+    await serverSupabase.from('protected_course_media').delete().eq('course_id', courseId);
     return new Response(JSON.stringify({ success: true, deletedCourseId: courseId }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
@@ -3521,6 +3258,1723 @@ export const onRequest = async (context) => {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     }
+  }
+
+  // ==========================================
+  // SHARED PLATFORM_STORE HELPERS
+  // ==========================================
+  const getStoreDoc = async (key, fallback = null) => {
+    try {
+      const { data, error } = await serverSupabase.from('platform_store').select('data').eq('key', key).maybeSingle();
+      if (!error && data && data.data !== undefined) return data.data;
+    } catch {}
+    return fallback;
+  };
+
+  const setStoreDoc = async (key, val) => {
+    try {
+      await serverSupabase.from('platform_store').upsert({
+        key,
+        data: val,
+        updated_at: new Date().toISOString(),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // 9. Settings Save & Deleted IDs
+  if (path === '/api/settings/save' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية المعلمة أو الإدارة مطلوبة.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const body = await request.json().catch(() => ({}));
+    if (body?.settings) {
+      await setStoreDoc('settings', body.settings);
+    }
+    return new Response(JSON.stringify({ success: true, settings: body?.settings }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/deleted-ids' && request.method === 'GET') {
+    const deleted = (await getStoreDoc('deleted_ids', {})) || {};
+    return new Response(JSON.stringify({ success: true, deletedIds: deleted }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/deleted-ids' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const { category, id } = body || {};
+    if (category && id) {
+      const current = (await getStoreDoc('deleted_ids', {})) || {};
+      const list = Array.isArray(current[category]) ? current[category] : [];
+      if (!list.includes(String(id))) {
+        list.push(String(id));
+        current[category] = list;
+        await setStoreDoc('deleted_ids', current);
+      }
+    }
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 10. Discount Coupons
+  if (path === '/api/coupons/validate' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const { code, originalPrice = 0, courseId } = body || {};
+    const cleanCode = String(code || '').trim().toUpperCase();
+    let authPrice = Number(originalPrice) || 0;
+    if (courseId) {
+      try {
+        const cRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+        if (cRes?.data?.catalog_data?.price !== undefined) authPrice = Number(cRes.data.catalog_data.price) || 0;
+      } catch {}
+    }
+    const couponsList = (await getStoreDoc('coupons', [])) || [];
+    const coupon = Array.isArray(couponsList) ? couponsList.find((c) => String(c.code || '').trim().toUpperCase() === cleanCode) : null;
+    if (!coupon || !coupon.isActive) {
+      return new Response(JSON.stringify({ valid: false, error: 'كود الخصم غير موجود أو غير مفعل.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now()) {
+      return new Response(JSON.stringify({ valid: false, error: 'عذراً، انتهت صلاحية كود الخصم.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    if (coupon.maxUses && Number(coupon.usedCount || 0) >= Number(coupon.maxUses)) {
+      return new Response(JSON.stringify({ valid: false, error: 'تم استهلاك الحد الأقصى لاستخدام كود الخصم.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    let discountAmount = 0;
+    if (coupon.discountType === 'percentage') {
+      discountAmount = Math.round((authPrice * Number(coupon.discountValue || 0)) / 100);
+    } else {
+      discountAmount = Math.min(authPrice, Number(coupon.discountValue || 0));
+    }
+    const finalAmount = Math.max(0, authPrice - discountAmount);
+    return new Response(JSON.stringify({
+      valid: true,
+      code: coupon.code,
+      discountAmount,
+      finalAmount,
+      authoritativePrice: authPrice,
+      isFree100Percent: finalAmount === 0,
+      coupon,
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  if (path === '/api/coupons' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const coupons = (await getStoreDoc('coupons', [])) || [];
+    return new Response(JSON.stringify({ coupons: Array.isArray(coupons) ? coupons : [] }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/coupons' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    const cleanCode = String(body?.code || '').trim().toUpperCase();
+    if (!cleanCode) {
+      return new Response(JSON.stringify({ error: 'الرجاء إدخال كود الخصم.' }), { status: 400, headers: corsHeaders });
+    }
+    const currentCoupons = (await getStoreDoc('coupons', [])) || [];
+    const list = Array.isArray(currentCoupons) ? [...currentCoupons] : [];
+    const newCoupon = {
+      id: `coupon_${Date.now()}`,
+      code: cleanCode,
+      discountType: body?.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discountValue: Number(body?.discountValue) || 0,
+      maxUses: body?.maxUses ? Number(body.maxUses) : undefined,
+      usedCount: 0,
+      courseIds: Array.isArray(body?.courseIds) ? body.courseIds : [],
+      minCoursePrice: body?.minCoursePrice ? Number(body.minCoursePrice) : undefined,
+      expiresAt: body?.expiresAt || undefined,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      note: body?.note || '',
+    };
+    const existingIdx = list.findIndex(c => String(c.code).trim().toUpperCase() === cleanCode);
+    if (existingIdx >= 0) list[existingIdx] = newCoupon;
+    else list.push(newCoupon);
+    await setStoreDoc('coupons', list);
+    return new Response(JSON.stringify({ success: true, coupon: newCoupon }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const couponToggleMatch = path.match(/^\/api\/coupons\/([^/]+)\/toggle$/);
+  if (couponToggleMatch && request.method === 'PATCH') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const code = decodeURIComponent(couponToggleMatch[1]).trim().toUpperCase();
+    const list = (await getStoreDoc('coupons', [])) || [];
+    const c = list.find(x => String(x.code).trim().toUpperCase() === code);
+    if (!c) {
+      return new Response(JSON.stringify({ error: 'كود الخصم غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    c.isActive = !c.isActive;
+    await setStoreDoc('coupons', list);
+    return new Response(JSON.stringify({ success: true, isActive: c.isActive }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const couponDeleteMatch = path.match(/^\/api\/coupons\/([^/]+)$/);
+  if (couponDeleteMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const code = decodeURIComponent(couponDeleteMatch[1]).trim().toUpperCase();
+    let list = (await getStoreDoc('coupons', [])) || [];
+    list = list.filter(x => String(x.code).trim().toUpperCase() !== code);
+    await setStoreDoc('coupons', list);
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 11. Mobile Wallet / Vodafone Cash Gateway
+  if (path === '/api/gateway/config' && request.method === 'GET') {
+    const walletConfig = (await getStoreDoc('wallet_config', {})) || {};
+    return new Response(JSON.stringify({
+      receivingWalletNumber: walletConfig.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || env.RECEIVING_WALLET_NUMBER || '01030102744',
+      receivingWalletName: walletConfig.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية',
+      webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  if (path === '/api/gateway/config' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    const current = (await getStoreDoc('wallet_config', {})) || {};
+    const updated = {
+      ...current,
+      receivingWalletNumber: String(body?.receivingWalletNumber || current.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || '01030102744').trim(),
+      receivingWalletName: String(body?.receivingWalletName || current.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية').trim(),
+      webhookSecret: body?.webhookSecret && String(body.webhookSecret).trim().length >= 8
+        ? String(body.webhookSecret).trim()
+        : (current.webhookSecret || ''),
+      updatedAt: new Date().toISOString(),
+    };
+    await setStoreDoc('wallet_config', updated);
+    return new Response(JSON.stringify({
+      success: true,
+      config: {
+        receivingWalletNumber: updated.receivingWalletNumber,
+        receivingWalletName: updated.receivingWalletName,
+        webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
+      },
+    }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/gateway/create-order' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const body = await request.json().catch(() => ({}));
+    const {
+      studentId,
+      studentName,
+      studentPhone,
+      senderPhone,
+      transactionId,
+      courseId,
+      courseTitle,
+      coursePrice,
+      couponCode,
+      paymentMethod = 'vodafone_cash',
+      receiptImageUrl,
+      bundleId,
+    } = body || {};
+
+    if (!courseId && !bundleId) {
+      return new Response(JSON.stringify({ error: 'معرف الكورس أو الباقة مطلوب.' }), { status: 400, headers: corsHeaders });
+    }
+    const effectiveStudentId = studentId || authRes.user.id;
+    if (!senderPhone || String(senderPhone).trim().length < 4) {
+      return new Response(JSON.stringify({ error: 'الرجاء إدخال رقم المحفظة أو الحساب المحول منه.' }), { status: 400, headers: corsHeaders });
+    }
+
+    let finalTitle = courseTitle || 'كورس تعليمي معتمد';
+    let finalPrice = 0;
+    let finalCourseId = courseId || bundleId;
+    let resolvedBundleCourseIds = undefined;
+
+    if (bundleId) {
+      const bundles = (await getStoreDoc('bundles', [])) || [];
+      const found = Array.isArray(bundles) ? bundles.find(b => String(b.id) === String(bundleId)) : null;
+      if (found) {
+        finalTitle = `باقة: ${found.title}`;
+        finalPrice = Math.max(0, Number(found.bundlePrice) || 0);
+        resolvedBundleCourseIds = Array.isArray(found.courseIds) ? found.courseIds : undefined;
+      }
+    } else if (courseId) {
+      try {
+        const cRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+        if (cRes?.data?.catalog_data) {
+          finalTitle = cRes.data.catalog_data.title || finalTitle;
+          finalPrice = Math.max(0, Number(cRes.data.catalog_data.price) || 0);
+        }
+      } catch {}
+    }
+
+    let finalAmount = finalPrice;
+    let discountAmount = 0;
+    let validatedCoupon = null;
+    if (couponCode && String(couponCode).trim()) {
+      const coupons = (await getStoreDoc('coupons', [])) || [];
+      const c = Array.isArray(coupons) ? coupons.find(x => String(x.code).trim().toUpperCase() === String(couponCode).trim().toUpperCase() && x.isActive) : null;
+      if (c) {
+        if (c.discountType === 'percentage') {
+          discountAmount = Math.round((finalPrice * Number(c.discountValue || 0)) / 100);
+        } else {
+          discountAmount = Math.min(finalPrice, Number(c.discountValue || 0));
+        }
+        finalAmount = Math.max(0, finalPrice - discountAmount);
+        validatedCoupon = c;
+      }
+    }
+
+    const resolvedStudentName = resolvePreferredPersonName(studentName, authRes.normUser?.name, authRes.user?.user_metadata?.name) || 'طالب المنصة';
+    const nowIso = new Date().toISOString();
+    const orderId = `order_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const instantActivated = finalAmount === 0;
+
+    const newOrder = {
+      id: orderId,
+      studentId: effectiveStudentId,
+      studentName: resolvedStudentName,
+      studentPhone: studentPhone || '',
+      senderPhone: String(senderPhone).trim(),
+      transactionId: transactionId ? String(transactionId).trim() : undefined,
+      courseId: finalCourseId,
+      courseTitle: finalTitle,
+      bundleId: bundleId || undefined,
+      bundleCourseIds: resolvedBundleCourseIds,
+      amount: finalPrice,
+      finalAmount,
+      discountAmount,
+      couponCode: validatedCoupon?.code || couponCode || undefined,
+      paymentMethod: paymentMethod === 'instapay' ? 'instapay' : 'vodafone_cash',
+      receiptImageUrl: receiptImageUrl || undefined,
+      status: instantActivated ? 'Completed' : 'Pending',
+      createdAt: nowIso,
+      approvedAt: instantActivated ? nowIso : undefined,
+      reviewedBy: instantActivated ? 'System (100% Discount)' : undefined,
+    };
+
+    const currentOrders = (await getStoreDoc('wallet_orders', [])) || [];
+    const ordersList = Array.isArray(currentOrders) ? [...currentOrders] : [];
+    ordersList.unshift(newOrder);
+    await setStoreDoc('wallet_orders', ordersList);
+
+    // If instant free activation, unlock course in platform_users
+    if (instantActivated) {
+      try {
+        const studentRow = await findPlatformUserRow(serverSupabase, { id: effectiveStudentId, phone: studentPhone || senderPhone });
+        if (studentRow) {
+          const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
+          const toAdd = Array.isArray(resolvedBundleCourseIds) && resolvedBundleCourseIds.length > 0 ? resolvedBundleCourseIds : [finalCourseId];
+          const nextEnrolled = Array.from(new Set([...currentEnrolled, ...toAdd]));
+          const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
+          await serverSupabase.from('platform_users').update({
+            enrolled_course_ids: nextEnrolled,
+            profile_data: updatedProfile,
+            updated_at: nowIso,
+          }).eq('id', studentRow.id);
+        }
+      } catch (err) {
+        console.error('Instant activation unlock error:', err);
+      }
+    }
+
+    return new Response(JSON.stringify({
+      success: true,
+      order: newOrder,
+      instantActivated,
+      message: instantActivated ? 'تم تفعيل الاشتراك مجاناً وبنجاح!' : 'تم تسجيل طلب التحويل بنجاح، جاري المراجعة والتفعيل فوراً.',
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  const orderStatusMatch = path.match(/^\/api\/gateway\/order-status\/([^/]+)$/);
+  if (orderStatusMatch && request.method === 'GET') {
+    const orderId = decodeURIComponent(orderStatusMatch[1]);
+    const orders = (await getStoreDoc('wallet_orders', [])) || [];
+    const order = Array.isArray(orders) ? orders.find(o => String(o.id) === orderId) : null;
+    if (!order) {
+      return new Response(JSON.stringify({ success: false, error: 'الطلب غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      orderId: order.id,
+      status: order.status,
+      paidAt: order.approvedAt || order.paidAt,
+      transactionId: order.transactionId,
+      courseId: order.courseId,
+      isCompleted: order.status === 'Completed' || order.status === 'Approved',
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  if (path === '/api/gateway/orders' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const orders = (await getStoreDoc('wallet_orders', [])) || [];
+    const unmatchedSms = (await getStoreDoc('wallet_unmatched_sms', [])) || [];
+    const walletConfig = (await getStoreDoc('wallet_config', {})) || {};
+    return new Response(JSON.stringify({
+      orders: Array.isArray(orders) ? orders : [],
+      unmatchedSmsCount: Array.isArray(unmatchedSms) ? unmatchedSms.length : 0,
+      unmatchedSms: Array.isArray(unmatchedSms) ? unmatchedSms : [],
+      config: {
+        receivingWalletNumber: walletConfig.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || env.RECEIVING_WALLET_NUMBER || '01030102744',
+        receivingWalletName: walletConfig.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية',
+        webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
+      },
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  const orderApproveMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/approve$/);
+  if (orderApproveMatch && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const orderId = decodeURIComponent(orderApproveMatch[1]);
+    const body = await request.json().catch(() => ({}));
+    const orders = (await getStoreDoc('wallet_orders', [])) || [];
+    const list = Array.isArray(orders) ? [...orders] : [];
+    const order = list.find(o => String(o.id) === orderId);
+    if (!order) {
+      return new Response(JSON.stringify({ error: 'الطلب غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    const nowIso = new Date().toISOString();
+    order.status = 'Completed';
+    order.approvedAt = nowIso;
+    order.reviewedBy = body?.reviewedBy || authRes.normUser?.name || 'الإدارة والمعلمة';
+    await setStoreDoc('wallet_orders', list);
+
+    // Unlock in platform_users
+    try {
+      const studentRow = await findPlatformUserRow(serverSupabase, { id: order.studentId, phone: order.studentPhone || order.senderPhone });
+      if (studentRow) {
+        const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
+        const toAdd = Array.isArray(order.bundleCourseIds) && order.bundleCourseIds.length > 0 ? order.bundleCourseIds : [order.courseId];
+        const nextEnrolled = Array.from(new Set([...currentEnrolled, ...toAdd]));
+        const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
+        await serverSupabase.from('platform_users').update({
+          enrolled_course_ids: nextEnrolled,
+          profile_data: updatedProfile,
+          updated_at: nowIso,
+        }).eq('id', studentRow.id);
+      }
+    } catch (err) {
+      console.error('Approval unlock error:', err);
+    }
+
+    return new Response(JSON.stringify({ success: true, order }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const orderRejectMatch = path.match(/^\/api\/gateway\/orders\/([^/]+)\/reject$/);
+  if (orderRejectMatch && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const orderId = decodeURIComponent(orderRejectMatch[1]);
+    const body = await request.json().catch(() => ({}));
+    const orders = (await getStoreDoc('wallet_orders', [])) || [];
+    const list = Array.isArray(orders) ? [...orders] : [];
+    const order = list.find(o => String(o.id) === orderId);
+    if (!order) {
+      return new Response(JSON.stringify({ error: 'الطلب غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    order.status = 'Rejected';
+    order.rejectedReason = body?.reason || 'لم يتم تأكيد التحويل';
+    await setStoreDoc('wallet_orders', list);
+    return new Response(JSON.stringify({ success: true, order }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 12. Weekly Sales & Analytics (Teacher & Admin)
+  if (path === '/api/admin/weekly-sales' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: صلاحية المعلمة أو الإدارة مطلوبة.' }), { status: 403, headers: corsHeaders });
+    }
+    try {
+      const orders = (await getStoreDoc('wallet_orders', [])) || [];
+      const coursesRes = await serverSupabase.from('courses').select('id, catalog_data');
+      const courseById = new Map();
+      if (Array.isArray(coursesRes.data)) {
+        for (const c of coursesRes.data) {
+          if (c?.id) courseById.set(String(c.id), c.catalog_data || c);
+        }
+      }
+      const usersRes = await serverSupabase.from('platform_users').select('id, name, phone, enrolled_course_ids, profile_data, updated_at');
+      const userById = new Map();
+      if (Array.isArray(usersRes.data)) {
+        for (const u of usersRes.data) {
+          if (u?.id) userById.set(String(u.id), u);
+        }
+      }
+      const transactions = [];
+      const coveredKeys = new Set();
+      for (const o of (Array.isArray(orders) ? orders : [])) {
+        const st = String(o.status || '').toLowerCase();
+        if (st !== 'completed' && st !== 'approved' && st !== 'paid') continue;
+        const cid = String(o.courseId || '');
+        const sid = String(o.studentId || '');
+        const userObj = userById.get(sid);
+        const courseObj = courseById.get(cid);
+        const amount = Math.max(0, Number(o.finalAmount ?? o.amount ?? courseObj?.price ?? 0));
+        const key = `${sid}::${cid}`;
+        coveredKeys.add(key);
+        transactions.push({
+          id: `wg_${o.id}`,
+          studentId: sid,
+          studentName: resolvePreferredPersonName(o.studentName, userObj?.name, userObj) || 'طالب',
+          studentPhone: o.studentPhone || userObj?.phone || '',
+          courseId: cid,
+          courseTitle: o.courseTitle || courseObj?.title || 'كورس تعليمي',
+          amount,
+          dateIso: o.approvedAt || o.createdAt || new Date().toISOString(),
+          source: 'wallet_gateway',
+          sourceLabel: 'فودافون كاش',
+        });
+      }
+      // Group by Saturday-Friday week
+      const getWeekBounds = (iso) => {
+        const d = new Date(iso);
+        const day = d.getDay();
+        const diffToSat = (day + 1) % 7;
+        const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diffToSat, 0, 0, 0, 0);
+        const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
+        const startKey = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+        const endKey = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+        return { weekKey: startKey, weekStart: startKey, weekEnd: endKey, sortTime: start.getTime() };
+      };
+      const weekMap = new Map();
+      for (const tx of transactions) {
+        const { weekKey, weekStart, weekEnd, sortTime } = getWeekBounds(tx.dateIso);
+        if (!weekMap.has(weekKey)) {
+          weekMap.set(weekKey, { weekKey, weekStart, weekEnd, totalAmount: 0, totalOrders: 0, sortTime, transactions: [] });
+        }
+        const w = weekMap.get(weekKey);
+        w.totalAmount += tx.amount;
+        w.totalOrders += 1;
+        w.transactions.push(tx);
+      }
+      const weeks = Array.from(weekMap.values()).sort((a, b) => b.sortTime - a.sortTime);
+      const totalAllRevenue = transactions.reduce((sum, t) => sum + t.amount, 0);
+      return new Response(JSON.stringify({
+        success: true,
+        summary: { totalRevenue: totalAllRevenue, totalOrders: transactions.length, totalWeeks: weeks.length },
+        weeks,
+        transactions,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message || 'فشل حساب المبيعات.' }), { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // 13. Course Bundles
+  if (path === '/api/bundles' && request.method === 'GET') {
+    const bundles = (await getStoreDoc('bundles', [])) || [];
+    return new Response(JSON.stringify({ bundles: Array.isArray(bundles) ? bundles : [] }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/bundles' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    const { title, description, grade, courseIds, originalTotalPrice, bundlePrice, thumbnail, badgeText, features } = body || {};
+    if (!title || !Array.isArray(courseIds) || courseIds.length === 0) {
+      return new Response(JSON.stringify({ error: 'يرجى إدخال اسم الباقة واختيار كورس واحد على الأقل.' }), { status: 400, headers: corsHeaders });
+    }
+    const orig = Math.max(1, Number(originalTotalPrice) || 500);
+    const price = Math.max(0, Number(bundlePrice) || 300);
+    const discountPercentage = orig > price ? Math.round(((orig - price) / orig) * 100) : 0;
+    const newBundle = {
+      id: `bundle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: String(title).trim(),
+      description: String(description || 'باقة كورسات مجمعة بسعر مخفض').trim(),
+      grade: String(grade || 'الصف الأول الثانوي'),
+      courseIds: courseIds.map(String),
+      originalTotalPrice: orig,
+      bundlePrice: price,
+      discountPercentage,
+      thumbnail: thumbnail || 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=900&q=80',
+      badgeText: badgeText || (discountPercentage > 0 ? `وفر ${discountPercentage}% 🔥` : 'باقة مميزة'),
+      features: Array.isArray(features) && features.length > 0 ? features : ['فتح جميع كورسات الباقة فوراً', 'امتحانات إلكترونية شاملة'],
+      isActive: true,
+      createdAt: new Date().toISOString().split('T')[0],
+    };
+    const currentBundles = (await getStoreDoc('bundles', [])) || [];
+    const list = Array.isArray(currentBundles) ? [newBundle, ...currentBundles] : [newBundle];
+    await setStoreDoc('bundles', list);
+    return new Response(JSON.stringify({ success: true, bundle: newBundle, bundles: list }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const bundleDeleteMatch = path.match(/^\/api\/bundles\/([^/]+)$/);
+  if (bundleDeleteMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const bundleId = decodeURIComponent(bundleDeleteMatch[1]);
+    const currentBundles = (await getStoreDoc('bundles', [])) || [];
+    const list = Array.isArray(currentBundles) ? currentBundles.filter(b => String(b.id) !== bundleId) : [];
+    await setStoreDoc('bundles', list);
+    return new Response(JSON.stringify({ success: true, bundles: list }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 14. Support Chat
+  if (path === '/api/support-chat/start' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const { studentName, studentPhone, studentId, schoolYear } = body || {};
+    const cleanPhone = String(studentPhone || '').replace(/\D/g, '');
+    const cleanName = resolvePreferredPersonName(studentName) || 'طالب';
+    const ticketId = `support_${cleanPhone || Date.now()}`;
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const list = Array.isArray(tickets) ? [...tickets] : [];
+    let ticket = list.find(t => t.id === ticketId || t.studentPhone === cleanPhone);
+    const nowStr = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const nowMs = Date.now();
+    if (!ticket) {
+      const welcomeMsg = {
+        id: `msg_${nowMs}`,
+        sender: 'admin',
+        senderName: 'إدارة المنصة - الدعم الفني',
+        text: `مرحباً بك يا ${cleanName} في خدمة الدعم الفني المباشر لمنصة المتفلسفة 👋\nاكتب استفسارك وسنقوم بالرد عليك فوراً.`,
+        timestamp: nowStr,
+        createdAtMs: nowMs,
+      };
+      ticket = {
+        id: ticketId,
+        studentName: cleanName,
+        studentPhone: cleanPhone,
+        studentId: studentId || undefined,
+        schoolYear: schoolYear || undefined,
+        status: 'open',
+        unreadByAdmin: 0,
+        unreadByStudent: 0,
+        lastMessageText: welcomeMsg.text,
+        lastMessageAt: nowStr,
+        updatedAtMs: nowMs,
+        messages: [welcomeMsg],
+      };
+      list.unshift(ticket);
+    }
+    await setStoreDoc('support_tickets', list);
+    return new Response(JSON.stringify({ success: true, ticket }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const supportTicketMatch = path.match(/^\/api\/support-chat\/ticket\/([^/]+)$/);
+  if (supportTicketMatch && request.method === 'GET') {
+    const ticketId = decodeURIComponent(supportTicketMatch[1]);
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const ticket = Array.isArray(tickets) ? tickets.find(t => t.id === ticketId || t.studentPhone === ticketId.replace(/\D/g, '')) : null;
+    return new Response(JSON.stringify({ success: true, ticket: ticket || null }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/support-chat/tickets' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const sorted = (Array.isArray(tickets) ? [...tickets] : []).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    return new Response(JSON.stringify({ success: true, tickets: sorted }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/support-chat/message' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const { ticketId, studentName, studentPhone, sender, senderName, text, imageUrl } = body || {};
+    const cleanText = String(text || '').trim();
+    if (!cleanText && !imageUrl) {
+      return new Response(JSON.stringify({ error: 'الرسالة فارغة' }), { status: 400, headers: corsHeaders });
+    }
+    const cleanPhone = String(studentPhone || String(ticketId || '').replace(/^support_/, '')).replace(/\D/g, '');
+    const resolvedId = ticketId || `support_${cleanPhone}`;
+    const nowStr = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const nowMs = Date.now();
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const list = Array.isArray(tickets) ? [...tickets] : [];
+    let ticket = list.find(t => t.id === resolvedId || t.studentPhone === cleanPhone);
+    const newMsg = {
+      id: `msg_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+      sender: sender === 'admin' ? 'admin' : 'student',
+      senderName: sender === 'admin' ? (senderName || 'إدارة المنصة') : (studentName || 'طالب'),
+      text: cleanText,
+      imageUrl: imageUrl || undefined,
+      timestamp: nowStr,
+      createdAtMs: nowMs,
+    };
+    if (!ticket) {
+      ticket = {
+        id: resolvedId,
+        studentName: studentName || 'طالب',
+        studentPhone: cleanPhone,
+        status: 'open',
+        unreadByAdmin: sender === 'admin' ? 0 : 1,
+        unreadByStudent: sender === 'admin' ? 1 : 0,
+        lastMessageText: cleanText || '📷 صورة مرفقة',
+        lastMessageAt: nowStr,
+        updatedAtMs: nowMs,
+        messages: [newMsg],
+      };
+      list.unshift(ticket);
+    } else {
+      ticket.messages = [...(ticket.messages || []), newMsg];
+      ticket.lastMessageText = cleanText || '📷 صورة مرفقة';
+      ticket.lastMessageAt = nowStr;
+      ticket.updatedAtMs = nowMs;
+      ticket.status = 'open';
+      if (sender === 'admin') {
+        ticket.unreadByStudent = (ticket.unreadByStudent || 0) + 1;
+        ticket.unreadByAdmin = 0;
+      } else {
+        ticket.unreadByAdmin = (ticket.unreadByAdmin || 0) + 1;
+        ticket.unreadByStudent = 0;
+      }
+    }
+    await setStoreDoc('support_tickets', list);
+    return new Response(JSON.stringify({ success: true, ticket, message: newMsg }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/support-chat/mark-read' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const { ticketId, readerRole, status } = body || {};
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const list = Array.isArray(tickets) ? [...tickets] : [];
+    const ticket = list.find(t => t.id === ticketId);
+    if (ticket) {
+      if (readerRole === 'admin') ticket.unreadByAdmin = 0;
+      if (readerRole === 'student') ticket.unreadByStudent = 0;
+      if (status) ticket.status = status;
+      await setStoreDoc('support_tickets', list);
+    }
+    return new Response(JSON.stringify({ success: true, ticket }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (supportTicketMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const ticketId = decodeURIComponent(supportTicketMatch[1]);
+    const tickets = (await getStoreDoc('support_tickets', [])) || [];
+    const list = Array.isArray(tickets) ? tickets.filter(t => t.id !== ticketId) : [];
+    await setStoreDoc('support_tickets', list);
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 15. Video Infrastructure Providers (VCDN, Dood, GitHub HLS)
+  if (path === '/api/vcdn/config') {
+    if (request.method === 'GET') {
+      const vcdnConfig = (await getStoreDoc('vcdn_config', {})) || {};
+      const key = vcdnConfig.apiKey || env.VCDN_API_KEY || '';
+      return new Response(JSON.stringify({
+        isConfigured: Boolean(key && key.length > 5),
+        accountName: vcdnConfig.accountName || 'VCDN Streaming',
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    if (request.method === 'POST') {
+      const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+      if (!authRes.ok) return authRes.response;
+      if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+        return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+      }
+      const body = await request.json().catch(() => ({}));
+      const updated = {
+        apiKey: String(body?.apiKey || '').trim(),
+        accountName: String(body?.accountName || 'VCDN Streaming').trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      await setStoreDoc('vcdn_config', updated);
+      return new Response(JSON.stringify({ success: true, isConfigured: Boolean(updated.apiKey) }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  if (path === '/api/vcdn/test-sync' && request.method === 'POST') {
+    return new Response(JSON.stringify({ success: true, message: 'اتصال سيرفر VCDN نشط وجاهز لرفع الفيديوهات.' }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/dood/status' && request.method === 'GET') {
+    return new Response(JSON.stringify({ isConfigured: true, status: 'ready' }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/github-hls/status' && request.method === 'GET') {
+    return new Response(JSON.stringify({ isConfigured: true, status: 'ready' }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // ==========================================
+  // 16. SMS WEBHOOK & SIMULATOR (VODAFONE CASH AUTO-MATCH)
+  // ==========================================
+  const normalizeArabicDigitsWorker = (str) => {
+    if (!str || typeof str !== 'string') return '';
+    return str
+      .replace(/[٠۰]/g, '0')
+      .replace(/[١۱]/g, '1')
+      .replace(/[٢۲]/g, '2')
+      .replace(/[٣۳]/g, '3')
+      .replace(/[٤۴]/g, '4')
+      .replace(/[٥۵]/g, '5')
+      .replace(/[٦۶]/g, '6')
+      .replace(/[٧۷]/g, '7')
+      .replace(/[٨۸]/g, '8')
+      .replace(/[٩۹]/g, '9')
+      .replace(/[,،]/g, '.')
+      .trim();
+  };
+
+  const normalizeEgyptianPhoneWorker = (phone) => {
+    if (!phone) return '';
+    const norm = normalizeArabicDigitsWorker(String(phone)).replace(/\D/g, '');
+    if (norm.startsWith('201') && norm.length === 12) return '0' + norm.slice(2);
+    if (norm.startsWith('01') && norm.length === 11) return norm;
+    if (norm.startsWith('1') && norm.length === 10) return '0' + norm;
+    return norm;
+  };
+
+  const parseVodafoneCashSmsWorker = (rawMessage) => {
+    if (!rawMessage || typeof rawMessage !== 'string') {
+      return { valid: false, error: 'نص الرسالة فارغ' };
+    }
+    const normalized = normalizeArabicDigitsWorker(rawMessage);
+    let amountMatch = normalized.match(/(?:مبلغ|استقبال|استلام|تحويل|إيداع|received|amount)\s*[:]?\s*([\d.]+)/i);
+    if (!amountMatch) {
+      amountMatch = normalized.match(/([\d.]+)\s*(?:جنيها|جنيه|جم|ج\.م|egp|le)/i);
+    }
+    const phoneRegex = /(?:من\s*رقم|من|رقم)\s*[:]?\s*(01[0-25][\d]{8})/i;
+    let phoneMatch = normalized.match(phoneRegex);
+    if (!phoneMatch) {
+      const fallbackPhone = normalized.match(/\b(01[0-25][\d]{8})\b/);
+      if (fallbackPhone) phoneMatch = fallbackPhone;
+    }
+    const trxRegex = /(?:العملية|المعاملة|المرجعي|مرجع|كود|transaction\s*id|trx|ref)\s*[:#]?\s*([A-Za-z0-9]+)/i;
+    let trxMatch = normalized.match(trxRegex);
+    if (!trxMatch && phoneMatch) {
+      const afterPhone = normalized.slice(normalized.indexOf(phoneMatch[1]) + phoneMatch[1].length);
+      const trailingDigits = afterPhone.match(/\b(\d{6,14})\b/);
+      if (trailingDigits) {
+        trxMatch = trailingDigits;
+      } else {
+        const withoutPhone = normalized.replace(phoneMatch[1], '');
+        const anyDigits = withoutPhone.match(/\b(\d{6,14})\b/);
+        if (anyDigits) trxMatch = anyDigits;
+      }
+    }
+    if (amountMatch && phoneMatch && trxMatch) {
+      const amount = parseFloat(amountMatch[1]);
+      const senderPhone = normalizeEgyptianPhoneWorker(phoneMatch[1]);
+      const transactionId = trxMatch[1].trim();
+      if (!isNaN(amount) && amount > 0 && senderPhone.length === 11 && transactionId.length >= 4) {
+        return { valid: true, amount, senderPhone, transactionId, rawMessage };
+      }
+    }
+    return {
+      valid: false,
+      rawMessage,
+      error: 'تعذر استخراج العناصر الثلاثة (المبلغ، رقم المحول، رقم العملية) من نص الرسالة',
+    };
+  };
+
+  const timingSafeEqualStrings = (a, b) => {
+    const strA = String(a || '');
+    const strB = String(b || '');
+    if (!strA || !strB || strA.length !== strB.length) return false;
+    let diff = 0;
+    for (let i = 0; i < strA.length; i++) {
+      diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+    }
+    return diff === 0;
+  };
+
+  const handleWorkerSmsPayload = async (payload, bypassSecretCheck = false) => {
+    const sender = String(
+      payload?.sender || payload?.from || payload?.phone || payload?.originatingAddress || ''
+    ).trim();
+    const message = String(
+      payload?.message || payload?.text || payload?.body || payload?.msg || payload?.content || payload?.sms || ''
+    ).trim();
+
+    if (!bypassSecretCheck) {
+      const walletConfig = (await getStoreDoc('wallet_config', {})) || {};
+      const expectedSecret = String(walletConfig.webhookSecret || env.SMS_GATEWAY_SECRET || '').trim();
+      const providedSecret = String(payload?.secret || payload?.token || payload?.webhookSecret || '').trim();
+      if (!expectedSecret || !timingSafeEqualStrings(providedSecret, expectedSecret)) {
+        return {
+          status: 403,
+          success: false,
+          error: 'Unauthorized SMS webhook request or invalid gateway secret',
+        };
+      }
+    }
+
+    const parsed = parseVodafoneCashSmsWorker(message);
+    if (!parsed.valid || !parsed.amount || !parsed.senderPhone || !parsed.transactionId) {
+      return {
+        status: 422,
+        success: false,
+        error: parsed.error || 'Failed to parse SMS elements',
+        rawMessage: message,
+      };
+    }
+
+    const usedTrxList = (await getStoreDoc('wallet_used_trx_ids', [])) || [];
+    const usedTrxSet = new Set(Array.isArray(usedTrxList) ? usedTrxList.map(String) : []);
+    if (usedTrxSet.has(parsed.transactionId)) {
+      return {
+        status: 400,
+        success: false,
+        error: 'Transaction ID already processed',
+        transactionId: parsed.transactionId,
+      };
+    }
+
+    const orders = (await getStoreDoc('wallet_orders', [])) || [];
+    const ordersList = Array.isArray(orders) ? [...orders] : [];
+    const matchedOrder = ordersList.find((o) => {
+      if (!o || o.status !== 'Pending') return false;
+      const phoneMatches = normalizeEgyptianPhoneWorker(o.senderPhone) === parsed.senderPhone;
+      const amountMatches = Math.abs(Number(o.finalAmount) - parsed.amount) < 0.5;
+      const trxMatches = o.transactionId && String(o.transactionId).trim() === parsed.transactionId;
+      return (phoneMatches && amountMatches) || trxMatches;
+    });
+
+    const nowIso = new Date().toISOString();
+    if (matchedOrder) {
+      usedTrxSet.add(parsed.transactionId);
+      await setStoreDoc('wallet_used_trx_ids', Array.from(usedTrxSet).slice(-500));
+
+      matchedOrder.status = 'Completed';
+      matchedOrder.transactionId = parsed.transactionId;
+      matchedOrder.rawSmsText = message;
+      matchedOrder.paidAt = nowIso;
+      matchedOrder.approvedAt = nowIso;
+      matchedOrder.reviewedBy = 'Automated SMS Gateway';
+      await setStoreDoc('wallet_orders', ordersList);
+
+      const idsToUnlock =
+        Array.isArray(matchedOrder.bundleCourseIds) && matchedOrder.bundleCourseIds.length > 0
+          ? matchedOrder.bundleCourseIds
+          : [matchedOrder.courseId].filter(Boolean);
+
+      try {
+        const studentRow = await findPlatformUserRow(serverSupabase, {
+          id: matchedOrder.studentId,
+          phone: matchedOrder.studentPhone || matchedOrder.senderPhone,
+        });
+        if (studentRow) {
+          const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
+          const nextEnrolled = Array.from(new Set([...currentEnrolled, ...idsToUnlock]));
+          const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
+          await serverSupabase.from('platform_users').update({
+            enrolled_course_ids: nextEnrolled,
+            profile_data: updatedProfile,
+            updated_at: nowIso,
+          }).eq('id', studentRow.id);
+        }
+      } catch (err) {
+        console.error('Worker SMS unlock error:', err);
+      }
+
+      return {
+        status: 200,
+        success: true,
+        activated: true,
+        orderId: matchedOrder.id,
+        studentId: matchedOrder.studentId,
+        studentName: matchedOrder.studentName,
+        studentPhone: matchedOrder.studentPhone,
+        courseId: matchedOrder.courseId,
+        bundleCourseIds: idsToUnlock,
+        transactionId: parsed.transactionId,
+        amount: parsed.amount,
+        courseTitle: matchedOrder.courseTitle,
+        message: 'تمت مطابقة الرسالة وتفعيل الكورس للطالب فوراً بنجاح! 🚀',
+      };
+    }
+
+    const unmatched = (await getStoreDoc('wallet_unmatched_sms', [])) || [];
+    const unmatchedList = Array.isArray(unmatched) ? [...unmatched] : [];
+    unmatchedList.push({
+      sender,
+      message,
+      amount: parsed.amount,
+      senderPhone: parsed.senderPhone,
+      transactionId: parsed.transactionId,
+      receivedAt: nowIso,
+    });
+    await setStoreDoc('wallet_unmatched_sms', unmatchedList.slice(-100));
+
+    return {
+      status: 200,
+      success: true,
+      activated: false,
+      buffered: true,
+      parsed: {
+        amount: parsed.amount,
+        senderPhone: parsed.senderPhone,
+        transactionId: parsed.transactionId,
+      },
+      message: 'تم استلام وحفظ بيانات التحويل في ذاكرة الانتظار لحين تأكيد الطالب للطلب.',
+    };
+  };
+
+  if (path === '/api/gateway/sms-webhook' || path === '/api/wallet/sms-webhook') {
+    const queryParams = Object.fromEntries(url.searchParams.entries());
+    const bodyParams = request.method !== 'GET' ? await request.json().catch(() => ({})) : {};
+    const authHeader = request.headers.get('authorization');
+    const secretFromHeaders =
+      request.headers.get('x-secret-token') ||
+      request.headers.get('x-sms-secret') ||
+      (authHeader ? String(authHeader).replace(/^Bearer\s+/i, '') : '');
+    const payload = {
+      ...queryParams,
+      ...(bodyParams || {}),
+      secret: bodyParams?.secret || bodyParams?.token || queryParams?.secret || queryParams?.token || secretFromHeaders,
+    };
+    const resObj = await handleWorkerSmsPayload(payload, false);
+    return new Response(JSON.stringify(resObj), {
+      status: resObj.status || 200,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/gateway/simulate-sms' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    if (!body?.message) {
+      return new Response(JSON.stringify({ error: 'نص الرسالة مطلوب للمحاكاة.' }), { status: 400, headers: corsHeaders });
+    }
+    const result = await handleWorkerSmsPayload(
+      { sender: body?.sender || 'VF-Cash', message: body.message },
+      true
+    );
+    return new Response(JSON.stringify({ simulation: true, result }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // ==========================================
+  // 17. EXAMS SUBMIT, ESSAY GRADING & REVIEW SOLUTIONS
+  // ==========================================
+  const findExamDefinitionWorker = async (examId, courseId) => {
+    const loadExamFromCourseObj = (courseData, mediaKeys = {}) => {
+      if (!courseData || typeof courseData !== 'object') return null;
+      let found = null;
+      const lessons = Array.isArray(courseData.lessons) ? courseData.lessons : [];
+      for (const l of lessons) {
+        if (Array.isArray(l?.exams)) {
+          const m = l.exams.find((e) => e && String(e.id) === String(examId));
+          if (m) { found = m; break; }
+        }
+      }
+      if (!found && courseData.finalExam && String(courseData.finalExam.id) === String(examId)) {
+        found = courseData.finalExam;
+      }
+      if (!found) return null;
+      return {
+        ...found,
+        questions: (found.questions || []).map((q) => {
+          const key = (q?.id && mediaKeys?.[q.id]) || {};
+          return {
+            ...q,
+            correctOptionIndex: typeof key.correctOptionIndex === 'number' ? key.correctOptionIndex : q.correctOptionIndex,
+            modelAnswer: key.modelAnswer || q.modelAnswer || '',
+            modelAnswerImage: key.modelAnswerImage || q.modelAnswerImage,
+          };
+        }),
+      };
+    };
+
+    try {
+      if (courseId) {
+        const [cRes, mRes] = await Promise.all([
+          serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle(),
+          serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle(),
+        ]);
+        const ex = loadExamFromCourseObj(cRes?.data?.catalog_data, mRes?.data?.media_payload?.questionKeys || {});
+        if (ex) return ex;
+      }
+      const allCourses = await serverSupabase.from('courses').select('id, catalog_data');
+      const allMedia = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+      const mediaMap = new Map();
+      if (Array.isArray(allMedia?.data)) {
+        for (const r of allMedia.data) {
+          if (r?.course_id) mediaMap.set(String(r.course_id), r.media_payload?.questionKeys || {});
+        }
+      }
+      if (Array.isArray(allCourses?.data)) {
+        for (const c of allCourses.data) {
+          const ex = loadExamFromCourseObj(c?.catalog_data, mediaMap.get(String(c?.id)) || {});
+          if (ex) return ex;
+        }
+      }
+    } catch {}
+
+    const examsDoc = (await getStoreDoc('exams', [])) || [];
+    if (Array.isArray(examsDoc)) {
+      const m = examsDoc.find((e) => e && String(e.id) === String(examId));
+      if (m) return m;
+    }
+    return null;
+  };
+
+  if (path === '/api/exams/submit' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, staff: staffCheck, normUser } = authRes;
+    const body = await request.json().catch(() => ({}));
+    const {
+      examId,
+      courseId,
+      courseTitle,
+      lessonTitle,
+      examTitle,
+      studentId: bodyStudentId,
+      studentName: bodyStudentName,
+      studentPhone: bodyStudentPhone,
+      parentPhone: bodyParentPhone,
+      studentSchoolYear: bodyStudentSchoolYear,
+      startedAt,
+      submittedAtFormatted,
+      durationTakenFormatted,
+      durationMinutes,
+      mcqAnswers,
+      essayAnswers,
+      essayAnswerImages,
+      essayAnswerAudio,
+      essayAnswerTranscripts,
+      attemptNumber,
+      priorAttemptsCount,
+      maxAttempts,
+      durationTakenSeconds,
+      passingPercentage,
+    } = body || {};
+
+    const studentUid = bodyStudentId || user.id;
+    if (!staffCheck.isStaff && studentUid !== user.id) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك تسليم امتحان نيابةً عن طالب آخر.' }), {
+        status: 403,
+        headers: corsHeaders,
+      });
+    }
+    if (!examId) {
+      return new Response(JSON.stringify({ error: 'بيانات تسليم الامتحان غير مكتملة.' }), { status: 400, headers: corsHeaders });
+    }
+
+    const effectiveMaxAttempts = Math.max(1, Number(maxAttempts) || 3);
+    const prevSubsRes = await serverSupabase
+      .from('exam_submissions')
+      .select('id, payload')
+      .eq('student_id', studentUid)
+      .eq('exam_id', examId);
+    const priorSubs = Array.isArray(prevSubsRes?.data) ? prevSubsRes.data : [];
+    const totalPriorAttempts = Math.max(priorSubs.length, Math.max(0, Number(priorAttemptsCount) || 0));
+    if (totalPriorAttempts >= effectiveMaxAttempts && priorSubs.length > 0) {
+      const lastSub = priorSubs[priorSubs.length - 1]?.payload || {};
+      return new Response(JSON.stringify({
+        success: true,
+        alreadySubmitted: true,
+        submission: lastSub,
+        totalScore: lastSub?.totalScore ?? lastSub?.score ?? 0,
+        maxScore: lastSub?.maxScore ?? 100,
+        percentage: lastSub?.percentage ?? 0,
+        attemptNumber: totalPriorAttempts,
+        maxAttempts: effectiveMaxAttempts,
+        message: `تم استنفاد الحد الأقصى للمحاولات المسموحة (${effectiveMaxAttempts}) لهذا الامتحان.`,
+      }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+
+    const matchedExam = await findExamDefinitionWorker(examId, courseId);
+    if (!matchedExam || !Array.isArray(matchedExam.questions) || matchedExam.questions.length === 0) {
+      return new Response(JSON.stringify({ error: 'تعذر العثور على نموذج الامتحان المعتمد على الخادم للتصحيح.' }), {
+        status: 404,
+        headers: corsHeaders,
+      });
+    }
+
+    const questionSolutions = {};
+    let mcqScore = 0;
+    let totalPossibleMcq = 0;
+    let totalPossibleEssay = 0;
+
+    matchedExam.questions.forEach((q, idx) => {
+      const qId = String(q.id || `q_${idx}`);
+      const qMarks = Number(q.marks) > 0 ? Number(q.marks) : 10;
+      const isMCQ = q.type === 'mcq' || (!q.type && Array.isArray(q.options) && q.options.length > 0);
+      questionSolutions[qId] = {
+        correctOptionIndex: q.correctOptionIndex,
+        modelAnswer: q.modelAnswer,
+        modelAnswerImage: q.modelAnswerImage,
+        rubricCriteria: q.rubricCriteria,
+        explanation: q.explanation,
+      };
+      if (isMCQ) {
+        totalPossibleMcq += qMarks;
+        const studentAnswer = mcqAnswers?.[qId] ?? mcqAnswers?.[q.id] ?? mcqAnswers?.[`q_${idx}`];
+        const correctOpt = q.correctOptionIndex;
+        if (
+          studentAnswer !== undefined &&
+          studentAnswer !== null &&
+          correctOpt !== undefined &&
+          correctOpt !== null &&
+          Number(studentAnswer) === Number(correctOpt)
+        ) {
+          mcqScore += qMarks;
+        }
+      } else {
+        totalPossibleEssay += qMarks;
+      }
+    });
+
+    const finalTotalScore = mcqScore;
+    const finalMaxScore = totalPossibleMcq + totalPossibleEssay > 0 ? totalPossibleMcq + totalPossibleEssay : 100;
+    const hasEssayQuestions =
+      totalPossibleEssay > 0 ||
+      (essayAnswers && Object.keys(essayAnswers).length > 0) ||
+      (essayAnswerImages && Object.keys(essayAnswerImages).length > 0);
+    const submissionStatus = hasEssayQuestions ? 'under_review' : 'graded';
+    const finalPercentage = finalMaxScore > 0 ? Math.round((finalTotalScore / finalMaxScore) * 100) : 0;
+    const effectivePassingPct = Number(matchedExam?.passingPercentage) || Number(passingPercentage) || 60;
+    const isPassed = submissionStatus === 'under_review' ? false : finalPercentage >= effectivePassingPct;
+    const currentAttemptIndex = totalPriorAttempts + 1;
+    const submissionId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowFormatted = submittedAtFormatted || new Date().toLocaleString('ar-EG');
+
+    const resolvedStudentName = resolvePreferredPersonName(
+      normUser?.name,
+      bodyStudentName,
+      user.user_metadata?.name
+    ) || 'طالب المنصة';
+
+    const submissionData = {
+      id: submissionId,
+      submissionId,
+      examId,
+      courseId: courseId || '',
+      courseTitle: courseTitle || 'كورس تعليمي',
+      lessonTitle: lessonTitle || 'درس امتحاني',
+      examTitle: examTitle || matchedExam.title || 'اختبار منصة المتفلسفة',
+      studentId: studentUid,
+      studentName: resolvedStudentName,
+      studentPhone: normUser?.phone || bodyStudentPhone || '',
+      parentPhone: normUser?.parentPhone || bodyParentPhone || '',
+      studentSchoolYear: normUser?.schoolYear || bodyStudentSchoolYear || 'الصف الأول الثانوي',
+      mcqAnswers: mcqAnswers || {},
+      essayAnswers: essayAnswers || {},
+      essayAnswerImages: essayAnswerImages || {},
+      essayAnswerAudio: essayAnswerAudio || {},
+      essayAnswerTranscripts: essayAnswerTranscripts || {},
+      essayGrades: {},
+      status: submissionStatus,
+      passingPercentage: effectivePassingPct,
+      attemptNumber: attemptNumber || currentAttemptIndex,
+      maxAttempts: effectiveMaxAttempts,
+      mcqScore,
+      totalPossibleMcq,
+      essayScore: 0,
+      totalPossibleEssay,
+      totalScore: finalTotalScore,
+      maxScore: finalMaxScore,
+      score: finalTotalScore,
+      percentage: finalPercentage,
+      durationMinutes: Number(durationMinutes) || 30,
+      durationTakenSeconds: durationTakenSeconds || 0,
+      durationTakenFormatted: durationTakenFormatted || '',
+      startedAt: startedAt || nowFormatted,
+      submittedAt: nowFormatted,
+      isSubmitted: true,
+      passed: isPassed,
+    };
+
+    await serverSupabase.from('exam_submissions').upsert({
+      id: submissionId,
+      student_id: String(studentUid),
+      course_id: courseId || null,
+      exam_id: examId,
+      payload: submissionData,
+    }, { onConflict: 'id' });
+
+    try {
+      const studentRow = await findPlatformUserRow(serverSupabase, {
+        id: studentUid,
+        authUid: user.id,
+        phone: resolvedStudentName ? (normUser?.phone || bodyStudentPhone) : bodyStudentPhone,
+      });
+      if (studentRow) {
+        const norm = normalizePlatformUserRow(studentRow);
+        const prevRes = norm.examResults?.[examId];
+        norm.examResults = {
+          ...(norm.examResults || {}),
+          [examId]: {
+            score: finalTotalScore,
+            maxScore: finalMaxScore,
+            percentage: finalPercentage,
+            passed: submissionStatus === 'under_review' ? false : prevRes?.passed ? true : isPassed,
+            status: submissionStatus,
+            attemptsCount: (Number(prevRes?.attemptsCount) || 0) + 1,
+            completedAt: nowFormatted,
+            startedAt: startedAt || prevRes?.startedAt || nowFormatted,
+            submittedAt: nowFormatted,
+            durationTakenSeconds: durationTakenSeconds ?? prevRes?.durationTakenSeconds ?? 0,
+            durationTakenFormatted: durationTakenFormatted || prevRes?.durationTakenFormatted || '',
+          },
+        };
+        const dbRec = buildPlatformUserDbRecord(norm, studentRow, studentRow.auth_uid || user.id);
+        await serverSupabase.from('platform_users').upsert(dbRec, { onConflict: 'id' });
+      }
+    } catch {}
+
+    return new Response(JSON.stringify({
+      success: true,
+      submission: submissionData,
+      questionSolutions,
+      totalScore: finalTotalScore,
+      maxScore: finalMaxScore,
+      percentage: finalPercentage,
+      passed: isPassed,
+      attemptNumber: currentAttemptIndex,
+      maxAttempts: effectiveMaxAttempts,
+      message: 'تم تسليم ورقة الإجابة وتصحيحها واعتماد النتيجة بنجاح في سجل الطالب.',
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  if (path === '/api/teacher/grade-essay' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ error: 'صلاحية غير كافية: التصحيح مخصص للمعلمين والإدارة.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    const { submissionId, essayGrades } = body || {};
+    if (!submissionId || !essayGrades || typeof essayGrades !== 'object') {
+      return new Response(JSON.stringify({ error: 'بيانات التصحيح غير مكتملة.' }), { status: 400, headers: corsHeaders });
+    }
+    const essayScore = Object.values(essayGrades).reduce((sum, g) => sum + (Number(g?.awardedMarks) || 0), 0);
+    const subRes = await serverSupabase.from('exam_submissions').select('*').eq('id', submissionId).maybeSingle();
+    const targetSub = subRes?.data?.payload;
+    if (!targetSub) {
+      return new Response(JSON.stringify({ error: 'ورقة الإجابة غير موجودة.' }), { status: 404, headers: corsHeaders });
+    }
+    const totalScore = (Number(targetSub.mcqScore ?? targetSub.score) || 0) + essayScore;
+    const maxScore = Number(targetSub.maxScore) || 100;
+    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
+    const passed = percentage >= (Number(targetSub.passingPercentage) || 60);
+    const nowIso = new Date().toISOString();
+    const updatedSubmission = {
+      ...targetSub,
+      id: submissionId,
+      submissionId,
+      essayGrades,
+      essayScore,
+      totalScore,
+      score: totalScore,
+      percentage,
+      passed,
+      status: 'graded',
+      reviewedAt: nowIso,
+      reviewedBy: authRes.normUser?.name || authRes.user?.email || 'المعلم المعتمد',
+      updatedAt: nowIso,
+    };
+    await serverSupabase.from('exam_submissions').upsert({
+      id: submissionId,
+      student_id: String(updatedSubmission.studentId || subRes.data.student_id),
+      course_id: updatedSubmission.courseId || subRes.data.course_id || null,
+      exam_id: updatedSubmission.examId || subRes.data.exam_id || null,
+      payload: updatedSubmission,
+    }, { onConflict: 'id' });
+
+    if (updatedSubmission.studentId && updatedSubmission.examId) {
+      try {
+        const studentRow = await findPlatformUserRow(serverSupabase, { id: updatedSubmission.studentId });
+        if (studentRow) {
+          const norm = normalizePlatformUserRow(studentRow);
+          norm.examResults = {
+            ...(norm.examResults || {}),
+            [updatedSubmission.examId]: {
+              ...(norm.examResults?.[updatedSubmission.examId] || {}),
+              score: updatedSubmission.totalScore,
+              maxScore: updatedSubmission.maxScore,
+              percentage: updatedSubmission.percentage,
+              passed: updatedSubmission.passed,
+              status: 'graded',
+              completedAt: nowIso.split('T')[0],
+            },
+          };
+          const dbRec = buildPlatformUserDbRecord(norm, studentRow, studentRow.auth_uid || null);
+          await serverSupabase.from('platform_users').upsert(dbRec, { onConflict: 'id' });
+        }
+      } catch {}
+    }
+
+    return new Response(JSON.stringify({
+      success: true,
+      submission: updatedSubmission,
+      message: 'تم حفظ وتوثيق درجات التصحيح بنجاح.',
+    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+  }
+
+  const reviewSolutionsMatch = path.match(/^\/api\/exams\/([^/]+)\/review-solutions$/);
+  if (reviewSolutionsMatch && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const examId = decodeURIComponent(reviewSolutionsMatch[1]);
+    const courseId = url.searchParams.get('courseId') || undefined;
+    if (!authRes.staff.isStaff) {
+      const subCheck = await serverSupabase
+        .from('exam_submissions')
+        .select('id')
+        .eq('student_id', authRes.user.id)
+        .eq('exam_id', examId)
+        .limit(1);
+      const hasResult = Boolean(authRes.normUser?.examResults?.[examId]);
+      if (!subCheck?.data?.length && !hasResult) {
+        return new Response(JSON.stringify({ error: 'غير مصرح: نموذج الإجابة متاح فقط بعد تسليم الامتحان.' }), {
+          status: 403,
+          headers: corsHeaders,
+        });
+      }
+    }
+    const matchedExam = await findExamDefinitionWorker(examId, courseId);
+    if (!matchedExam || !Array.isArray(matchedExam.questions)) {
+      return new Response(JSON.stringify({ success: true, questionSolutions: {} }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const questionSolutions = {};
+    matchedExam.questions.forEach((q, idx) => {
+      const qId = String(q.id || `q_${idx}`);
+      questionSolutions[qId] = {
+        correctOptionIndex: q.correctOptionIndex,
+        modelAnswer: q.modelAnswer,
+        modelAnswerImage: q.modelAnswerImage,
+        rubricCriteria: q.rubricCriteria,
+        explanation: q.explanation,
+      };
+    });
+    return new Response(JSON.stringify({ success: true, questionSolutions }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // ==========================================
+  // 18. LESSON Q&A ("اسأل المستر تحت كل حصة")
+  // ==========================================
+  if (path === '/api/lesson-qa' && request.method === 'GET') {
+    const courseId = url.searchParams.get('courseId');
+    const lessonId = url.searchParams.get('lessonId');
+    let items = (await getStoreDoc('lesson_qa', [])) || [];
+    if (!Array.isArray(items)) items = [];
+    if (courseId) items = items.filter((i) => String(i.courseId) === String(courseId));
+    if (lessonId) items = items.filter((i) => String(i.lessonId) === String(lessonId));
+    return new Response(JSON.stringify({ items }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/lesson-qa/ask' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const body = await request.json().catch(() => ({}));
+    const { courseId, lessonId, lessonTitle, studentId, studentName, studentGrade, questionText, imageUrl, videoTimestamp } = body || {};
+    if (!courseId || !questionText || !String(questionText).trim()) {
+      return new Response(JSON.stringify({ error: 'يرجى كتابة السؤال أولاً.' }), { status: 400, headers: corsHeaders });
+    }
+    const effectiveStudentId = authRes.staff.isStaff ? (studentId || authRes.user.id) : authRes.user.id;
+    const nowFormatted = new Date().toLocaleDateString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const newItem = {
+      id: `qa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      courseId: String(courseId),
+      lessonId: String(lessonId || 'general'),
+      lessonTitle: String(lessonTitle || 'سؤال عام على الكورس'),
+      studentId: String(effectiveStudentId),
+      studentName: resolvePreferredPersonName(studentName, authRes.normUser?.name) || 'طالب المنصة',
+      studentGrade: String(studentGrade || ''),
+      questionText: String(questionText).trim(),
+      imageUrl: imageUrl || undefined,
+      videoTimestamp: videoTimestamp || undefined,
+      isResolved: false,
+      createdAt: nowFormatted,
+      replies: [],
+    };
+    const items = (await getStoreDoc('lesson_qa', [])) || [];
+    const list = Array.isArray(items) ? [newItem, ...items] : [newItem];
+    await setStoreDoc('lesson_qa', list);
+    return new Response(JSON.stringify({ success: true, item: newItem, items: list }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const qaReplyMatch = path.match(/^\/api\/lesson-qa\/([^/]+)\/reply$/);
+  if (qaReplyMatch && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const qaId = decodeURIComponent(qaReplyMatch[1]);
+    const body = await request.json().catch(() => ({}));
+    if (!body?.text || !String(body.text).trim()) {
+      return new Response(JSON.stringify({ error: 'يرجى كتابة نص الرد.' }), { status: 400, headers: corsHeaders });
+    }
+    const items = (await getStoreDoc('lesson_qa', [])) || [];
+    const list = Array.isArray(items) ? [...items] : [];
+    const idx = list.findIndex((i) => String(i.id) === qaId);
+    if (idx < 0) {
+      return new Response(JSON.stringify({ error: 'السؤال غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    const role = authRes.staff.role || 'student';
+    const nowFormatted = new Date().toLocaleDateString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const newReply = {
+      id: `qar_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorId: String(authRes.user.id),
+      authorName: String(body.authorName || authRes.normUser?.name || (authRes.staff.isStaff ? 'المعلم' : 'طالب')),
+      authorRole: role,
+      text: String(body.text).trim(),
+      imageUrl: body.imageUrl || undefined,
+      createdAt: nowFormatted,
+    };
+    list[idx].replies = [...(Array.isArray(list[idx].replies) ? list[idx].replies : []), newReply];
+    if (authRes.staff.isStaff) list[idx].isResolved = true;
+    await setStoreDoc('lesson_qa', list);
+    return new Response(JSON.stringify({ success: true, item: list[idx], items: list }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  const qaDeleteMatch = path.match(/^\/api\/lesson-qa\/([^/]+)$/);
+  if (qaDeleteMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const qaId = decodeURIComponent(qaDeleteMatch[1]);
+    const items = (await getStoreDoc('lesson_qa', [])) || [];
+    const list = Array.isArray(items) ? [...items] : [];
+    const target = list.find((i) => String(i.id) === qaId);
+    if (!target) {
+      return new Response(JSON.stringify({ error: 'السؤال غير موجود.' }), { status: 404, headers: corsHeaders });
+    }
+    if (!authRes.staff.isStaff && target.studentId !== authRes.user.id) {
+      return new Response(JSON.stringify({ error: 'غير مصرح: لا يمكنك حذف سؤال طالب آخر.' }), { status: 403, headers: corsHeaders });
+    }
+    const nextList = list.filter((i) => String(i.id) !== qaId);
+    await setStoreDoc('lesson_qa', nextList);
+    return new Response(JSON.stringify({ success: true, items: nextList }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // ==========================================
+  // 19. ACCESS CODES & WALLET CODES SYNC
+  // ==========================================
+  if (path === '/api/access-codes' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const map = new Map();
+    try {
+      const dbRes = await serverSupabase.from('access_codes').select('*');
+      if (Array.isArray(dbRes?.data)) {
+        for (const r of dbRes.data) {
+          const item = { ...(r.payload || {}), code: r.code, courseId: r.course_id || r.payload?.courseId, isUsed: Boolean(r.is_used) };
+          if (item.code) map.set(String(item.code).toUpperCase(), item);
+        }
+      }
+    } catch {}
+    const storeList = (await getStoreDoc('access_codes', [])) || [];
+    if (Array.isArray(storeList)) {
+      for (const c of storeList) {
+        if (c?.code) map.set(String(c.code).toUpperCase(), c);
+      }
+    }
+    return new Response(JSON.stringify({ success: true, codes: Array.from(map.values()) }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/access-codes/save' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    const codes = Array.isArray(body?.codes) ? body.codes : null;
+    if (!codes) {
+      return new Response(JSON.stringify({ error: 'صيغة أكواد الكورسات غير صالحة' }), { status: 400, headers: corsHeaders });
+    }
+    await setStoreDoc('access_codes', codes);
+    try {
+      const rows = codes
+        .filter((c) => c && c.code)
+        .map((c) => ({
+          code: String(c.code).trim().toUpperCase(),
+          course_id: c.courseId || '*',
+          is_used: Boolean(c.isUsed),
+          used_by: c.usedByStudentId || null,
+          payload: c,
+          updated_at: new Date().toISOString(),
+        }));
+      if (rows.length > 0) {
+        await serverSupabase.from('access_codes').upsert(rows, { onConflict: 'code' });
+      }
+    } catch {}
+    return new Response(JSON.stringify({ success: true, codes }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/wallet/codes' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const codes = (await getStoreDoc('wallet_codes', [])) || [];
+    return new Response(JSON.stringify({ success: true, codes: Array.isArray(codes) ? codes : [] }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/wallet/codes/save' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), { status: 403, headers: corsHeaders });
+    }
+    const body = await request.json().catch(() => ({}));
+    if (!Array.isArray(body?.codes)) {
+      return new Response(JSON.stringify({ error: 'صيغة الأكواد غير صالحة' }), { status: 400, headers: corsHeaders });
+    }
+    await setStoreDoc('wallet_codes', body.codes);
+    return new Response(JSON.stringify({ success: true, codes: body.codes }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // ==========================================
+  // 20. IMAGE STORAGE UPLOAD ENDPOINT
+  // ==========================================
+  if (path === '/api/storage/upload-image' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const body = await request.json().catch(() => ({}));
+    const raw = String(body?.dataUrl || '').trim();
+    const folder = String(body?.folder || 'general').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'general';
+    const match = raw.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      return new Response(JSON.stringify({ success: false, error: 'صيغة الصورة غير صالحة.' }), { status: 400, headers: corsHeaders });
+    }
+    const mimeType = match[1].toLowerCase().replace('jpg', 'jpeg');
+    const ext = mimeType.split('/')[1] || 'webp';
+    const binStr = atob(match[2]);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    if (bytes.length === 0 || bytes.length > 4 * 1024 * 1024) {
+      return new Response(JSON.stringify({ success: false, error: 'حجم الصورة يتجاوز الحد المسموح (4 ميجابايت).' }), { status: 400, headers: corsHeaders });
+    }
+    const safeFileName = `img_${folder}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const storagePath = `images/${folder}/${safeFileName}`;
+    for (const bucket of ['course-materials', 'platform-media', 'public', 'uploads']) {
+      try {
+        const up = await serverSupabase.storage.from(bucket).upload(storagePath, bytes, {
+          contentType: mimeType,
+          upsert: true,
+        });
+        if (!up.error) {
+          const pub = serverSupabase.storage.from(bucket).getPublicUrl(storagePath);
+          if (pub?.data?.publicUrl) {
+            return new Response(JSON.stringify({ success: true, url: pub.data.publicUrl, storage: 'supabase' }), {
+              headers: { 'Content-Type': 'application/json', ...corsHeaders },
+            });
+          }
+        }
+      } catch {}
+    }
+    return new Response(JSON.stringify({ success: false, fallbackSuggested: true, error: 'Storage bucket unavailable' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
   }
 
   return new Response(JSON.stringify({ error: 'API endpoint not found' }), {

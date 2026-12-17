@@ -12,14 +12,11 @@ import {
   CheckCircle2,
   Trash2,
   Share2,
-  Sparkles,
-  BookOpen,
-  HelpCircle,
-  Megaphone,
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
 import { ForumPost, ForumReply, User } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface ForumViewProps {
   currentUser: User | null;
@@ -28,87 +25,7 @@ interface ForumViewProps {
 
 const STORAGE_KEY_FORUM = 'al_motafalsifa_forum_posts_live';
 
-const INITIAL_FORUM_POSTS: ForumPost[] = [
-  {
-    id: 'post-admin-welcome',
-    title: 'توجيهات المشرف العام: خطة العمل وتوزيع المناهج والامتحانات لدفعة 2027 🎯',
-    content: 'أهلاً بكم جميعاً أبنائي وبناتي طلاب دفعة 2027 وأولياء الأمور الأفاضل. تم إعداد المنصة بنظام تسلسلي محكم، يضمن أن كل حصة يتبعها امتحان إلكتروني ونماذج مقالية مصححة بدقة. نرجو الالتزام بالجدول الأسبوعي وعدم مراكمة الدروس. الكنترول يتابع حضوركم وإجاباتكم لحظة بلحظة.',
-    category: 'announcement',
-    subjectName: 'توجيهات عامة',
-    authorId: 'admin-main',
-    authorName: 'إدارة المنصة',
-    authorRole: 'admin',
-    createdAt: 'اليوم • 09:30 صباحاً',
-    isPinned: true,
-    likesCount: 38,
-    likedBy: [],
-    viewsCount: 245,
-    replies: [
-      {
-        id: 'reply-1',
-        authorId: 'student-seed-1',
-        authorName: 'عمر خالد المنشاوي',
-        authorRole: 'student',
-        content: 'شكراً جزيلاً يا إدارة المنصة، النظام التسلسلي ممتاز جداً وبيشجعنا نذاكر أول بأول وما نراكمش أي محاضرة.',
-        createdAt: 'اليوم • 10:15 صباحاً',
-        likesCount: 12,
-      },
-      {
-        id: 'reply-2',
-        authorId: 'admin-main',
-        authorName: 'إدارة المنصة',
-        authorRole: 'admin',
-        content: 'بالتوفيق يا بطل، ومستعدين لأي سؤال تواجهك في الامتحانات أو الشرح.',
-        createdAt: 'اليوم • 11:00 صباحاً',
-        isAdminVerified: true,
-        likesCount: 18,
-      },
-    ],
-  },
-  {
-    id: 'post-student-calc',
-    title: 'سؤال في مسائل الاتزان الكيميائي وقوانين لوشاتيليه 🧪',
-    content: 'يا شباب وأستاذنا الفاضل، عندي استفسار في تأثير زيادة الضغط على التفاعل الغازي لما يكون عدد مولات المتفاعلات مساوياً لعدد مولات النواتج. هل يؤثر على موضع الاتزان أو قيمة ثابت الاتزان؟',
-    category: 'academic',
-    subjectName: 'الفلسفة والمنطق',
-    authorId: 'student-seed-2',
-    authorName: 'مريم أحمد عبد الرحمن',
-    authorRole: 'student',
-    createdAt: 'منذ ساعتين',
-    isPinned: false,
-    likesCount: 15,
-    likedBy: [],
-    viewsCount: 112,
-    replies: [
-      {
-        id: 'reply-chem-admin',
-        authorId: 'admin-main',
-        authorName: 'إدارة المنصة',
-        authorRole: 'admin',
-        content: 'إجابة نموذجية: عندما يتساوى عدد مولات الغازات في طرفي المعادلة (المتفاعلات والنواتج)، فإن تغير الضغط لا يؤثر إطلاقاً على موضع الاتزان ولا يزيح التفاعل لأي اتجاه، كما أن قيمة ثابت الاتزان (Kc) لا تتغير إلا بتغير درجة الحرارة فقط.',
-        createdAt: 'منذ ساعة',
-        isAdminVerified: true,
-        likesCount: 24,
-      },
-    ],
-  },
-  {
-    id: 'post-student-tips',
-    title: 'نصيحة لتنظيم وقت المذاكرة اليومي لدفعة الثانوية 2027 ⏰',
-    content: 'حبيت أشارك معاكم طريقتي بعد توجيهات الإدارة المنصة: تقسيم اليوم لفترات 50 دقيقة مذاكرة و10 دقائق راحة، مع حل امتحان الكورس في نفس اليوم مباشرة قبل النوم. فرقت جداً في تثبيت المعلومة!',
-    category: 'discussion',
-    subjectName: 'تنظيم المذاكرة',
-    authorId: 'student-seed-3',
-    authorName: 'يوسف محمود الشناوي',
-    authorRole: 'student',
-    createdAt: 'منذ 4 ساعات',
-    isPinned: false,
-    likesCount: 22,
-    likedBy: [],
-    viewsCount: 189,
-    replies: [],
-  },
-];
+const INITIAL_FORUM_POSTS: ForumPost[] = [];
 
 export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth }) => {
   const [posts, setPosts] = useState<ForumPost[]>(() => {
@@ -116,7 +33,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
       const saved = localStorage.getItem(STORAGE_KEY_FORUM);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch (e) {
       console.error(e);
@@ -124,13 +41,10 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
     return INITIAL_FORUM_POSTS;
   });
 
-  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isNewPostModalOpen, setIsNewPostModalOpen] = useState(false);
-  const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({
-    'post-admin-welcome': true,
-    'post-student-calc': true,
-  });
+  const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({});
+  const [pendingDeletePostId, setPendingDeletePostId] = useState<string | null>(null);
 
   // Reply inputs state
   const [replyInputs, setReplyInputs] = useState<Record<string, string>>({});
@@ -139,7 +53,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
   const [newPostCategory, setNewPostCategory] = useState<'announcement' | 'academic' | 'subject' | 'discussion' | 'exam'>('academic');
-  const [newPostSubject, setNewPostSubject] = useState('عام');
+  const [newPostSubject, setNewPostSubject] = useState('');
   const [newPostIsPinned, setNewPostIsPinned] = useState(false);
 
   useEffect(() => {
@@ -225,9 +139,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
   // Delete post (Admin only)
   const handleDeletePost = (postId: string) => {
     if (!currentUser || currentUser.role !== 'admin') return;
-    if (window.confirm('هل تريد حذف هذا الموضوع من المنتدى؟')) {
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-    }
+    setPendingDeletePostId(postId);
   };
 
   // Toggle Pin post (Admin only)
@@ -276,10 +188,6 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
   // Filtered posts
   const filteredPosts = posts
     .filter((p) => {
-      if (activeCategory === 'all') return true;
-      return p.category === activeCategory;
-    })
-    .filter((p) => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
       return (
@@ -296,14 +204,6 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
       return 0;
     });
 
-  const categories = [
-    { id: 'all', label: 'جميع المناقشات', icon: <MessageSquare className="w-4 h-4" /> },
-    { id: 'announcement', label: 'إعلانات الإدارة 📢', icon: <Megaphone className="w-4 h-4" /> },
-    { id: 'academic', label: 'أسئلة واستفسارات الطلاب ❓', icon: <HelpCircle className="w-4 h-4" /> },
-    { id: 'subject', label: 'مناقشات المواد الدراسية 📚', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'discussion', label: 'تنظيم المذاكرة والنصائح 💡', icon: <Sparkles className="w-4 h-4" /> },
-  ];
-
   return (
     <div className="space-y-6 animate-fadeIn pb-12" dir="rtl">
       {/* Forum Header Banner */}
@@ -311,21 +211,9 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
         <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs">
-                ملتقى الطلاب والإدارة 2027
-              </span>
-              <span className="text-xs text-indigo-300 font-medium">
-                بإشراف إدارة المنصة
-              </span>
-            </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               منتدى المنصة التعليمي التفاعلي 💬
             </h1>
-            <p className="text-sm text-slate-300 max-w-2xl leading-relaxed">
-              المساحة المعتمدة للتواصل المباشر بين المشرف العام وإدارة الكنترول وأبنائنا الطلاب.
-              اطرح أسئلتك، شارك استفسارات الامتحانات، وتابع التوجيهات الرسمية أولاً بأول.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -346,26 +234,8 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
         </div>
       </div>
 
-      {/* Category Pills & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        {/* Categories Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => setActiveCategory(cat.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap ${
-                activeCategory === cat.id
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
-              }`}
-            >
-              {cat.icon}
-              <span>{cat.label}</span>
-            </button>
-          ))}
-        </div>
-
+      {/* Search Bar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
         {/* Search Box */}
         <div className="relative w-full md:w-72">
           <input
@@ -641,18 +511,20 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                   <select
                     value={newPostSubject}
                     onChange={(e) => setNewPostSubject(e.target.value)}
+                    required
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
                   >
+                    <option value="">اختر القسم / المادة...</option>
                     <option value="عام">عام وتوجيهات</option>
+                    <option value="الفلسفة والمنطق">الفلسفة والمنطق</option>
+                    <option value="الفلسفة وعلم النفس">الفلسفة وعلم النفس</option>
                     <option value="اللغة العربية">اللغة العربية</option>
                     <option value="اللغة الإنجليزية">اللغة الإنجليزية</option>
                     <option value="الرياضيات">الرياضيات</option>
                     <option value="الفيزياء">الفيزياء</option>
-                    <option value="الفلسفة والمنطق">الفلسفة والمنطق</option>
                     <option value="الأحياء">الأحياء</option>
                     <option value="الجيولوجيا">الجيولوجيا</option>
                     <option value="التاريخ والجغرافيا">التاريخ والجغرافيا</option>
-                    <option value="الفلسفة وعلم النفس">الفلسفة وعلم النفس</option>
                   </select>
                 </div>
 
@@ -720,6 +592,19 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeletePostId)}
+        title="حذف الموضوع"
+        message="هل تريد حذف هذا الموضوع من المنتدى؟"
+        confirmLabel="حذف الموضوع"
+        onConfirm={() => {
+          if (pendingDeletePostId) {
+            setPosts((prev) => prev.filter((p) => p.id !== pendingDeletePostId));
+          }
+          setPendingDeletePostId(null);
+        }}
+        onCancel={() => setPendingDeletePostId(null)}
+      />
     </div>
   );
 };

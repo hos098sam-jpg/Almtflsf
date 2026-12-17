@@ -180,3 +180,41 @@ export function safeSetLocalStorage(key: string, value: string): boolean {
     return false;
   }
 }
+
+/**
+ * Compresses an image file and uploads it to /api/storage/upload-image (Supabase Storage / disk).
+ * Cleanly falls back to the compressed DataURL if offline or storage bucket is unconfigured.
+ */
+export async function uploadOptimizedImage(
+  file: File,
+  folder: string = 'general',
+  maxDimension: number = 1000,
+  quality: number = 0.72,
+  authHeaders?: Record<string, string>
+): Promise<string> {
+  const compressed = await compressImageFile(file, maxDimension, quality);
+  if (!compressed || !compressed.startsWith('data:image/')) {
+    return compressed;
+  }
+  try {
+    const res = await fetch('/api/storage/upload-image', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authHeaders || {}),
+      },
+      body: JSON.stringify({ dataUrl: compressed, folder }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.success && data?.url) {
+        return data.url;
+      }
+    }
+  } catch {
+    // Fallback gracefully to compressed base64 data URL
+  }
+  return compressed;
+}
+

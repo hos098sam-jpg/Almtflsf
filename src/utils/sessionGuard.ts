@@ -35,6 +35,12 @@ const BACKGROUND_AUTH_SILENT_PREFIXES = [
   '/api/auth/logout',
   '/api/auth/check-session',
   '/api/auth/validate-session',
+  '/api/courses/',
+  '/api/live/',
+  '/api/users/save-single',
+  '/api/notifications',
+  '/api/lessons/',
+  '/api/platform-data',
 ];
 
 function isSilentBackgroundAuthUrl(urlStr: string): boolean {
@@ -97,7 +103,7 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
     if (
       response.status === 401 &&
       shouldAttachSessionHeaders(urlStr) &&
-      !isSilentBackgroundAuthUrl(urlStr)
+      !nextInit?.signal?.aborted
     ) {
       try {
         const clonedCheck = response.clone();
@@ -109,33 +115,24 @@ export function installSessionFetchInterceptor(onForceLogout: ForceLogoutCallbac
               checkBody.sessionKilled === true ||
               checkBody.code === 'SESSION_KILLED_BY_CONCURRENT_DEVICE')
         );
-        if (!isForceLogout) {
+        if (!isForceLogout && !nextInit?.signal?.aborted) {
           const prevHeaders = new Headers(
             nextInit?.headers || (input instanceof Request ? input.headers : undefined)
           );
           const prevToken = prevHeaders.get('Authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
-          const refreshedToken = await getClientAuthToken(true).catch(() => null);
-          let nextToken = refreshedToken && refreshedToken !== prevToken ? refreshedToken : null;
-          if (!nextToken) {
-            nextToken = await getFallbackAlternateToken(prevToken).catch(() => null);
+          const altImmediate = await getFallbackAlternateToken(prevToken).catch(() => null);
+          let nextToken = altImmediate && altImmediate !== prevToken ? altImmediate : null;
+          if (!nextToken && !nextInit?.signal?.aborted) {
+            const refreshedToken = await getClientAuthToken(true).catch(() => null);
+            if (refreshedToken && refreshedToken !== prevToken) nextToken = refreshedToken;
           }
-          if (nextToken && nextToken !== prevToken) {
+          if (nextToken && nextToken !== prevToken && !nextInit?.signal?.aborted) {
             prevHeaders.set('Authorization', `Bearer ${nextToken}`);
             hadAuthHeader = true;
             response = await originalFetch(input, {
               ...(nextInit || {}),
               headers: prevHeaders,
             });
-            if (response.status === 401) {
-              const altToken = await getFallbackAlternateToken(nextToken).catch(() => null);
-              if (altToken && altToken !== prevToken && altToken !== nextToken) {
-                prevHeaders.set('Authorization', `Bearer ${altToken}`);
-                response = await originalFetch(input, {
-                  ...(nextInit || {}),
-                  headers: prevHeaders,
-                });
-              }
-            }
           }
         }
       } catch {}

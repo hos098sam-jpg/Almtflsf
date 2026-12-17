@@ -141,9 +141,9 @@ export async function verifyOneDriveAccount(rawToken: string): Promise<OneDriveA
         );
         if (meRes.ok) {
           const meData = await meRes.json();
-          const email = meData?.mail || meData?.userPrincipalName || '471331550@fayoum3.moe.edu.eg';
+          const email = meData?.mail || meData?.userPrincipalName || '';
           return {
-            ownerName: meData?.displayName || 'حسام احمد مساعد فيصل',
+            ownerName: meData?.displayName || 'حساب Microsoft OneDrive',
             ownerEmail: email,
             driveType: 'education_1tb',
             totalGB: '1024.0',

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -46,17 +46,24 @@ import {
   Smartphone,
   Send,
   Radio,
+  Calendar,
+  Bell,
+  FolderOpen,
+  RefreshCw,
 } from 'lucide-react';
-import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder } from '../types';
+import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder, LiveClassSession } from '../types';
 import { ExamTakeView } from './ExamTakeView';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import { CertificateModal } from './CertificateModal';
 import { LiveSessionsHub } from './LiveSessionsHub';
+import { LiveStudioRoom } from './LiveStudioRoom';
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
-import { getClientAuthHeaders } from '../utils/authToken';
+import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
+import { uploadOptimizedImage } from '../utils/imageUtils';
 import { matchesUrlId } from '../utils/urlRouter';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { redeemCourseAccessCodeViaSupabase } from '../lib/supabaseSync';
+import { requestDeviceNotificationPermission, showDeviceNotification } from '../utils/notifications';
 import { getVideoProgress, clearVideoProgress, formatSecondsToTime } from '../utils/videoProgress';
 import {
   getSavedAccessCodes,
@@ -106,6 +113,8 @@ interface CourseDetailViewProps {
   initialVideoId?: string;
   initialFileId?: string;
   initialExamId?: string;
+  initialTab?: 'lessons' | 'enroll' | 'about';
+  onTabChange?: (tab: 'lessons' | 'enroll' | 'about') => void;
   onMediaRouteChange?: (
     media: { lessonId?: string; videoId?: string; fileId?: string; examId?: string } | null
   ) => void;
@@ -144,6 +153,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   initialVideoId,
   initialFileId,
   initialExamId,
+  initialTab = 'lessons',
+  onTabChange,
   onMediaRouteChange,
 }) => {
   const [activeExam, setActiveExam] = useState<CourseExam | null>(null);
@@ -219,9 +230,25 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const [showCodeInputAccordion, setShowCodeInputAccordion] = useState(false);
 
   // Target platform wallet number (or custom course wallet number if configured)
-  const PLATFORM_VODAFONE_WALLET = '01040672314';
-  const effectiveReceivingWallet = course.paymentPhone?.trim() || PLATFORM_VODAFONE_WALLET;
+  const PLATFORM_VODAFONE_WALLET = '01030102744';
+  const [gatewayWalletNumber, setGatewayWalletNumber] = useState(PLATFORM_VODAFONE_WALLET);
+  const effectiveReceivingWallet = course.paymentPhone?.trim() || gatewayWalletNumber || PLATFORM_VODAFONE_WALLET;
   const [showQrModal, setShowQrModal] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/gateway/config', { signal: AbortSignal.timeout(8000) })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.receivingWalletNumber) {
+          setGatewayWalletNumber(String(data.receivingWalletNumber).trim() || PLATFORM_VODAFONE_WALLET);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync authoritative price & enrollment status from server database on mount
   useEffect(() => {
@@ -305,10 +332,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           studentPhone: currentUser.phone,
           couponCode: cleanCode,
         }),
+        signal: AbortSignal.timeout(12000),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setCouponError(data.error || 'تعذر فتح الكورس بكود الخصم، يرجى المحاولة مرة أخرى.');
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+      if (!res.ok || !data?.success) {
+        setCouponError(data?.error || 'تعذر فتح الكورس بكود الخصم، يرجى المحاولة مرة أخرى.');
         return;
       }
 
@@ -322,9 +351,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      if (!data.updatedUser) {
-        await saveSingleUserToServer(updatedUser).catch(() => {});
-      }
 
       const allUsers = getSavedUsers();
       if (allUsers.some((u) => u.id === currentUser.id)) {
@@ -334,6 +360,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       onUpdateUser?.(updatedUser);
       setLocalEnrolled(true);
       setWalletSuccess(data.message || '🎉 تم تطبيق خصم 100% وفتح الكورس في حسابك فوراً عبر قاعدة البيانات!');
+      saveSingleUserToServer(updatedUser).catch(() => {});
     } catch {
       setCouponError('حدث خطأ في الاتصال بقاعدة البيانات أثناء تفعيل كود الخصم 100%.');
     } finally {
@@ -388,10 +415,15 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   useEffect(() => {
     if (!activePendingOrder || activePendingOrder.status !== 'Pending') return;
 
+    let pollCount = 0;
     const interval = setInterval(async () => {
       try {
+        pollCount++;
         const orderHeaders = await getClientAuthHeaders();
-        const res = await fetch(`/api/gateway/order-status/${activePendingOrder.id}`, { headers: orderHeaders });
+        const res = await fetch(`/api/gateway/order-status/${activePendingOrder.id}`, {
+          headers: orderHeaders,
+          signal: AbortSignal.timeout(10000),
+        });
         if (res.ok) {
           const data = await res.json();
           if (data.isCompleted) {
@@ -409,7 +441,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             }
             setActivePendingOrder(null);
             setWalletSuccess('🎉 تم استلام التحويل وتأكيد العملية في قاعدة البيانات بنجاح! تم تفعيل الكورس في حسابك فوراً.');
+          } else if (data.status === 'Rejected') {
+            setActivePendingOrder(null);
+            setWalletError('تم رفض طلب التحويل من قبل الإدارة. يرجى مراجعة الدعم الفني أو التأكد من إيصال التحويل.');
           }
+        } else if (res.status === 404 && pollCount > 10) {
+          setActivePendingOrder(null);
+          setWalletError('لم يتم العثور على الطلب في السيرفر. يرجى إعادة المحاولة.');
         }
       } catch {}
     }, 3500);
@@ -515,45 +553,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         method: 'POST',
         headers: orderHeaders,
         body: JSON.stringify(orderPayload),
-      }).catch(() => null);
+        signal: AbortSignal.timeout(15000),
+      });
 
-      const ct = res?.headers.get("content-type") || "";
-      let data: any = null;
-      if (res && ct.includes("application/json")) {
-        data = await res.json();
-      } else {
-        const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const pendingOrder: WalletOrder = {
-          id: orderId,
-          studentId: currentUser.id,
-          studentName: currentUser.name,
-          studentPhone: currentUser.phone || "",
-          senderPhone: senderWalletPhone.trim(),
-          targetWallet: effectiveReceivingWallet,
-          transactionId: transactionRefId.trim() || undefined,
-          courseId: course.id,
-          courseTitle: course.title,
-          originalPrice: courseBasePrice,
-          discountAmount: currentDiscountAmount,
-          finalAmount: finalPayableAmount,
-          paymentMethod: "vodafone_cash",
-          status: "Pending",
-          createdAt: new Date().toISOString(),
-        };
-        try {
-          const existingOrders = JSON.parse(localStorage.getItem('al_motafalsifa_pending_orders') || '[]');
-          localStorage.setItem(
-            'al_motafalsifa_pending_orders',
-            JSON.stringify([{ ...pendingOrder, updatedAt: new Date().toISOString() }, ...(Array.isArray(existingOrders) ? existingOrders : [])])
-          );
-        } catch {}
-        setActivePendingOrder(pendingOrder);
-        setWalletSuccess("تم إرسال طلب التحويل بنجاح! سيتم مراجعة الإيصال وتفعيل الكورس في حسابك فور التأكيد.");
-        return;
-      }
+      const data = await res.json().catch(() => null);
 
-      if (!res.ok) {
-        throw new Error(data.error || 'حدث خطأ أثناء إرسال طلب التحويل.');
+      if (!res.ok || !data) {
+        throw new Error(data?.error || 'حدث خطأ أثناء إرسال طلب التحويل إلى السيرفر.');
       }
 
       if (data.instantActivated || data.status === 'Completed') {
@@ -573,7 +579,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       }
 
       // Order created in Pending state waiting for verification
-      setActivePendingOrder(data.order);
+      setActivePendingOrder(data.order || data);
+      setWalletSuccess("تم إرسال طلب التحويل بنجاح! سيتم مراجعة الإيصال وتفعيل الكورس في حسابك فور التأكيد.");
       setWalletSuccess(
         'تم إرسال طلبك بنجاح! في انتظار مراجعة إيصال التحويل عبر فودافون كاش ليتم التفعيل فوراً...'
       );
@@ -590,6 +597,18 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const [activeViewTab, setActiveViewTab] = useState<'lessons' | 'exams'>(
     hasLessons ? 'lessons' : 'exams'
   );
+  const [activePageTab, setActivePageTab] = useState<'lessons' | 'enroll' | 'about'>(initialTab || 'lessons');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActivePageTab(initialTab);
+    }
+  }, [initialTab, course.id]);
+
+  const handleSwitchPageTab = (tab: 'lessons' | 'enroll' | 'about') => {
+    setActivePageTab(tab);
+    onTabChange?.(tab);
+  };
 
   // Active selected lesson ID (null by default so lesson content does NOT open automatically until clicked!)
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
@@ -604,16 +623,22 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const [receiptImageUrl, setReceiptImageUrl] = useState<string>('');
   const [showCertificateModal, setShowCertificateModal] = useState<boolean>(false);
 
-  const handleReceiptImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleReceiptImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setReceiptImageUrl(reader.result);
+    try {
+      const headers = await getClientAuthHeaders();
+      const uploadedUrl = await uploadOptimizedImage(file, 'receipts', 1000, 0.72, headers);
+      if (uploadedUrl) {
+        setReceiptImageUrl(uploadedUrl);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') setReceiptImageUrl(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   // Active lesson reference (only defined when user explicitly selected a lesson)
@@ -636,6 +661,255 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       return () => clearTimeout(timer);
     }
   }, [lockNotice]);
+
+  // Live Sessions & Interactive Room Linking for Live Courses / Agora Lesson Videos
+  const [courseLiveSessions, setCourseLiveSessions] = useState<LiveClassSession[]>([]);
+  const [activeLiveStudioSession, setActiveLiveStudioSession] = useState<LiveClassSession | null>(null);
+  const [isPreparingLiveStudio, setIsPreparingLiveStudio] = useState<boolean>(false);
+  const [liveStudioMsg, setLiveStudioMsg] = useState<string | null>(null);
+  const [liveNowTick, setLiveNowTick] = useState<number>(() => Date.now());
+  const [notifPermissionState, setNotifPermissionState] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+
+  const hasAnyAgoraVideo = Boolean(
+    course.deliveryMode === 'live' ||
+      (course.lessons || []).some((l) =>
+        (l.videos || []).some((v) => v.sourceType === 'agora' || String(v.url || '').startsWith('agora://'))
+      )
+  );
+
+  const [isRefreshingLiveSessions, setIsRefreshingLiveSessions] = useState(false);
+  const refreshCourseLiveSessions = useCallback(async (showNotice = false) => {
+    if (!currentUser?.id) return;
+    if (showNotice) setIsRefreshingLiveSessions(true);
+    try {
+      const headers = await getClientAuthHeaders();
+      const res = await fetch(`/api/live/sessions?courseId=${encodeURIComponent(course.id)}`, { headers });
+      const json = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(json?.sessions)) {
+        setCourseLiveSessions(json.sessions);
+      }
+      if (showNotice) {
+        setLiveStudioMsg('✅ تم فحص وتحديث حالة البث من الخادم بنجاح.');
+        setTimeout(() => setLiveStudioMsg(null), 3500);
+      }
+    } catch {
+      if (showNotice) {
+        setLiveStudioMsg('⚠️ تعذر الاتصال بالخادم لفحص حالة البث.');
+        setTimeout(() => setLiveStudioMsg(null), 3500);
+      }
+    } finally {
+      if (showNotice) setIsRefreshingLiveSessions(false);
+    }
+  }, [course.id, currentUser?.id]);
+
+  useEffect(() => {
+    if (!hasAnyAgoraVideo || !currentUser?.id) return;
+    void refreshCourseLiveSessions();
+    const poll = setInterval(() => {
+      void refreshCourseLiveSessions();
+    }, 10000);
+    return () => clearInterval(poll);
+  }, [hasAnyAgoraVideo, currentUser?.id, refreshCourseLiveSessions]);
+
+  useEffect(() => {
+    if (!hasAnyAgoraVideo) return;
+    const ticker = setInterval(() => setLiveNowTick(Date.now()), 1000);
+    return () => clearInterval(ticker);
+  }, [hasAnyAgoraVideo]);
+
+  const isAgoraVideoItem = (vid?: LessonVideo | null): boolean =>
+    Boolean(
+      vid &&
+        (vid.sourceType === 'agora' ||
+          String((vid as any).originalUrl || vid.url || '').startsWith('agora://'))
+    );
+
+  const resolveLiveSessionForVideo = (vid: LessonVideo): LiveClassSession | null => {
+    if (!courseLiveSessions.length) return null;
+    if (vid.liveSessionId) {
+      const byId = courseLiveSessions.find((s) => s.id === vid.liveSessionId);
+      if (byId) return byId;
+    }
+    const byLessonVid = courseLiveSessions.find((s) => s.lessonVideoId === vid.id);
+    if (byLessonVid) return byLessonVid;
+    const vidRawUrl = String((vid as any).originalUrl || vid.url || '');
+    const channel = (vid.agoraChannel || (vidRawUrl.startsWith('agora://') ? vidRawUrl.replace(/^agora:\/\//, '') : '')).trim();
+    if (channel) {
+      const byChannel = courseLiveSessions.find((s) => s.agoraChannel === channel);
+      if (byChannel) return byChannel;
+    }
+    const byTitle = courseLiveSessions.find((s) => s.title && s.title.trim() === vid.title?.trim());
+    if (byTitle) return byTitle;
+    const totalVideosCount = (course.lessons || []).reduce((acc, l) => acc + (l.videos || []).length, 0);
+    if (totalVideosCount === 1 && courseLiveSessions.length === 1) {
+      return courseLiveSessions[0];
+    }
+    return null;
+  };
+
+  const getVideoLiveInfo = (vid: LessonVideo) => {
+    const isAgora = isAgoraVideoItem(vid);
+    const session = isAgora ? resolveLiveSessionForVideo(vid) : null;
+    const scheduledAtIso = session?.scheduledAt || vid.liveScheduledAt || null;
+    const scheduledMs = scheduledAtIso ? Date.parse(scheduledAtIso) : NaN;
+    const isTeacherLive = Boolean(session && session.status === 'live');
+    const isEnded = Boolean(session && session.status === 'ended');
+
+    let effectiveStatus: 'scheduled' | 'live' | 'ended' = 'scheduled';
+    if (isEnded) {
+      effectiveStatus = 'ended';
+    } else if (isTeacherLive) {
+      effectiveStatus = 'live';
+    } else {
+      effectiveStatus = 'scheduled';
+    }
+
+    const isAwaitingTeacherStart =
+      effectiveStatus === 'scheduled' &&
+      !Number.isNaN(scheduledMs) &&
+      liveNowTick >= scheduledMs;
+
+    return {
+      isAgora,
+      session,
+      effectiveStatus,
+      isTeacherLive,
+      isAwaitingTeacherStart,
+      scheduledAtIso,
+      scheduledMs,
+    };
+  };
+
+  const formatCountdownParts = (targetMs: number) => {
+    const diff = Math.max(0, targetMs - liveNowTick);
+    const totalSec = Math.floor(diff / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return { days, hours: pad(hours), mins: pad(mins), secs: pad(secs) };
+  };
+
+  const handleOpenInteractiveStudio = async (vid: LessonVideo, startLiveNow = false) => {
+    if (!currentUser) {
+      onOpenAuth();
+      return;
+    }
+    setLiveStudioMsg(null);
+    const existing = resolveLiveSessionForVideo(vid);
+    if (existing) {
+      if (startLiveNow && isAdminOrTeacher && existing.status !== 'live') {
+        setIsPreparingLiveStudio(true);
+        try {
+          const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          const res = await fetch(`/api/live/sessions/${existing.id}/status`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ status: 'live' }),
+          });
+          const json = await res.json().catch(() => null);
+          if (res.ok && json?.session) {
+            setCourseLiveSessions((prev) => prev.map((s) => (s.id === json.session.id ? json.session : s)));
+            setActiveLiveStudioSession(json.session);
+            setIsPreparingLiveStudio(false);
+            return;
+          }
+        } catch {}
+        setIsPreparingLiveStudio(false);
+      }
+      setActiveLiveStudioSession(existing);
+      return;
+    }
+
+    const vidRawUrl = String((vid as any).originalUrl || vid.url || '');
+    const channel = (
+      vid.agoraChannel ||
+      (vidRawUrl.startsWith('agora://') ? vidRawUrl.replace(/^agora:\/\//, '') : '') ||
+      `room_${course.id}_${vid.id}`
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 60);
+
+    if (isAdminOrTeacher && (isAgoraVideoItem(vid) || course.deliveryMode === 'live')) {
+      setIsPreparingLiveStudio(true);
+      try {
+        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        const createRes = await fetch('/api/live/sessions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            courseId: course.id,
+            courseTitle: course.title,
+            lessonVideoId: vid.id,
+            title: vid.title,
+            description: vid.description || '',
+            scheduledAt: vid.liveScheduledAt || new Date().toISOString(),
+            durationMinutes: 60,
+            agoraChannel: channel,
+            status: startLiveNow ? 'live' : 'scheduled',
+          }),
+        });
+        const createdJson = await createRes.json().catch(() => null);
+        if (createRes.ok && createdJson?.session) {
+          let targetSession: LiveClassSession = createdJson.session;
+          if (startLiveNow && targetSession.status !== 'live') {
+            const stRes = await fetch(`/api/live/sessions/${targetSession.id}/status`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ status: 'live' }),
+            }).catch(() => null);
+            const stJson = await stRes?.json().catch(() => null);
+            if (stJson?.session) targetSession = stJson.session;
+          }
+          setCourseLiveSessions((prev) => [targetSession, ...prev.filter((s) => s.id !== targetSession.id)]);
+          setActiveLiveStudioSession(targetSession);
+          setIsPreparingLiveStudio(false);
+          return;
+        }
+      } catch {}
+      setIsPreparingLiveStudio(false);
+    }
+
+    // Fallback constructed interactive room session matching exact course & video channel
+    const fallbackSession: LiveClassSession = {
+      id: vid.liveSessionId || `live_${course.id}_${vid.id}`,
+      courseId: course.id,
+      courseTitle: course.title,
+      lessonVideoId: vid.id,
+      title: vid.title,
+      description: vid.description || '',
+      teacherId: course.instructorId || 'teacher',
+      teacherName: course.teacherName || course.instructor || 'المعلمة',
+      scheduledAt: vid.liveScheduledAt || new Date().toISOString(),
+      durationMinutes: 60,
+      agoraChannel: channel,
+      status: startLiveNow ? 'live' : 'scheduled',
+      materials: [],
+      bookings: [],
+      approvedSpeakerIds: [],
+      raiseHandRequests: [],
+      privateQuestions: [],
+      syncState: {
+        activeMode: 'whiteboard',
+        activeMaterialId: null,
+        pdfPage: 1,
+        pdfTotalPages: 1,
+        zoom: 1,
+        scrollX: 0,
+        scrollY: 0,
+        videoPlaying: false,
+        videoCurrentTime: 0,
+        videoUpdatedAt: Date.now(),
+        teacherCamSize: 'corner',
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setActiveLiveStudioSession(fallbackSession);
+  };
 
   // Dedicated handler to play a video in the Top Stage (أعلى فهرس الدروس)
   const handlePlayVideoInTopArea = (vid: LessonVideo, lesson: CourseLesson) => {
@@ -955,9 +1229,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      if (!data.updatedUser) {
-        await saveSingleUserToServer(updatedUser).catch(() => {});
-      }
+      await saveSingleUserToServer(updatedUser).catch(() => {});
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -976,26 +1248,66 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       onOpenAuth();
       return;
     }
+    setCodeError(null);
+    setCodeSuccess(null);
     setIsEnrollingFree(true);
     try {
+      const requestBody = JSON.stringify({
+        method: 'coupon_100',
+        courseId: course.id,
+        courseTitle: course.title,
+        coursePrice: courseBasePrice,
+        studentId: currentUser.id,
+        studentName: currentUser.name,
+        studentPhone: currentUser.phone,
+        couponCode: appliedCoupon?.code,
+      });
+
       const freeHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/courses/subscribe-db', {
+      let res = await fetch('/api/courses/subscribe-db', {
         method: 'POST',
         headers: freeHeaders,
-        body: JSON.stringify({
-          method: 'coupon_100',
-          courseId: course.id,
-          courseTitle: course.title,
-          coursePrice: courseBasePrice,
-          studentId: currentUser.id,
-          studentName: currentUser.name,
-          studentPhone: currentUser.phone,
-          couponCode: appliedCoupon?.code,
-        }),
+        body: requestBody,
+        signal: AbortSignal.timeout(15000),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setCodeError(data.error || 'لا يمكن فتح هذا الكورس مجاناً إلا بكود خصم 100% معتمد في قاعدة البيانات.');
+
+      let contentType = res.headers.get('content-type') || '';
+      let data = contentType.includes('application/json')
+        ? await res.json().catch(() => null)
+        : null;
+
+      // Silent auth recovery retry if the first request hit an expired access token without FORCE_LOGOUT
+      if (res.status === 401 && data?.code !== 'FORCE_LOGOUT' && !data?.forceLogout) {
+        const refreshedToken = await getClientAuthToken(true).catch(() => null);
+        const primaryTok = freeHeaders.Authorization ? freeHeaders.Authorization.replace(/^Bearer\s+/i, '') : undefined;
+        const altTok = refreshedToken && refreshedToken !== primaryTok
+          ? refreshedToken
+          : getFallbackAlternateToken(primaryTok);
+        if (altTok) {
+          res = await fetch('/api/courses/subscribe-db', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${altTok}` },
+            body: requestBody,
+            signal: AbortSignal.timeout(15000),
+          });
+          contentType = res.headers.get('content-type') || '';
+          data = contentType.includes('application/json')
+            ? await res.json().catch(() => null)
+            : null;
+        }
+      }
+
+      if (!res.ok || !data?.success) {
+        if (res.status === 401 && (data?.code === 'FORCE_LOGOUT' || data?.forceLogout)) {
+          setCodeError(data?.error || 'تم تسجيل الدخول من جهاز آخر. يرجى إعادة تسجيل الدخول.');
+          return;
+        }
+        setCodeError(
+          data?.error ||
+            (res.status >= 500
+              ? 'تعذر تفعيل الكورس في الخادم حالياً. يرجى المحاولة مرة أخرى.'
+              : 'تعذر تفعيل الكورس المجاني حالياً. يرجى المحاولة مرة أخرى.')
+        );
         return;
       }
 
@@ -1010,9 +1322,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
       saveCurrentUser(updatedUser);
       saveStudentEnrolledCourse(currentUser.id, course.id);
-      if (!data.updatedUser) {
-        await saveSingleUserToServer(updatedUser).catch(() => {});
-      }
 
       const allUsers = getSavedUsers();
       const updatedUsers = allUsers.map((u) => (u.id === updatedUser.id ? updatedUser : u));
@@ -1021,8 +1330,16 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       onUpdateUser?.(updatedUser);
       setLocalEnrolled(true);
       setCodeSuccess(data.message || 'تم حفظ وتثبيت الكورس في حسابك وقائمة كورساتك المشتركة بنجاح!');
-    } catch (e) {
+
+      saveSingleUserToServer(updatedUser).catch(() => {});
+    } catch (e: any) {
       console.error('Error enrolling in free course:', e);
+      const isTimeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      setCodeError(
+        isTimeout
+          ? 'انتهت مهلة الاتصال بالخادم أثناء التفعيل. يرجى المحاولة مرة أخرى.'
+          : 'حدث خطأ في الاتصال أثناء تفعيل الكورس. يرجى المحاولة مرة أخرى.'
+      );
     } finally {
       setIsEnrollingFree(false);
     }
@@ -1058,9 +1375,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const totalExamsCount =
     (course.exams?.length || 0) +
     (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
-
-  const isLiveCourse = course.deliveryMode === 'live';
-  const isCourseIntegrated = !isLiveCourse && (course.courseType === 'integrated' || hasLessons);
 
   // Calculate Course Total Progress
   let totalCourseSteps = 0;
@@ -1117,17 +1431,30 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 animate-fadeIn pb-16">
-      {/* Top Back Navigation & Admin Preview Switcher (Hidden when activeTopMedia is open to keep view 100% focused) */}
+    <div className="max-w-6xl mx-auto space-y-6 animate-fadeIn pb-16" dir="rtl">
+      {/* Top Breadcrumb & Standalone Page Navigation (Hidden when activeTopMedia is open to keep view 100% focused) */}
       {!activeTopMedia && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            onClick={onBack}
-            className="px-4 py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-black text-slate-700 transition-all flex items-center gap-2 shadow-xs cursor-pointer"
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-2xl px-4 py-3 shadow-xs">
+          <nav className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-neutral-400 flex-wrap">
+            <a
+              href="/courses"
+              className="hover:text-[#E31B23] transition-colors cursor-pointer font-black text-slate-700 dark:text-neutral-200"
+            >
+              الكورسات
+            </a>
+            <ChevronLeft className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-slate-900 dark:text-white font-black truncate max-w-[220px] sm:max-w-md">
+              {course.title}
+            </span>
+          </nav>
+
+          <a
+            href="/courses"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-xs font-black text-slate-700 dark:text-neutral-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowRight className="w-3.5 h-3.5" />
             <span>العودة لقائمة الكورسات</span>
-          </button>
+          </a>
         </div>
       )}
 
@@ -1155,70 +1482,116 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       {/* Course Banner (Hidden when activeTopMedia is open, and sleek/compact when enrolled) */}
       {!activeTopMedia && (
         !isEnrolled ? (
-          /* Full Course Banner for non-enrolled students */
-          <div className="bg-white border border-slate-200 rounded-[36px] overflow-hidden shadow-sm">
-            <div className="relative h-64 sm:h-80 w-full bg-slate-900">
-              <img
-                src={course.coverImage}
-                alt={`كورس ${course.title} - ${course.schoolYear} - إشراف ${course.instructor}`}
-                className="w-full h-full object-cover opacity-60"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?q=80&w=1200&auto=format&fit=crop';
-                }}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-900/60 to-transparent" />
-
-              <div className="absolute bottom-6 right-6 left-6 space-y-2 text-white">
-                <h1 className="text-2xl sm:text-3xl font-black text-white leading-tight">
-                  {course.title}
-                </h1>
+          /* Standalone Course Overview Banner for non-enrolled visitors */
+          <div className="bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-[28px] overflow-hidden shadow-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+              {/* Cover Image */}
+              <div className="lg:col-span-5 relative min-h-[220px] sm:min-h-[260px] bg-slate-900">
+                {course.coverImage ? (
+                  <img
+                    src={course.coverImage}
+                    alt={`كورس ${course.title} - ${course.schoolYear} - إشراف ${course.instructor}`}
+                    className="w-full h-full object-cover opacity-90"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/25">
+                    <BookOpen className="w-16 h-16" />
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
+                <div className="absolute top-3.5 right-3.5 flex flex-wrap gap-2">
+                  {courseBasePrice === 0 ? (
+                    <span className="px-3 py-1 rounded-xl bg-emerald-600 text-white text-xs font-black shadow-md flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>كورس مجاني</span>
+                    </span>
+                  ) : (
+                    <span className="px-3 py-1 rounded-xl bg-[#E31B23] text-white text-xs font-black shadow-md font-mono">
+                      {courseBasePrice} {course.priceCurrency || 'ج.م'}
+                    </span>
+                  )}
+                  {course.deliveryMode === 'live' && (
+                    <span className="px-3 py-1 rounded-xl bg-rose-600/95 text-white text-xs font-black shadow-md flex items-center gap-1">
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>بث مباشر تفاعلي</span>
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Course Info Body */}
-            <div className="p-6 sm:p-8 space-y-6">
+              {/* Course Info & Primary Action Body */}
+              <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-black">
+                    {course.schoolYear && (
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
+                        {course.schoolYear}
+                      </span>
+                    )}
+                    {course.subject && (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-neutral-800 text-slate-700 dark:text-neutral-200">
+                        {course.subject}
+                      </span>
+                    )}
+                    {course.instructor && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800">
+                        بإشراف: {course.instructor}
+                      </span>
+                    )}
+                  </div>
 
-              {/* Quick Metrics Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black">
-                    <Layers className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500 block">الدروس التعليمية</span>
-                    <span className="text-sm font-black text-indigo-950">{totalLessonsCount} دروس</span>
-                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-snug">
+                    {course.title}
+                  </h1>
+
+                  {course.description && (
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-neutral-300 leading-relaxed">
+                      {course.description}
+                    </p>
+                  )}
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-100 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-black">
-                    <Video className="w-4 h-4" />
+                {/* Quick Metrics Bar */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                      <Layers className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">الدروس</span>
+                      <span className="text-xs font-black text-indigo-950 dark:text-white">{totalLessonsCount} دروس</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500 block">فيديوهات الشرح</span>
-                    <span className="text-sm font-black text-amber-950">{totalVideosCount} فيديو</span>
-                  </div>
-                </div>
 
-                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-100 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center font-black">
-                    <FileText className="w-4 h-4" />
+                  <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
+                      <Video className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">الفيديوهات</span>
+                      <span className="text-xs font-black text-amber-950 dark:text-white">{totalVideosCount} فيديو</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500 block">مذكرات وملفات PDF</span>
-                    <span className="text-sm font-black text-rose-950">{totalPdfsCount} مذكرة</span>
-                  </div>
-                </div>
 
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black">
-                    <HelpCircle className="w-4 h-4" />
+                  <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">المذكرات</span>
+                      <span className="text-xs font-black text-rose-950 dark:text-white">{totalPdfsCount} مذكرة</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500 block">الاختبارات والكويزات</span>
-                    <span className="text-sm font-black text-emerald-950">{totalExamsCount} كويز وامتحان</span>
+
+                  <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <HelpCircle className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">الاختبارات</span>
+                      <span className="text-xs font-black text-emerald-950 dark:text-white">{totalExamsCount} امتحان</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1269,9 +1642,169 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         )
       )}
 
-      {/* Course Subscription / Lock State */}
+      {/* Standalone Page Section Tabs & Content for Non-Enrolled View */}
       {!isEnrolled ? (
-        <div className="bg-gradient-to-br from-indigo-900/5 via-white to-amber-500/10 border-2 border-indigo-200/80 rounded-[36px] p-6 sm:p-10 shadow-xl space-y-8 animate-fadeIn">
+        <div className="space-y-6 animate-fadeIn">
+          {/* Clear Top Page Navigation Tabs */}
+          <div className="bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-2xl p-2 grid grid-cols-3 gap-2 shadow-xs">
+            <button
+              type="button"
+              onClick={() => handleSwitchPageTab('enroll')}
+              className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activePageTab === 'enroll'
+                  ? 'bg-[#E31B23] text-white shadow-md'
+                  : 'text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <CreditCard className="w-4 h-4 shrink-0" />
+              <span>{courseBasePrice === 0 ? 'تفعيل الدخول المجاني' : 'الاشتراك والدفع'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchPageTab('lessons')}
+              className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activePageTab === 'lessons'
+                  ? 'bg-indigo-600 text-white shadow-md'
+                  : 'text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>محتوى الكورس ({totalLessonsCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchPageTab('about')}
+              className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activePageTab === 'about'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-md'
+                  : 'text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <Info className="w-4 h-4 shrink-0" />
+              <span>عن الكورس والدعم</span>
+            </button>
+          </div>
+
+          {activePageTab === 'lessons' && (
+            <div className="bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-[28px] p-6 sm:p-8 space-y-6 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-neutral-800 pb-4">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <Layers className="w-5 h-5 text-indigo-600" />
+                    <span>فهرس الحصص والمحتوى الدراسي الكامل</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-neutral-400 mt-1">
+                    جميع الدروس والفيديوهات والمذكرات والاختبارات المتاحة داخل هذا الكورس:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPageTab('enroll')}
+                  className="px-5 py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors cursor-pointer shrink-0 flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>{courseBasePrice === 0 ? 'اشترك الآن مجاناً لفتح المحتوى' : 'اشترك الآن لفتح جميع الحصص'}</span>
+                </button>
+              </div>
+
+              {course.lessons && course.lessons.length > 0 ? (
+                <div className="space-y-4">
+                  {course.lessons.map((lesson, idx) => (
+                    <div
+                      key={lesson.id}
+                      className="rounded-2xl border border-slate-200 dark:border-neutral-800 bg-slate-50/70 dark:bg-neutral-900/50 p-4 sm:p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                          <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div>
+                            <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                              {lesson.title}
+                            </h3>
+                            {lesson.description && (
+                              <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">
+                                {lesson.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-neutral-800 text-slate-700 dark:text-neutral-300 text-[11px] font-bold">
+                          <Lock className="w-3 h-3" />
+                          <span>يُفتح بعد الاشتراك</span>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 dark:border-neutral-800">
+                        {(lesson.videos || []).map((v) => (
+                          <div key={v.id} className="flex items-center gap-2 rounded-xl bg-white dark:bg-neutral-900 px-3 py-2 border border-slate-200/80 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-200">
+                            <Video className="w-3.5 h-3.5 text-[#E31B23] shrink-0" />
+                            <span className="truncate">{v.title}</span>
+                          </div>
+                        ))}
+                        {(lesson.pdfs || []).map((p) => (
+                          <div key={p.id} className="flex items-center gap-2 rounded-xl bg-white dark:bg-neutral-900 px-3 py-2 border border-slate-200/80 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-200">
+                            <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span className="truncate">{p.title}</span>
+                          </div>
+                        ))}
+                        {(lesson.exams || []).map((ex) => (
+                          <div key={ex.id} className="flex items-center gap-2 rounded-xl bg-white dark:bg-neutral-900 px-3 py-2 border border-slate-200/80 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-200">
+                            <HelpCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span className="truncate">{ex.title}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-8 text-center rounded-2xl bg-slate-50 dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 text-xs font-bold text-slate-500">
+                  سيتم إضافة الحصص والمحاضرات الخاصة بهذا الكورس قريباً.
+                </div>
+              )}
+            </div>
+          )}
+
+          {activePageTab === 'about' && (
+            <div className="bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-[28px] p-6 sm:p-8 space-y-6 shadow-xs">
+              <div className="space-y-2 border-b border-slate-100 dark:border-neutral-800 pb-4">
+                <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
+                  معلومات الكورس والإشراف الأكاديمي
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-neutral-300 leading-relaxed">
+                  {course.description || 'كورس متكامل يشمل الشرح المفصل، المذكرات، والتدريبات المستمرة لضمان أعلى الدرجات.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-500">مقدمة الكورس</span>
+                  <p className="text-sm font-black text-slate-900 dark:text-white">{course.instructor || 'أ/ سوزان كريم فهمي'}</p>
+                  <p className="text-xs text-slate-500">{course.schoolYear} — {course.subject}</p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 space-y-2">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">الدعم الفني والاستفسارات</span>
+                  <a
+                    href={supervisorWhatsappLink}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>تواصل واتساب مع الدعم الفني (01040672314)</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activePageTab === 'enroll' && (
+          <div className="bg-gradient-to-br from-indigo-900/5 via-white to-amber-500/10 border-2 border-indigo-200/80 rounded-[36px] p-6 sm:p-10 shadow-xl space-y-8 animate-fadeIn">
           {(initialVideoId || initialFileId || initialExamId) && (
             <div className="max-w-2xl mx-auto p-4 sm:p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-start gap-3 shadow-sm">
               <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
@@ -1291,6 +1824,24 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     : 'هذا الرابط مخصص للطلاب المشتركين في الكورس فقط. يرجى إتمام الاشتراك بالأسفل ليتم فتح المحتوى لك مباشرة.'}
                 </p>
               </div>
+            </div>
+          )}
+
+          {!currentUser && (
+            <div className="max-w-2xl mx-auto p-4 sm:p-5 rounded-2xl bg-indigo-50 border-2 border-indigo-200 text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 text-right">
+                <h4 className="font-black text-sm">هل لديك حساب على المنصة؟</h4>
+                <p className="text-xs font-bold text-indigo-800/90">
+                  سجّل دخولك أولاً ليتم حفظ الكورس وتفعيله في حسابك الشخصي فوراً.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shrink-0 cursor-pointer transition-colors shadow-sm"
+              >
+                تسجيل الدخول / حساب جديد
+              </button>
             </div>
           )}
 
@@ -1322,6 +1873,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   هذا الكورس متاح مجاناً لكافة طلاب المنصة بدون أي رسوم. اضغط على زر «اشترك الآن مجاناً» بالأسفل لفتح المحتوى والبدء في الدراسة فوراً!
                 </p>
               </div>
+
+              {codeError && (
+                <div className="text-xs font-bold text-rose-200 bg-rose-950/70 border border-rose-500/60 p-3 rounded-2xl flex items-center justify-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{codeError}</span>
+                </div>
+              )}
 
               {codeSuccess && (
                 <div className="text-xs font-bold text-emerald-300 bg-emerald-900/50 border border-emerald-600 p-3 rounded-2xl flex items-center justify-center gap-2">
@@ -1872,6 +2430,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               </a>
             </div>
           </div>
+          </div>
+          )}
         </div>
       ) : (
         /* Enrolled Content Area */
@@ -1881,34 +2441,320 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           {/* ========================================================================= */}
           <div ref={topMediaRef} className="scroll-mt-6">
             {activeTopMedia?.type === 'video' ? (
-              /* 1. TOP VIDEO PLAYER VIEW (Pure, focused, distraction-free, perfectly fits mobile portrait) */
-              <div className="space-y-3 animate-fadeIn">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <div className="flex items-center gap-2 text-xs font-black text-slate-700 dark:text-slate-200">
-                    <Video className="w-4 h-4 text-blue-600" />
-                    <span>{activeTopMedia.video.title}</span>
-                    {activeTopMedia.lessonTitle && (
-                      <span className="text-slate-400 font-bold">• {activeTopMedia.lessonTitle}</span>
-                    )}
+              (() => {
+                const topVid = activeTopMedia.video;
+                const liveInfo = getVideoLiveInfo(topVid);
+
+                if (liveInfo.isAgora) {
+                  const isLiveNow = liveInfo.effectiveStatus === 'live';
+                  const isEnded = liveInfo.effectiveStatus === 'ended';
+                  const hasValidDate = Boolean(liveInfo.scheduledAtIso && !Number.isNaN(liveInfo.scheduledMs));
+                  const countdown = hasValidDate && liveInfo.scheduledMs > liveNowTick
+                    ? formatCountdownParts(liveInfo.scheduledMs)
+                    : null;
+
+                  // Build inline session object when live so the full interactive Studio Room renders immediately inside the video area
+                  const rawTopUrl = String((topVid as any).originalUrl || topVid.url || '');
+                  const topChannel = (
+                    topVid.agoraChannel ||
+                    (rawTopUrl.startsWith('agora://') ? rawTopUrl.replace(/^agora:\/\//, '') : '') ||
+                    `room_${course.id}_${topVid.id}`
+                  ).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+
+                  const inlineStudioSession: LiveClassSession | null =
+                    isLiveNow && currentUser
+                      ? liveInfo.session || {
+                          id: topVid.liveSessionId || `live_${course.id}_${topVid.id}`,
+                          courseId: course.id,
+                          courseTitle: course.title,
+                          lessonVideoId: topVid.id,
+                          title: topVid.title,
+                          description: topVid.description || '',
+                          teacherId: course.instructorId || 'teacher',
+                          teacherName: course.teacherName || course.instructor || 'المعلمة',
+                          scheduledAt: liveInfo.scheduledAtIso || new Date().toISOString(),
+                          durationMinutes: 60,
+                          agoraChannel: topChannel,
+                          status: 'live',
+                          materials: [],
+                          bookings: [],
+                          approvedSpeakerIds: [],
+                          raiseHandRequests: [],
+                          privateQuestions: [],
+                          syncState: {
+                            activeMode: 'whiteboard',
+                            activeMaterialId: null,
+                            pdfPage: 1,
+                            pdfTotalPages: 1,
+                            zoom: 1,
+                            scrollX: 0,
+                            scrollY: 0,
+                            videoPlaying: false,
+                            videoCurrentTime: 0,
+                            videoUpdatedAt: Date.now(),
+                            teacherCamSize: 'corner',
+                          },
+                          createdAt: new Date().toISOString(),
+                          updatedAt: new Date().toISOString(),
+                        }
+                      : null;
+
+                  return (
+                    <div className="space-y-3 animate-fadeIn">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="flex items-center gap-2 text-xs font-black text-slate-700 dark:text-slate-200 flex-wrap">
+                          <Radio className={`w-4 h-4 ${isLiveNow ? 'text-rose-600 animate-pulse' : 'text-indigo-600'}`} />
+                          <span>{topVid.title}</span>
+                          {activeTopMedia.lessonTitle && (
+                            <span className="text-slate-400 font-bold">• {activeTopMedia.lessonTitle}</span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              isLiveNow
+                                ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                                : isEnded
+                                ? 'bg-slate-200 text-slate-700'
+                                : liveInfo.isAwaitingTeacherStart
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300 animate-pulse'
+                                : 'bg-blue-100 text-blue-800 border border-blue-200'
+                            }`}
+                          >
+                            {isLiveNow
+                              ? '🔴 بث مباشر شغال الآن'
+                              : isEnded
+                              ? 'انتهى البث'
+                              : liveInfo.isAwaitingTeacherStart
+                              ? '⏳ حان الموعد — في انتظار بدء المعلمة'
+                              : '📅 مجدول للعرض المباشر'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isLiveNow && inlineStudioSession && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenInteractiveStudio(topVid, false)}
+                              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span>ملء الشاشة الكامل للقاعة</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleCloseTopMedia}
+                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>إغلاق والعودة للكورس</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {isLiveNow && inlineStudioSession && currentUser ? (
+                        activeLiveStudioSession?.id === inlineStudioSession.id ? (
+                          <div className="w-full h-44 rounded-2xl border-2 border-rose-500/40 bg-slate-950 text-white flex flex-col items-center justify-center gap-2 p-6 text-center">
+                            <Radio className="w-6 h-6 text-rose-400 animate-pulse" />
+                            <p className="text-xs sm:text-sm font-black">القاعة التفاعلية مفتوحة الآن بوضع ملء الشاشة الكامل</p>
+                          </div>
+                        ) : (
+                          <div className="w-full h-[580px] sm:h-[680px] rounded-2xl overflow-hidden border-2 border-rose-500/60 shadow-2xl bg-slate-950 relative">
+                            <LiveStudioRoom
+                              key={inlineStudioSession.id}
+                              session={inlineStudioSession}
+                              currentUser={currentUser}
+                              onBack={handleCloseTopMedia}
+                              onSessionUpdated={(updated) => {
+                                setCourseLiveSessions((prev) =>
+                                  prev.map((s) => (s.id === updated.id ? updated : s))
+                                );
+                              }}
+                            />
+                          </div>
+                        )
+                      ) : (
+                        /* Scheduled / Pre-Broadcast Date & Phone Notification Card (Instead of Agora Spinner) */
+                        <div className="rounded-3xl border-2 border-indigo-200 dark:border-indigo-800 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 text-center">
+                          <div className="w-16 h-16 mx-auto rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shadow-lg">
+                            {liveInfo.isAwaitingTeacherStart ? (
+                              <Radio className="w-8 h-8 text-amber-400 animate-pulse" />
+                            ) : (
+                              <Calendar className="w-8 h-8" />
+                            )}
+                          </div>
+
+                          <div className="space-y-2 max-w-xl mx-auto">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 text-xs font-black">
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>
+                                {isEnded
+                                  ? 'انتهى عرض هذا البث المباشر'
+                                  : liveInfo.isAwaitingTeacherStart
+                                  ? 'حان الموعد المحدد للمحاضرة — في انتظار بدء المعلمة للبث المباشر ⏳'
+                                  : 'موعد عرض المحاضرة المباشرة'}
+                              </span>
+                            </span>
+                            <h3 className="text-lg sm:text-2xl font-black text-white">
+                              {liveInfo.isAwaitingTeacherStart
+                                ? 'المعلمة تجهز السبورة والمذكرات التفاعلية حالياً ⏳'
+                                : hasValidDate
+                                ? new Date(liveInfo.scheduledMs).toLocaleString('ar-EG', {
+                                    weekday: 'long',
+                                    year: 'numeric',
+                                    month: 'long',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : 'سيتم تحديد موعد البث المباشر قريباً من قِبل المعلمة'}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                              {isEnded
+                                ? 'انتهى البث المباشر لهذه الحصة. إذا أضافت المعلمة تسجيلاً أو ملفات فستجدها في محتوى الحصة.'
+                                : liveInfo.isAwaitingTeacherStart
+                                ? 'لقد حان الموعد المحدد للمحاضرة المباشرة. سيتم نقلك تلقائياً للقاعة التفاعلية وستصلك رسالة إشعار على هاتفك فور ضغط المعلمة على زر بدء البث المباشر.'
+                                : 'بمجرد حلول موعد البث وبدء المعلمة للمحاضرة، ستصلك رسالة إشعار على هاتفك تلقائياً، وعند الدخول ستجد السبورة والملفات والأزرار التفاعلية الخاصة بالمعلمة.'}
+                            </p>
+                          </div>
+
+                          {liveInfo.isAwaitingTeacherStart && (
+                            <div className="flex justify-center">
+                              <button
+                                type="button"
+                                disabled={isRefreshingLiveSessions}
+                                onClick={() => void refreshCourseLiveSessions(true)}
+                                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-black flex items-center gap-2 cursor-pointer transition-all shadow-md active:scale-98"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 text-amber-300 ${isRefreshingLiveSessions ? 'animate-spin' : ''}`} />
+                                <span>{isRefreshingLiveSessions ? 'جاري فحص حالة البث...' : 'فحص وتحديث حالة البث الآن 🔄'}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {countdown && !isEnded && !liveInfo.isAwaitingTeacherStart && (
+                            <div className="grid grid-cols-4 gap-2.5 max-w-md mx-auto" dir="ltr">
+                              <div className="p-3 rounded-2xl bg-white/10 border border-white/15">
+                                <div className="text-xl sm:text-2xl font-black text-amber-300">{countdown.days}</div>
+                                <div className="text-[11px] font-bold text-slate-300">يوم</div>
+                              </div>
+                              <div className="p-3 rounded-2xl bg-white/10 border border-white/15">
+                                <div className="text-xl sm:text-2xl font-black text-white">{countdown.hours}</div>
+                                <div className="text-[11px] font-bold text-slate-300">ساعة</div>
+                              </div>
+                              <div className="p-3 rounded-2xl bg-white/10 border border-white/15">
+                                <div className="text-xl sm:text-2xl font-black text-white">{countdown.mins}</div>
+                                <div className="text-[11px] font-bold text-slate-300">دقيقة</div>
+                              </div>
+                              <div className="p-3 rounded-2xl bg-white/10 border border-white/15">
+                                <div className="text-xl sm:text-2xl font-black text-rose-400">{countdown.secs}</div>
+                                <div className="text-[11px] font-bold text-slate-300">ثانية</div>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                            {!isEnded && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const perm = await requestDeviceNotificationPermission();
+                                  setNotifPermissionState(perm);
+                                  if (perm === 'granted') {
+                                    await showDeviceNotification({
+                                      title: 'تم تفعيل تنبيهات البث المباشر على هاتفك',
+                                      body: `ستصلك رسالة على الهاتف فور بدء محاضرة "${topVid.title}".`,
+                                      tag: `live_sched_${topVid.id}`,
+                                      url: `/course/${course.id}`,
+                                    });
+                                    setLiveStudioMsg('✅ تم تفعيل إشعارات الهاتف بنجاح! ستصلك رسالة فور بدء المحاضرة.');
+                                  } else if (perm === 'denied') {
+                                    setLiveStudioMsg('⚠️ الإشعارات محظورة من إعدادات المتصفح. افتح قفل المتصفح واختر السماح بالإشعارات.');
+                                  }
+                                }}
+                                className={`px-5 py-3 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition-all shadow-lg ${
+                                  notifPermissionState === 'granted'
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                    : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                                }`}
+                              >
+                                <Bell className="w-4 h-4" />
+                                <span>
+                                  {notifPermissionState === 'granted'
+                                    ? 'إشعارات الهاتف مفعّلة للمحاضرة ✅'
+                                    : 'تفعيل إشعار الهاتف فور بدء البث 🔔'}
+                                </span>
+                              </button>
+                            )}
+
+                            {isAdminOrTeacher && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isPreparingLiveStudio}
+                                  onClick={() => handleOpenInteractiveStudio(topVid, false)}
+                                  className="px-5 py-3 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition-all"
+                                >
+                                  <FolderOpen className="w-4 h-4 text-amber-300" />
+                                  <span>تجهيز السبورة والملفات قبل البث</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isPreparingLiveStudio}
+                                  onClick={() => handleOpenInteractiveStudio(topVid, true)}
+                                  className="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-xl shadow-rose-600/30 transition-all"
+                                >
+                                  <Radio className="w-4 h-4 animate-pulse" />
+                                  <span>
+                                    {isPreparingLiveStudio
+                                      ? 'جاري الفتح وإرسال الإشعارات...'
+                                      : 'بدء البث المباشر وإرسال إشعار لهواتف الطلاب الآن 🚀'}
+                                  </span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          {liveStudioMsg && (
+                            <div className="max-w-lg mx-auto p-3 rounded-2xl bg-white/10 border border-white/20 text-xs font-bold text-amber-200">
+                              {liveStudioMsg}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                /* Standard Recorded Video Player */
+                return (
+                  <div className="space-y-3 animate-fadeIn">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-2 text-xs font-black text-slate-700 dark:text-slate-200">
+                        <Video className="w-4 h-4 text-blue-600" />
+                        <span>{topVid.title}</span>
+                        {activeTopMedia.lessonTitle && (
+                          <span className="text-slate-400 font-bold">• {activeTopMedia.lessonTitle}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCloseTopMedia}
+                        className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>إغلاق الفيديو والعودة للكورس</span>
+                      </button>
+                    </div>
+                    <div className="w-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-black">
+                      <SecureVideoPlayer
+                        key={topVid.id || topVid.url || 'top-video'}
+                        video={{ ...topVid, courseId: course.id }}
+                        currentUser={currentUser}
+                        onEnded={() => handleMarkVideoCompleted(topVid.id)}
+                      />
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCloseTopMedia}
-                    className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>إغلاق الفيديو والعودة للكورس</span>
-                  </button>
-                </div>
-                <div className="w-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-black">
-                  <SecureVideoPlayer
-                    key={activeTopMedia.video.id || activeTopMedia.video.url || 'top-video'}
-                    video={{ ...activeTopMedia.video, courseId: course.id }}
-                    currentUser={currentUser}
-                    onEnded={() => handleMarkVideoCompleted(activeTopMedia.video.id)}
-                  />
-                </div>
-              </div>
+                );
+              })()
             ) : activeTopMedia?.type === 'pdf' ? (
               /* 2. TOP PDF VIEWER VIEW */
               <div className="rounded-[32px] border-2 border-rose-300/80 bg-white dark:bg-slate-900 p-5 sm:p-7 shadow-xl space-y-4 animate-fadeIn">
@@ -2139,8 +2985,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             ) : null}
           </div>
 
-          {/* Live courses use the Agora schedule only; recorded courses never show the live hub. */}
-          {isLiveCourse ? (
+          {/* LIVE COURSE SESSIONS STUDIO / SCHEDULE */}
+          {course.deliveryMode === 'live' && currentUser && (
             <LiveSessionsHub
               mode={isAdminOrTeacher ? 'teacher' : 'student'}
               currentUser={currentUser}
@@ -2149,8 +2995,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               onRequireAuth={onOpenAuth}
               compact
             />
-          ) : (
-          <>
+          )}
 
           {/* VIEW 1: INTEGRATED LESSONS VIEW */}
           {hasLessons && (
@@ -2230,28 +3075,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             </div>
 
                             <div className="space-y-0.5 flex-1 min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                  الدرس #{idx + 1}
-                                </span>
-
-                                {!isUnlocked ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-black flex items-center gap-1">
-                                    <Lock className="w-2.5 h-2.5 text-slate-600" />
-                                    <span>مقفل 🔒 (أكمل الدرس السابق)</span>
-                                  </span>
-                                ) : isCompleted ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black flex items-center gap-1 border border-emerald-200">
-                                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
-                                    <span>مكتمل بالكامل (100%) ✅</span>
-                                  </span>
-                                ) : (
-                                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-950 text-[10px] font-black flex items-center gap-1 border border-blue-200">
-                                    <Play className="w-2.5 h-2.5 fill-current text-blue-900" />
-                                    <span>متاح للدراسة</span>
-                                  </span>
-                                )}
-                              </div>
+                              <h4 className="font-black text-slate-900 text-xs sm:text-sm leading-snug">
+                                {lesson.title}
+                              </h4>
 
                               {lesson.description && (
                                 <p className="text-[11px] text-slate-500 font-medium line-clamp-1">
@@ -2312,23 +3138,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         {/* 2. IN-PLACE LESSON CONTENT (يفتح محتوى الدرس تحت اسم الدرس في نفس المكان مباشرة) */}
                         {isExpanded && isUnlocked && (
                           <div className="p-2 sm:p-2.5 bg-slate-50/60 space-y-2 animate-fadeIn border-t border-slate-100">
-                            {/* Jump to Active Top Player Button (if media is currently open) */}
-                            {activeTopMedia && (
-                              <div className="p-2.5 rounded-2xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
-                                <div className="flex items-center gap-2">
-                                  <Sparkles className="w-4 h-4 text-blue-900 shrink-0" />
-                                  <p className="text-xs text-blue-950 font-bold">
-                                    يوجد محتوى معروض حالياً في المشغل بالمنطقة العلوية 🎬
-                                  </p>
-                                </div>
-                                <button
-                                  onClick={() => topMediaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                                  className="px-3.5 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-black text-xs flex items-center justify-center gap-1 shrink-0 cursor-pointer shadow-xs"
-                                >
-                                  <span>الصعود للمشغل العلوي 🔼</span>
-                                </button>
-                              </div>
-                            )}
+
 
                             {/* Videos & Quizzes Section */}
                             <div className="space-y-1.5">
@@ -2398,70 +3208,125 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                             </div>
 
                                             <div className="space-y-0.5 min-w-0 flex-1">
-                                              <div className="flex items-center gap-1 flex-wrap">
-                                                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-blue-950/10 text-blue-950">
-                                                  فيديو {vidIdx + 1} من {lesson.videos.length}
-                                                </span>
-
-                                                {!isVidUnlocked ? (
-                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700 flex items-center gap-1">
-                                                    <Lock className="w-2.5 h-2.5" />
-                                                    <span>مقفل (أكمل الفيديو والكويز السابق أولاً)</span>
+                                                <div className="flex items-center gap-1 flex-wrap">
+                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-blue-950/10 text-blue-950">
+                                                    فيديو {vidIdx + 1} من {lesson.videos.length}
                                                   </span>
-                                                ) : isVidCompleted ? (
-                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                                                    <Check className="w-2.5 h-2.5 text-emerald-600" />
-                                                    <span>تمت المشاهدة ✅</span>
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-950 border border-blue-200">
-                                                    متاح للمشاهدة الآن
-                                                  </span>
-                                                )}
-                                              </div>
+                                                  {(() => {
+                                                    const rowLiveInfo = getVideoLiveInfo(vid);
+                                                    if (!rowLiveInfo.isAgora) return null;
+                                                    return (
+                                                      <>
+                                                        <span
+                                                          className={`text-[10px] font-black px-1.5 py-0.5 rounded-md border ${
+                                                            rowLiveInfo.effectiveStatus === 'live'
+                                                              ? 'bg-rose-100 text-rose-700 border-rose-200 animate-pulse'
+                                                              : rowLiveInfo.effectiveStatus === 'ended'
+                                                              ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                                              : rowLiveInfo.isAwaitingTeacherStart
+                                                              ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
+                                                              : 'bg-blue-100 text-blue-800 border-blue-200'
+                                                          }`}
+                                                        >
+                                                          {rowLiveInfo.effectiveStatus === 'live'
+                                                            ? '🔴 البث المباشر شغال الآن'
+                                                            : rowLiveInfo.effectiveStatus === 'ended'
+                                                            ? 'انتهى البث المباشر'
+                                                            : rowLiveInfo.isAwaitingTeacherStart
+                                                            ? '⏳ حان الموعد (في انتظار المعلمة)'
+                                                            : rowLiveInfo.scheduledAtIso && !Number.isNaN(rowLiveInfo.scheduledMs)
+                                                            ? `📅 موعد البث: ${new Date(rowLiveInfo.scheduledMs).toLocaleString('ar-EG', {
+                                                                month: 'short',
+                                                                day: 'numeric',
+                                                                hour: '2-digit',
+                                                                minute: '2-digit',
+                                                              })}`
+                                                            : '📅 بث مباشر مجدول'}
+                                                        </span>
+                                                      </>
+                                                    );
+                                                  })()}
 
-                                              <h5 className="font-black text-slate-900 text-xs sm:text-sm leading-tight truncate flex items-center gap-1.5 flex-wrap">
-                                                <span>{vid.title}</span>
-                                              </h5>
+                                                  {!isVidUnlocked ? (
+                                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700 flex items-center gap-1">
+                                                      <Lock className="w-2.5 h-2.5" />
+                                                      <span>مقفل (أكمل الفيديو والكويز السابق أولاً)</span>
+                                                    </span>
+                                                  ) : isVidCompleted ? (
+                                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                                                      <Check className="w-2.5 h-2.5 text-emerald-600" />
+                                                      <span>تمت المشاهدة ✅</span>
+                                                    </span>
+                                                  ) : (
+                                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-950 border border-blue-200">
+                                                      متاح للمشاهدة الآن
+                                                    </span>
+                                                  )}
+                                                </div>
 
-                                              <div className="flex items-center gap-2 text-[10px] text-slate-500">
-                                                <span className="flex items-center gap-1 shrink-0">
-                                                  <Clock className="w-3 h-3 text-slate-400" />
-                                                  <span>{vid.duration || '30 دقيقة'}</span>
-                                                </span>
-                                                {vid.description && <span className="truncate">• {vid.description}</span>}
+                                                <h5 className="font-black text-slate-900 text-xs sm:text-sm leading-tight truncate flex items-center gap-1.5 flex-wrap">
+                                                  <span>{vid.title}</span>
+                                                </h5>
+
+                                                <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                                                  <span className="flex items-center gap-1 shrink-0">
+                                                    <Clock className="w-3 h-3 text-slate-400" />
+                                                    <span>{vid.duration || '30 دقيقة'}</span>
+                                                  </span>
+                                                  {vid.description && <span className="truncate">• {vid.description}</span>}
+                                                </div>
                                               </div>
                                             </div>
-                                          </div>
 
-                                          {/* Video Action Button (تشغيل في المنطقة العلوية) */}
-                                          <div className="flex items-center gap-1.5 shrink-0">
-                                            {isVidUnlocked ? (
-                                              <>
-                                                <button
-                                                  onClick={() => handlePlayVideoInTopArea(vid, lesson)}
-                                                  className={`px-2.5 py-1.5 rounded-lg font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer shadow-xs shrink-0 whitespace-nowrap ${
-                                                    isTopPlaying
-                                                      ? 'bg-blue-950 text-white ring-2 ring-blue-700 shadow-md'
-                                                      : isDueVideo
-                                                      ? 'bg-blue-900 hover:bg-blue-950 text-white font-black ring-2 ring-blue-600 shadow-md shadow-blue-900/20'
-                                                      : 'bg-blue-900 hover:bg-blue-950 text-white shadow-md shadow-blue-900/20'
-                                                  }`}
-                                                >
-                                                  <Play className="w-3 h-3 fill-current shrink-0" />
-                                                  <span className="sm:hidden">
-                                                    {isTopPlaying ? 'يُعرض الآن 🎬' : isDueVideo ? 'تشغيل الآن' : 'تشغيل'}
-                                                  </span>
-                                                  <span className="hidden sm:inline">
-                                                    {isTopPlaying
-                                                      ? 'يُعرض الآن بالمشغل العلوي 🎬'
-                                                      : isDueVideo
-                                                      ? 'تشغيل الفيديو (عليه الدور)'
-                                                      : 'تشغيل في المنطقة العلوية'}
-                                                  </span>
-                                                </button>
-                                              </>
-                                            ) : (
+                                            {/* Video Action Button (تشغيل في المنطقة العلوية) */}
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              {isVidUnlocked ? (
+                                                (() => {
+                                                  const rowLive = getVideoLiveInfo(vid);
+                                                  const mobileLabel = isTopPlaying
+                                                    ? 'يُعرض الآن 🎬'
+                                                    : rowLive.isAgora
+                                                    ? rowLive.effectiveStatus === 'live'
+                                                      ? 'دخول البث 🔴'
+                                                      : rowLive.isAwaitingTeacherStart
+                                                      ? 'في انتظار المعلمة ⏳'
+                                                      : 'موعد البث 📅'
+                                                    : isDueVideo
+                                                    ? 'تشغيل الآن'
+                                                    : 'تشغيل';
+                                                  const desktopLabel = isTopPlaying
+                                                    ? 'يُعرض الآن بالمشغل العلوي 🎬'
+                                                    : rowLive.isAgora
+                                                    ? rowLive.effectiveStatus === 'live'
+                                                      ? 'دخول البث التفاعلي الآن 🔴'
+                                                      : isAdminOrTeacher
+                                                      ? 'فتح / بدء البث المباشر 🚀'
+                                                      : rowLive.isAwaitingTeacherStart
+                                                      ? 'موعد البث حان (في انتظار المعلمة) ⏳'
+                                                      : 'عرض موعد البث 📅'
+                                                    : isDueVideo
+                                                    ? 'تشغيل الفيديو (عليه الدور)'
+                                                    : 'تشغيل في المنطقة العلوية';
+                                                  return (
+                                                    <button
+                                                      onClick={() => handlePlayVideoInTopArea(vid, lesson)}
+                                                      className={`px-2.5 py-1.5 rounded-lg font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer shadow-xs shrink-0 whitespace-nowrap ${
+                                                        isTopPlaying
+                                                          ? 'bg-blue-950 text-white ring-2 ring-blue-700 shadow-md'
+                                                          : rowLive.isAgora && rowLive.effectiveStatus === 'live'
+                                                          ? 'bg-rose-600 hover:bg-rose-700 text-white font-black shadow-md shadow-rose-600/25'
+                                                          : isDueVideo
+                                                          ? 'bg-blue-900 hover:bg-blue-950 text-white font-black ring-2 ring-blue-600 shadow-md shadow-blue-900/20'
+                                                          : 'bg-blue-900 hover:bg-blue-950 text-white shadow-md shadow-blue-900/20'
+                                                      }`}
+                                                    >
+                                                      <Play className="w-3 h-3 fill-current shrink-0" />
+                                                      <span className="sm:hidden">{mobileLabel}</span>
+                                                      <span className="hidden sm:inline">{desktopLabel}</span>
+                                                    </button>
+                                                  );
+                                                })()
+                                              ) : (
                                               <button
                                                 onClick={() => {
                                                   setLockNotice(
@@ -2512,25 +3377,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 />
                                               </div>
 
-                                              {/* Resume Notice if student stopped mid-video */}
-                                              {vidProgress.currentTime > 5 && !isFinished && (
-                                                <div className="flex items-center justify-between text-[10px] text-blue-950 bg-blue-50/70 px-2.5 py-1.5 rounded-xl border border-blue-200/60 mt-0.5">
-                                                  <span className="flex items-center gap-1.5 font-bold">
-                                                    <span>⏱️</span>
-                                                    <span>سيعود الفيديو للعمل تلقائياً من حيث توقفت: <b>دقيقة {formatSecondsToTime(vidProgress.currentTime)}</b></span>
-                                                  </span>
-                                                  <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      clearVideoProgress(vid.id || vid.url, currentUser?.id);
-                                                    }}
-                                                    className="text-[10px] text-slate-500 hover:text-rose-600 font-bold transition-colors cursor-pointer underline shrink-0"
-                                                  >
-                                                    البدء من الأول 🔄
-                                                  </button>
-                                                </div>
-                                              )}
+
                                             </div>
                                           );
                                         })()}
@@ -3016,8 +3863,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               )}
             </div>
           )}
-          </>
-          )}
         </div>
       )}
 
@@ -3057,6 +3902,24 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               />
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Fullscreen Interactive Live Studio Room Overlay */}
+      {activeLiveStudioSession && currentUser && (
+        <div className="fixed inset-0 z-[9990] bg-slate-950 flex flex-col">
+          <LiveStudioRoom
+            key={`fullscreen_${activeLiveStudioSession.id}`}
+            session={activeLiveStudioSession}
+            currentUser={currentUser}
+            onBack={() => setActiveLiveStudioSession(null)}
+            onSessionUpdated={(updated) => {
+              setActiveLiveStudioSession(updated);
+              setCourseLiveSessions((prev) =>
+                prev.map((s) => (s.id === updated.id ? updated : s))
+              );
+            }}
+          />
         </div>
       )}
 

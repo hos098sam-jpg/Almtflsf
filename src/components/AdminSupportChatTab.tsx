@@ -18,6 +18,7 @@ import { compressImageFile } from '../utils/imageUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { isSupabaseConfigured, getSupabaseClient } from '../lib/supabase';
 import { loadStoreKeyFromSupabase, saveStoreKeyToSupabase } from '../lib/supabaseSync';
+import { ConfirmDialog } from './ConfirmDialog';
 
 export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminName }) => {
   const [tickets, setTickets] = useState<SupportChatTicket[]>([]);
@@ -27,13 +28,18 @@ export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminNam
   const [attachedImage, setAttachedImage] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [pendingDeleteTicketId, setPendingDeleteTicketId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const fetchTickets = async () => {
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/support-chat/tickets', { headers });
+      const res = await fetch('/api/support-chat/tickets', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.tickets)) {
@@ -144,6 +150,7 @@ export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminNam
           text: textToSend,
           imageUrl: imgToSend || undefined,
         }),
+        signal: AbortSignal.timeout(12000),
       });
 
       const data = await res.json();
@@ -176,23 +183,43 @@ export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminNam
         setTickets(nextList);
         syncListToCloud(nextList);
       }
-    } catch {} finally {
+    } catch {
+      setChatError('تعذر إرسال الرد حالياً، يرجى التحقق من الاتصال.');
+    } finally {
       setIsSending(false);
     }
   };
 
-  const handleDeleteTicket = async (ticketId: string) => {
-    if (!window.confirm('هل تريد حذف هذه المحادثة نهائياً؟')) return;
+  const handleDeleteTicket = (ticketId: string) => {
+    setPendingDeleteTicketId(ticketId);
+  };
+
+  const confirmDeleteTicket = async () => {
+    const ticketId = pendingDeleteTicketId;
+    if (!ticketId) return;
+    setPendingDeleteTicketId(null);
+    setChatError(null);
     try {
       const delHeaders = await getClientAuthHeaders();
-      await fetch(`/api/support-chat/ticket/${encodeURIComponent(ticketId)}`, { method: 'DELETE', headers: delHeaders });
+      const res = await fetch(`/api/support-chat/ticket/${encodeURIComponent(ticketId)}`, {
+        method: 'DELETE',
+        headers: delHeaders,
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        setChatError(errData?.error || 'تعذر حذف المحادثة من السيرفر.');
+        return;
+      }
       const nextList = tickets.filter((t) => t.id !== ticketId);
       setTickets(nextList);
       syncListToCloud(nextList);
       if (selectedTicketId === ticketId) {
         setSelectedTicketId(nextList[0]?.id || null);
       }
-    } catch {}
+    } catch {
+      setChatError('حدث خطأ في الاتصال أثناء حذف المحادثة.');
+    }
   };
 
   const filteredTickets = tickets.filter(
@@ -446,6 +473,20 @@ export const AdminSupportChatTab: React.FC<{ adminName?: string }> = ({ adminNam
           )}
         </div>
       </div>
+      {chatError && (
+        <div className="px-4 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-between">
+          <span>{chatError}</span>
+          <button type="button" onClick={() => setChatError(null)} className="text-rose-500 hover:underline font-black">إغلاق</button>
+        </div>
+      )}
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteTicketId)}
+        title="حذف المحادثة"
+        message="هل تريد حذف هذه المحادثة نهائياً؟"
+        confirmLabel="حذف نهائياً"
+        onConfirm={confirmDeleteTicket}
+        onCancel={() => setPendingDeleteTicketId(null)}
+      />
     </div>
   );
 };

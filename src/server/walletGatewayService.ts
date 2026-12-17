@@ -32,7 +32,7 @@ function getOrCreateSmsGatewaySecret(): string {
 
 export const WALLET_CONFIG = {
   // Official Vodafone Cash Receiving Number
-  receivingWalletNumber: process.env.VODAFONE_CASH_NUMBER || "01040672314",
+  receivingWalletNumber: process.env.VODAFONE_CASH_NUMBER || "01030102744",
   receivingWalletName: "فودافون كاش - منصة المتفلسفة التعليمية",
   webhookSecret: getOrCreateSmsGatewaySecret(),
   autoApproveOnSmsMatch: true,
@@ -558,17 +558,23 @@ export async function processIncomingSmsWebhook(payload: HandleSmsWebhookParams)
     ordersStore.set(matchedOrder.id, matchedOrder);
     saveOrdersToDisk();
 
-    // Unlock course for student
-    await unlockCourseForStudent({
-      studentId: matchedOrder.studentId,
-      studentName: matchedOrder.studentName,
-      studentPhone: matchedOrder.studentPhone,
-      courseId: matchedOrder.courseId,
-      courseTitle: matchedOrder.courseTitle,
-      amount,
-      paymentMethod: "vodafone_cash_sms_automated",
-      invoiceId: transactionId,
-    });
+    // Unlock course(s) for student
+    const idsToUnlock =
+      Array.isArray(matchedOrder.bundleCourseIds) && matchedOrder.bundleCourseIds.length > 0
+        ? matchedOrder.bundleCourseIds
+        : [matchedOrder.courseId];
+    for (const cid of idsToUnlock) {
+      await unlockCourseForStudent({
+        studentId: matchedOrder.studentId,
+        studentName: matchedOrder.studentName,
+        studentPhone: matchedOrder.studentPhone,
+        courseId: cid,
+        courseTitle: matchedOrder.courseTitle,
+        amount,
+        paymentMethod: "vodafone_cash_sms_automated",
+        invoiceId: transactionId,
+      });
+    }
 
     console.log(`[SMS Gateway] 🎉 Course ${matchedOrder.courseId} activated for student ${matchedOrder.studentName}`);
 
@@ -577,9 +583,13 @@ export async function processIncomingSmsWebhook(payload: HandleSmsWebhookParams)
       success: true,
       activated: true,
       orderId: matchedOrder.id,
+      studentId: matchedOrder.studentId,
+      studentName: matchedOrder.studentName,
+      studentPhone: matchedOrder.studentPhone,
+      courseId: matchedOrder.courseId,
+      bundleCourseIds: idsToUnlock,
       transactionId,
       amount,
-      studentName: matchedOrder.studentName,
       courseTitle: matchedOrder.courseTitle,
       message: "تمت مطابقة الرسالة وتفعيل الكورس للطالب فوراً بنجاح! 🚀",
     };

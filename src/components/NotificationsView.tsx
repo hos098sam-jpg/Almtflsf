@@ -30,6 +30,7 @@ import {
   playNotificationSound,
   requestDeviceNotificationPermission,
 } from '../utils/notifications';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface NotificationsViewProps {
   currentUser: User | null;
@@ -58,6 +59,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   });
   const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | 'unsupported'>('default');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
   // Sync notifications with real-time cloud and local storage events
   useEffect(() => {
@@ -124,33 +126,43 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   };
 
   const handleDeleteItem = (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا الإشعار؟')) {
-      if (currentUser?.role === 'admin') {
-        deleteNotification(id);
-      } else {
-        const updated = notifications.map((n) => n.id === id
-          ? { ...n, dismissedByUserIds: Array.from(new Set([...(n.dismissedByUserIds || []), ...Array.from(myUserIds)])) }
-          : n);
-        setNotifications(updated);
-        saveNotifications(updated);
-      }
-    }
+    setConfirmState({
+      message: 'هل أنت متأكد من حذف هذا الإشعار؟',
+      onConfirm: () => {
+        if (currentUser?.role === 'admin') {
+          deleteNotification(id);
+        } else {
+          const updated = notifications.map((n) => n.id === id
+            ? { ...n, dismissedByUserIds: Array.from(new Set([...(n.dismissedByUserIds || []), ...Array.from(myUserIds)])) }
+            : n);
+          setNotifications(updated);
+          saveNotifications(updated);
+        }
+        setConfirmState(null);
+      },
+    });
   };
 
   const handleClearAll = () => {
-    if (window.confirm(currentUser?.role === 'admin' ? 'هل أنت متأكد من مسح جميع الإشعارات من السحابة؟' : 'هل تريد إخفاء سجل الإشعارات من حسابك فقط؟')) {
-      if (currentUser?.role === 'admin') {
-        clearAllNotifications();
-        setNotifications([]);
-      } else {
-        const updated = notifications.map((n) => ({
-          ...n,
-          dismissedByUserIds: Array.from(new Set([...(n.dismissedByUserIds || []), ...Array.from(myUserIds)])),
-        }));
-        setNotifications(updated);
-        saveNotifications(updated);
-      }
-    }
+    setConfirmState({
+      message: currentUser?.role === 'admin'
+        ? 'هل أنت متأكد من مسح جميع الإشعارات من السحابة؟'
+        : 'هل تريد إخفاء سجل الإشعارات من حسابك فقط؟',
+      onConfirm: () => {
+        if (currentUser?.role === 'admin') {
+          clearAllNotifications();
+          setNotifications([]);
+        } else {
+          const updated = notifications.map((n) => ({
+            ...n,
+            dismissedByUserIds: Array.from(new Set([...(n.dismissedByUserIds || []), ...Array.from(myUserIds)])),
+          }));
+          setNotifications(updated);
+          saveNotifications(updated);
+        }
+        setConfirmState(null);
+      },
+    });
   };
 
   const handleToggleSound = () => {
@@ -630,6 +642,14 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
           منصة المتفلسفة  التعليمية • إشراف عام: {platformSettings?.supervisorName || 'إدارة المنصة'}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={Boolean(confirmState)}
+        title="تأكيد الحذف"
+        message={confirmState?.message || ''}
+        confirmLabel="حذف"
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 };

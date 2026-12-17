@@ -79,7 +79,15 @@ import {
   clearRuntimeMuxAccount,
   createMuxSigningKey,
   resolveAssetIdFromPlaybackId,
+  exportMuxRuntimeConfig,
+  hydrateMuxRuntimeConfig,
 } from "./muxService";
+import {
+  uploadLocalVideoToDood,
+  isDoodConfigured,
+  getDoodConfig,
+  updateDoodConfig,
+} from "./doodstreamService";
 import {
   getSafeAgoraClientConfig,
   switchAgoraAccount,
@@ -91,6 +99,13 @@ import {
   handleLiveRoomWsUpgrade,
   loadAllLiveSessions,
 } from "./liveStudioRoutes";
+import {
+  isPlaceholderPersonName,
+  assembleFourPartName,
+  resolvePreferredPersonName,
+  extractRegistrationProfileFields,
+  formatStudentDisplayName,
+} from "../utils/nameUtils";
 
 // ============================================================================
 // 0. SERVER-SIDE PERSISTENCE FILE PATHS & CACHES (Declared at top level)
@@ -101,6 +116,7 @@ export const EXAMS_FILE = path.join(DATA_DIR, "exams.json");
 export const SUBMISSIONS_FILE = path.join(DATA_DIR, "submissions.json");
 export const USERS_FILE = path.join(DATA_DIR, "users.json");
 export const DELETED_IDS_FILE = path.join(DATA_DIR, "deleted_ids.json");
+export const NOTIFICATIONS_FILE = path.join(DATA_DIR, "notifications.json");
 
 export function ensureDataDir() {
   try {
@@ -216,6 +232,7 @@ let cachedDiskCourses: any[] | null = null;
 let cachedDiskExams: any[] | null = null;
 let cachedDiskSubmissions: any[] | null = null;
 let cachedDiskSettings: any | null = null;
+let cachedDiskNotifications: any[] | null = null;
 const compressedImageCache = new Map<string, string>();
 
 // ============================================================================
@@ -261,13 +278,32 @@ function readRuntimeSupabaseConfig(): { url: string; anonKey: string } {
 export function getSupabaseServerConfig(): { url: string; anonKey: string; serviceRoleKey: string; key: string } {
   const runtime = readRuntimeSupabaseConfig();
   const url = normalizeSupabaseServerUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || runtime.url || "");
-  const anonKey = normalizeSupabaseServerKey(process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || runtime.anonKey || "");
-  const serviceRoleKey = normalizeSupabaseServerKey(process.env.SUPABASE_SERVICE_ROLE_KEY || "");
+  const anonKey = normalizeSupabaseServerKey(
+    process.env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      runtime.anonKey ||
+      ""
+  );
+  const serviceRoleKey = normalizeSupabaseServerKey(
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || ""
+  );
   return {
     url,
     anonKey,
     serviceRoleKey,
     key: serviceRoleKey || anonKey,
+  };
+}
+
+export function buildSupabaseRestHeaders(key: string, extra: Record<string, string> = {}): Record<string, string> {
+  const cleanKey = String(key || "").trim();
+  const isOpaqueSbKey = /^sb_(secret|publishable)_/i.test(cleanKey);
+  return {
+    apikey: cleanKey,
+    ...(isOpaqueSbKey ? {} : { Authorization: `Bearer ${cleanKey}` }),
+    ...extra,
   };
 }
 
@@ -304,12 +340,10 @@ function hasClaimedAdminCredentials(): boolean {
   return false;
 }
 
-export async function syncToCloudRest(docName: string, data: any, bearerToken?: string): Promise<boolean> {
+export async function syncToCloudRest(docName: string, data: any): Promise<boolean> {
   try {
-    const { url, anonKey, serviceRoleKey, key } = getSupabaseServerConfig();
-    const apiKeyHeader = anonKey || key;
-    const authJwt = serviceRoleKey || bearerToken || key;
-    if (!url || !apiKeyHeader || !authJwt) return false;
+    const { url, key } = getSupabaseServerConfig();
+    if (!url || !key) return false;
 
     const payload =
       docName === "users" && Array.isArray(data)
@@ -323,224 +357,208 @@ export async function syncToCloudRest(docName: string, data: any, bearerToken?: 
 
     const res = await fetch(`${url}/rest/v1/platform_store?on_conflict=key`, {
       method: "POST",
-      headers: {
-        apikey: apiKeyHeader,
-        Authorization: `Bearer ${authJwt}`,
+      headers: buildSupabaseRestHeaders(key, {
         "Content-Type": "application/json",
         Prefer: "resolution=merge-duplicates",
-      },
+      }),
       body: JSON.stringify({
         key: docName,
         data: payload,
         updated_at: new Date().toISOString(),
       }),
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) {
-      console.warn(`[syncToCloudRest] ${docName} failed (${res.status})`);
-    }
     return res.ok;
   } catch {
     return false;
   }
 }
 
-export async function syncCoursesToSupabaseTables(
-  coursesList: any[],
-  deletedIds: string[] = [],
-  bearerToken?: string
-): Promise<{ ok: boolean; error?: string }> {
+function splitCourseForSupabaseServer(course: any): { catalog: any; mediaPayload: { videos: Record<string, any>; pdfs: Record<string, any>; questionKeys: Record<string, any> } } {
+  const mediaPayload: { videos: Record<string, any>; pdfs: Record<string, any>; questionKeys: Record<string, any> } = {
+    videos: {},
+    pdfs: {},
+    questionKeys: {},
+  };
+
+  const sanitizeQuestions = (questions: any[] = []) =>
+    (questions || []).map((q: any) => {
+      if (q?.id) {
+        mediaPayload.questionKeys[q.id] = {
+          ...(typeof q.correctOptionIndex === "number" ? { correctOptionIndex: q.correctOptionIndex } : {}),
+          ...(q.modelAnswer ? { modelAnswer: q.modelAnswer } : {}),
+          ...(q.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage } : {}),
+        };
+      }
+      return {
+        ...q,
+        correctOptionIndex: undefined,
+        modelAnswer: "",
+        modelAnswerImage: undefined,
+      };
+    });
+
+  const sanitizeExam = (ex: any) => ({
+    ...ex,
+    questions: sanitizeQuestions(ex?.questions),
+  });
+
+  const catalogLessons = (course?.lessons || []).map((lesson: any) => ({
+    ...lesson,
+    videos: (lesson?.videos || []).map((v: any) => {
+      const candidateUrl = String(v?.originalUrl || v?.url || "").trim();
+      const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+      const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || undefined;
+      const effectiveSourceType = muxPlaybackId ? "mux" : v?.sourceType;
+      if (v?.id) {
+        mediaPayload.videos[v.id] = {
+          ...(v.url ? { url: v.url } : {}),
+          ...(v.originalUrl ? { originalUrl: v.originalUrl } : {}),
+          ...(v.vcdnHlsUrl ? { vcdnHlsUrl: v.vcdnHlsUrl } : {}),
+          ...(v.vcdnEmbedUrl ? { vcdnEmbedUrl: v.vcdnEmbedUrl } : {}),
+          ...(v.vcdnVideoId ? { vcdnVideoId: v.vcdnVideoId } : {}),
+          ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+          ...(muxPlaybackId ? { muxPlaybackId } : {}),
+          ...(v.muxAssetId ? { muxAssetId: v.muxAssetId } : {}),
+        };
+      }
+      return {
+        ...v,
+        ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
+        ...(muxPlaybackId ? { muxPlaybackId } : {}),
+        url: "",
+        originalUrl: undefined,
+        vcdnHlsUrl: undefined,
+        vcdnEmbedUrl: undefined,
+        vcdnVideoId: undefined,
+        ...(v?.quiz ? { quiz: sanitizeExam(v.quiz) } : {}),
+      };
+    }),
+    pdfs: (lesson?.pdfs || []).map((p: any) => {
+      if (p?.id) {
+        mediaPayload.pdfs[p.id] = {
+          ...(p.fileUrl ? { fileUrl: p.fileUrl } : {}),
+        };
+      }
+      return {
+        ...p,
+        fileUrl: "",
+      };
+    }),
+    exams: (lesson?.exams || []).map(sanitizeExam),
+  }));
+
+  const { accessCode: _ac, ...restCourse } = course || {};
+  return {
+    catalog: {
+      ...restCourse,
+      lessons: catalogLessons,
+      exams: (course?.exams || []).map(sanitizeExam),
+    },
+    mediaPayload,
+  };
+}
+
+async function syncCoursesToSupabaseTables(courses: any[], deletedCourseIds: string[] = [], callerBearerToken?: string): Promise<boolean> {
   try {
     const { url, anonKey, serviceRoleKey, key } = getSupabaseServerConfig();
-    const apiKeyHeader = anonKey || key;
-    const authJwt = serviceRoleKey || bearerToken || key;
-    if (!url || !apiKeyHeader || !authJwt) {
-      return { ok: true };
-    }
+    if (!url || !key) return false;
+    const isCallerSupabaseJwt = Boolean(callerBearerToken && !callerBearerToken.startsWith("mtaf_v1."));
+    const effectiveHeaders = serviceRoleKey
+      ? buildSupabaseRestHeaders(serviceRoleKey)
+      : isCallerSupabaseJwt
+      ? {
+          apikey: anonKey || key,
+          Authorization: `Bearer ${callerBearerToken}`,
+        }
+      : buildSupabaseRestHeaders(key);
 
-    const headers = {
-      apikey: apiKeyHeader,
-      Authorization: `Bearer ${authJwt}`,
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates",
-    };
+    const nowIso = new Date().toISOString();
+    const activeIds = new Set<string>();
+    const catalogRows: any[] = [];
+    const mediaRows: any[] = [];
 
-    if (Array.isArray(deletedIds) && deletedIds.length > 0) {
-      for (const delId of deletedIds) {
-        if (!delId) continue;
-        await fetch(`${url}/rest/v1/courses?id=eq.${encodeURIComponent(String(delId))}`, {
-          method: "DELETE",
-          headers,
-          signal: AbortSignal.timeout(4000),
-        }).catch(() => null);
-        await fetch(`${url}/rest/v1/protected_course_media?course_id=eq.${encodeURIComponent(String(delId))}`, {
-          method: "DELETE",
-          headers,
-          signal: AbortSignal.timeout(4000),
-        }).catch(() => null);
-      }
-    }
-
-    const validCourses = (Array.isArray(coursesList) ? coursesList : []).filter((c) => c && c.id);
-    if (validCourses.length === 0) return { ok: true };
-
-    const existingMediaMap = new Map<string, any>();
-    try {
-      const mRes = await fetch(`${url}/rest/v1/protected_course_media?select=course_id,media_payload`, {
-        headers: { apikey: apiKeyHeader, Authorization: `Bearer ${authJwt}` },
-        signal: AbortSignal.timeout(3500),
+    for (const c of courses || []) {
+      if (!c?.id || deletedCourseIds.includes(c.id)) continue;
+      activeIds.add(String(c.id));
+      const { catalog, mediaPayload } = splitCourseForSupabaseServer(c);
+      catalogRows.push({
+        id: String(c.id),
+        catalog_data: catalog,
+        updated_at: nowIso,
       });
-      if (mRes.ok) {
-        const rows = await mRes.json();
-        if (Array.isArray(rows)) {
-          rows.forEach((r: any) => {
-            if (r?.course_id && r?.media_payload) existingMediaMap.set(String(r.course_id), r.media_payload);
-          });
+      mediaRows.push({
+        course_id: String(c.id),
+        media_payload: mediaPayload,
+        updated_at: nowIso,
+      });
+    }
+
+    if (catalogRows.length > 0) {
+      const catRes = await fetch(`${url}/rest/v1/courses?on_conflict=id`, {
+        method: "POST",
+        headers: {
+          ...effectiveHeaders,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates",
+        },
+        body: JSON.stringify(catalogRows),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!catRes.ok) return false;
+
+      const mediaRes = await fetch(`${url}/rest/v1/protected_course_media?on_conflict=course_id`, {
+        method: "POST",
+        headers: {
+          ...effectiveHeaders,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates",
+        },
+        body: JSON.stringify(mediaRows),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!mediaRes.ok) return false;
+    }
+
+    try {
+      const existingRes = await fetch(`${url}/rest/v1/courses?select=id`, {
+        headers: effectiveHeaders,
+        signal: AbortSignal.timeout(4000),
+      });
+      if (existingRes.ok) {
+        const existingRows = await existingRes.json();
+        if (Array.isArray(existingRows)) {
+          const toDelete = existingRows
+            .map((r: any) => r?.id)
+            .filter((id: string) => id && (deletedCourseIds.includes(id) || !activeIds.has(id)));
+          if (toDelete.length > 0) {
+            const inList = toDelete.map((v: string) => `"${String(v).replace(/"/g, "")}"`).join(",");
+            await fetch(`${url}/rest/v1/courses?id=in.(${encodeURIComponent(inList)})`, {
+              method: "DELETE",
+              headers: effectiveHeaders,
+              signal: AbortSignal.timeout(4000),
+            }).catch(() => {});
+          }
         }
       }
     } catch {}
 
-    const nowIso = new Date().toISOString();
-    const catalogRows: any[] = [];
-    const mediaRows: any[] = [];
-
-    for (const course of validCourses) {
-      const prevMedia = existingMediaMap.get(String(course.id)) || { videos: {}, pdfs: {}, questionKeys: {} };
-      const nextMedia: any = {
-        videos: { ...(prevMedia.videos || {}) },
-        pdfs: { ...(prevMedia.pdfs || {}) },
-        questionKeys: { ...(prevMedia.questionKeys || {}) },
-      };
-
-      const sanitizeExam = (exam: any) => {
-        if (!exam) return exam;
-        return {
-          ...exam,
-          questions: (exam.questions || []).map((q: any) => {
-            if (!q?.id) return q;
-            const prevKey = nextMedia.questionKeys[q.id] || {};
-            if (typeof q.correctOptionIndex === "number" || q.modelAnswer || q.modelAnswerImage) {
-              nextMedia.questionKeys[q.id] = {
-                ...(typeof q.correctOptionIndex === "number"
-                  ? { correctOptionIndex: q.correctOptionIndex }
-                  : typeof prevKey.correctOptionIndex === "number"
-                  ? { correctOptionIndex: prevKey.correctOptionIndex }
-                  : {}),
-                ...(q.modelAnswer || prevKey.modelAnswer ? { modelAnswer: q.modelAnswer || prevKey.modelAnswer } : {}),
-                ...(q.modelAnswerImage || prevKey.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage || prevKey.modelAnswerImage } : {}),
-              };
-            }
-            return { ...q, correctOptionIndex: undefined, modelAnswer: undefined, modelAnswerImage: undefined };
-          }),
-        };
-      };
-
-      const cleanLessons = (course.lessons || []).map((l: any) => ({
-        ...l,
-        videos: (l.videos || []).map((v: any) => {
-          const prevVid = v?.id ? (nextMedia.videos[v.id] || {}) : {};
-          const muxPlaybackId = v.muxPlaybackId || prevVid.muxPlaybackId || "";
-          const effectiveSourceType =
-            v.sourceType && v.sourceType !== "url"
-              ? v.sourceType
-              : muxPlaybackId
-              ? "mux"
-              : prevVid.sourceType || v.sourceType;
-          const fallbackMux = muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : "";
-          if (v?.id) {
-            nextMedia.videos[v.id] = {
-              id: v.id,
-              title: v.title || prevVid.title || "",
-              url: v.url || prevVid.url || fallbackMux || "",
-              ...(v.originalUrl || prevVid.originalUrl ? { originalUrl: v.originalUrl || prevVid.originalUrl } : {}),
-              ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-              ...(muxPlaybackId ? { muxPlaybackId } : {}),
-              ...(v.muxAssetId || prevVid.muxAssetId ? { muxAssetId: v.muxAssetId || prevVid.muxAssetId } : {}),
-              ...(v.vcdnHlsUrl || prevVid.vcdnHlsUrl ? { vcdnHlsUrl: v.vcdnHlsUrl || prevVid.vcdnHlsUrl } : {}),
-              ...(v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl ? { vcdnEmbedUrl: v.vcdnEmbedUrl || prevVid.vcdnEmbedUrl } : {}),
-              ...(v.vcdnVideoId || prevVid.vcdnVideoId ? { vcdnVideoId: v.vcdnVideoId || prevVid.vcdnVideoId } : {}),
-            };
-          }
-          return {
-            ...v,
-            ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-            ...(muxPlaybackId ? { muxPlaybackId } : {}),
-            url: "",
-            originalUrl: undefined,
-            vcdnHlsUrl: undefined,
-            vcdnEmbedUrl: undefined,
-            vcdnVideoId: undefined,
-            ...(v.quiz ? { quiz: sanitizeExam(v.quiz) } : {}),
-          };
-        }),
-        pdfs: (l.pdfs || []).map((p: any) => {
-          if (p?.id) {
-            const prevPdf = nextMedia.pdfs[p.id] || {};
-            nextMedia.pdfs[p.id] = {
-              ...(p.fileUrl || prevPdf.fileUrl ? { fileUrl: p.fileUrl || prevPdf.fileUrl } : {}),
-            };
-          }
-          return { ...p, fileUrl: "" };
-        }),
-        exams: (l.exams || []).map(sanitizeExam),
-      }));
-
-      catalogRows.push({
-        id: String(course.id),
-        catalog_data: {
-          ...course,
-          accessCode: undefined,
-          lessons: cleanLessons,
-          exams: (course.exams || []).map(sanitizeExam),
-        },
-        updated_at: nowIso,
-      });
-      mediaRows.push({
-        course_id: String(course.id),
-        media_payload: nextMedia,
-        updated_at: nowIso,
-      });
-    }
-
-    const catRes = await fetch(`${url}/rest/v1/courses?on_conflict=id`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(catalogRows),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!catRes.ok) {
-      const errText = await catRes.text().catch(() => "");
-      return { ok: false, error: errText || `HTTP ${catRes.status}` };
-    }
-
-    const mediaRes = await fetch(`${url}/rest/v1/protected_course_media?on_conflict=course_id`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(mediaRows),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!mediaRes.ok) {
-      const errText = await mediaRes.text().catch(() => "");
-      return { ok: false, error: errText || `HTTP ${mediaRes.status}` };
-    }
-
-    return { ok: true };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || "Supabase sync failed" };
+    return true;
+  } catch {
+    return false;
   }
 }
 
-export async function upsertCloudPlatformUsers(usersList: any[], bearerToken?: string): Promise<boolean> {
+export async function upsertCloudPlatformUsers(usersList: any[]): Promise<boolean> {
   try {
-    const { url, anonKey, serviceRoleKey, key } = getSupabaseServerConfig();
-    const apiKeyHeader = anonKey || key;
-    const authJwt = serviceRoleKey || bearerToken || key;
-    if (!url || !apiKeyHeader || !authJwt || !Array.isArray(usersList) || usersList.length === 0) return false;
+    const { url, key } = getSupabaseServerConfig();
+    if (!url || !key || !Array.isArray(usersList) || usersList.length === 0) return false;
 
-    const existingById = new Map<string, any>();
-    const existingByEmail = new Map<string, any>();
+    let existingById = new Map<string, any>();
+    let existingByEmail = new Map<string, any>();
+    let existingByPhone = new Map<string, any>();
     try {
-      let existingQuery = `${url}/rest/v1/platform_users?select=id,auth_uid,email,role,status,wallet_balance`;
+      let existingQuery = `${url}/rest/v1/platform_users?select=id,auth_uid,email,phone,name,role,status,wallet_balance,profile_data`;
       if (usersList.length <= 25) {
         const ids = usersList
           .map((u) => String(u?.id || "").trim())
@@ -548,16 +566,27 @@ export async function upsertCloudPlatformUsers(usersList: any[], bearerToken?: s
         const emails = usersList
           .map((u) => String(u?.email || "").trim().toLowerCase())
           .filter((em) => em && !/[(),\\"]/.test(em));
+        const phones = usersList
+          .map((u) => String(u?.phone || "").replace(/\D/g, ""))
+          .filter((p) => p.length >= 9 && !/[(),\\"]/.test(p));
         const orParts: string[] = [];
         if (ids.length > 0) orParts.push(`id.in.(${ids.map((v) => `"${v}"`).join(",")})`);
         if (emails.length > 0) orParts.push(`email.in.(${emails.map((v) => `"${v}"`).join(",")})`);
+        if (phones.length > 0) {
+          for (const p of phones) {
+            orParts.push(`phone.eq."${p}"`);
+            orParts.push(`phone.eq."2${p}"`);
+            if (p.startsWith("0")) orParts.push(`phone.eq."${p.slice(1)}"`);
+            else orParts.push(`phone.eq."0${p}"`);
+          }
+        }
         if (orParts.length > 0) {
           existingQuery += `&or=(${encodeURIComponent(orParts.join(","))})`;
         }
       }
       const existingRes = await fetch(existingQuery, {
-        headers: { apikey: apiKeyHeader, Authorization: `Bearer ${authJwt}` },
-        signal: AbortSignal.timeout(3000),
+        headers: buildSupabaseRestHeaders(key),
+        signal: AbortSignal.timeout(3500),
       });
       if (existingRes.ok) {
         const rows = await existingRes.json();
@@ -565,99 +594,77 @@ export async function upsertCloudPlatformUsers(usersList: any[], bearerToken?: s
           for (const r of rows) {
             if (r?.id) existingById.set(String(r.id), r);
             if (r?.email) existingByEmail.set(String(r.email).trim().toLowerCase(), r);
+            if (r?.phone) {
+              const cp = String(r.phone).replace(/\D/g, "");
+              if (cp) existingByPhone.set(cp, r);
+            }
           }
         }
       }
     } catch {}
 
     const nowIso = new Date().toISOString();
-    const payloadById = new Map<string, any>();
-    const seenEmails = new Map<string, string>();
-    for (const u of usersList) {
-      if (!u || !u.id) continue;
-      let cleanEmail: string | null = String(u.email || "").trim().toLowerCase() || null;
-      const existing = existingById.get(String(u.id)) || (cleanEmail ? existingByEmail.get(cleanEmail) : null);
-      const enrolled = Array.from(
-        new Set(Array.isArray(u.enrolledCourseIds) ? u.enrolledCourseIds.filter(Boolean) : [])
-      );
-      const profileCopy: any = { ...u, _enrolledSynced: true, enrolledCourseIds: enrolled };
-      delete profileCopy.password;
-      const rawRole = String(u.role || existing?.role || "student");
-      const dbRole = ["student", "teacher", "admin", "assistant", "parent"].includes(rawRole) ? rawRole : "student";
-      const rawStatus = String(u.status || existing?.status || "active");
-      const dbStatus = rawStatus === "pending" ? "pending" : rawStatus === "rejected" ? "rejected" : "active";
-      const rowId = String(existing?.id || u.id);
-      if (cleanEmail) {
-        const dbOwner = existingByEmail.get(cleanEmail);
-        const batchOwner = seenEmails.get(cleanEmail);
-        if ((dbOwner && String(dbOwner.id) !== rowId) || (batchOwner && batchOwner !== rowId)) {
-          cleanEmail = null;
-        } else {
-          seenEmails.set(cleanEmail, rowId);
-        }
-      }
-      payloadById.set(rowId, {
-        id: rowId,
-        ...(existing?.auth_uid ? { auth_uid: existing.auth_uid } : {}),
-        email: cleanEmail,
-        phone: String(u.phone || "").trim() || null,
-        name: String(u.name || ""),
-        role: dbRole,
-        status: dbStatus,
-        wallet_balance: Number(u.walletBalance ?? existing?.wallet_balance ?? 0) || 0,
-        enrolled_course_ids: enrolled,
-        profile_data: { ...profileCopy, id: rowId },
-        updated_at: nowIso,
-      });
-    }
+    const payloadRows = usersList
+      .filter((u) => u && u.id)
+      .map((u) => {
+        const cleanEmail = String(u.email || "").trim().toLowerCase() || null;
+        const cleanPhoneDigits = String(u.phone || "").replace(/\D/g, "");
+        const existing = existingById.get(String(u.id)) || 
+          (cleanEmail ? existingByEmail.get(cleanEmail) : null) ||
+          (cleanPhoneDigits ? existingByPhone.get(cleanPhoneDigits) : null);
 
-    const payloadRows = Array.from(payloadById.values());
+        const enrolled = Array.from(
+          new Set([
+            ...(Array.isArray(u.enrolledCourseIds) ? u.enrolledCourseIds.filter(Boolean) : []),
+            ...(Array.isArray(existing?.enrolled_course_ids) ? existing.enrolled_course_ids.filter(Boolean) : []),
+          ])
+        );
+
+        // Name resolution: NEVER let a placeholder overwrite a real name!
+        const existingProfile = existing?.profile_data && typeof existing.profile_data === "object" ? existing.profile_data : {};
+        const resolvedName = resolvePreferredPersonName(u, existingProfile, existing?.name, u.name) || String(u.name || existing?.name || "");
+
+        const profileCopy: any = { 
+          ...existingProfile,
+          ...u, 
+          name: resolvedName,
+          _enrolledSynced: true, 
+          enrolledCourseIds: enrolled 
+        };
+        delete profileCopy.password;
+
+        const rawRole = String(u.role || existing?.role || "student");
+        const dbRole = ["student", "teacher", "admin", "assistant", "parent"].includes(rawRole) ? rawRole : "student";
+        const rawStatus = String(u.status || existing?.status || "active");
+        const dbStatus = rawStatus === "pending" ? "pending" : rawStatus === "rejected" ? "rejected" : "active";
+        const rowId = String(existing?.id || u.id);
+
+        return {
+          id: rowId,
+          ...(existing?.auth_uid || u.auth_uid ? { auth_uid: existing?.auth_uid || u.auth_uid } : {}),
+          email: cleanEmail || existing?.email || null,
+          phone: String(u.phone || existing?.phone || "").trim() || null,
+          name: resolvedName,
+          role: dbRole,
+          status: dbStatus,
+          wallet_balance: Number(u.walletBalance ?? existing?.wallet_balance ?? 0) || 0,
+          enrolled_course_ids: enrolled,
+          profile_data: { ...profileCopy, id: rowId, name: resolvedName },
+          updated_at: nowIso,
+        };
+      });
+
     if (payloadRows.length === 0) return false;
     const res = await fetch(`${url}/rest/v1/platform_users?on_conflict=id`, {
       method: "POST",
-      headers: {
-        apikey: apiKeyHeader,
-        Authorization: `Bearer ${authJwt}`,
+      headers: buildSupabaseRestHeaders(key, {
         "Content-Type": "application/json",
         Prefer: "resolution=merge-duplicates",
-      },
+      }),
       body: JSON.stringify(payloadRows),
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(4000),
     });
-    if (res.ok) return true;
-
-    // Fallback: if batch failed (e.g. email unique collision), try individually
-    let anySucceeded = false;
-    for (const row of payloadRows) {
-      const singleRes = await fetch(`${url}/rest/v1/platform_users?on_conflict=id`, {
-        method: "POST",
-        headers: {
-          apikey: apiKeyHeader,
-          Authorization: `Bearer ${authJwt}`,
-          "Content-Type": "application/json",
-          Prefer: "resolution=merge-duplicates",
-        },
-        body: JSON.stringify([row]),
-        signal: AbortSignal.timeout(3500),
-      }).catch(() => null);
-      if (singleRes?.ok) {
-        anySucceeded = true;
-      } else if (singleRes?.status === 409 && row.email) {
-        const retryRes = await fetch(`${url}/rest/v1/platform_users?on_conflict=id`, {
-          method: "POST",
-          headers: {
-            apikey: apiKeyHeader,
-            Authorization: `Bearer ${authJwt}`,
-            "Content-Type": "application/json",
-            Prefer: "resolution=merge-duplicates",
-          },
-          body: JSON.stringify([{ ...row, email: null }]),
-          signal: AbortSignal.timeout(3500),
-        }).catch(() => null);
-        if (retryRes?.ok) anySucceeded = true;
-      }
-    }
-    return anySucceeded;
+    return res.ok;
   } catch {
     return false;
   }
@@ -670,10 +677,7 @@ export async function fetchCloudDocData(docName: string): Promise<any | null> {
     const res = await fetch(
       `${url}/rest/v1/platform_store?key=eq.${encodeURIComponent(docName)}&select=data&limit=1`,
       {
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-        },
+        headers: buildSupabaseRestHeaders(key),
         signal: AbortSignal.timeout(3500),
       }
     );
@@ -695,17 +699,28 @@ function mapPlatformUserRowServer(r: any) {
     : r.profile && typeof r.profile === "object"
     ? r.profile
     : {};
+  const extracted = extractRegistrationProfileFields({ ...profile, profile_data: profile, name: r.name || profile.name, phone: r.phone || profile.phone, email: r.email || profile.email });
+  const resolvedName =
+    resolvePreferredPersonName(extracted, r.name, profile.name, profile) ||
+    (!isPlaceholderPersonName(r.name) ? String(r.name).trim() : '') ||
+    (!isPlaceholderPersonName(profile.name) ? String(profile.name).trim() : '') ||
+    formatStudentDisplayName({ ...extracted, phone: r.phone || profile.phone }, r.phone || profile.phone);
+
   return {
     ...profile,
+    ...extracted,
     id: r.id,
     uid: r.auth_uid || profile.uid || r.id,
-    name: r.name || profile.name || "",
-    email: r.email || profile.email || "",
-    phone: r.phone || profile.phone || "",
-    parentPhone: r.parent_phone || profile.parentPhone || "",
+    name: resolvedName,
+    email: r.email || profile.email || extracted.email || "",
+    phone: r.phone || profile.phone || extracted.phone || "",
+    parentPhone: r.parent_phone || profile.parentPhone || extracted.parentPhone || extracted.fatherPhone || extracted.motherPhone || "",
     role: r.role || profile.role || "student",
     status: r.status || profile.status || "active",
-    schoolYear: r.school_year || profile.schoolYear || "الصف الأول الثانوي",
+    schoolYear: r.school_year || profile.schoolYear || extracted.schoolYear || "الصف الأول الثانوي",
+    division: r.division || profile.division || extracted.division || "",
+    governorate: r.governorate || profile.governorate || extracted.governorate || "",
+    schoolName: r.school_name || profile.schoolName || extracted.schoolName || "",
     walletBalance: Number(r.wallet_balance ?? profile.walletBalance ?? 0),
     enrolledCourseIds: Array.isArray(r.enrolled_course_ids) && r.enrolled_course_ids.length > 0
       ? r.enrolled_course_ids
@@ -725,10 +740,7 @@ export async function fetchPlatformUsersFromCloud(): Promise<any[]> {
     const { url, key } = getSupabaseServerConfig();
     if (!url || !key) return [];
     const res = await fetch(`${url}/rest/v1/platform_users?select=*`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-      },
+      headers: buildSupabaseRestHeaders(key),
       signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
@@ -803,7 +815,7 @@ export async function findUserByPhoneOrEmail(identifier: string): Promise<{
         const directRes = await fetch(
           `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orParts.join(","))})&limit=5`,
           {
-            headers: { apikey: key, Authorization: `Bearer ${key}` },
+            headers: buildSupabaseRestHeaders(key),
             signal: AbortSignal.timeout(2500),
           }
         ).catch(() => null);
@@ -835,9 +847,10 @@ export async function findUserByPhoneOrEmail(identifier: string): Promise<{
           if (!resolvedPhone && isAdminEmailServer(targetEmail)) {
             resolvedPhone = "01040672314";
           }
+          const prefName = resolvePreferredPersonName(u.name, u.profile_data?.name, u) || (isAdminEmailServer(targetEmail) ? "إدارة المنصة" : (u.name || "طالب"));
           return {
             id: u.id || u.uid || `u_${Date.now()}`,
-            name: u.name || (isAdminEmailServer(targetEmail) ? "إدارة المنصة" : "طالب"),
+            name: prefName,
             phone: resolvedPhone,
             email: u.email || targetEmail,
             role: u.role || (isAdminEmailServer(targetEmail) ? "admin" : "student"),
@@ -846,9 +859,10 @@ export async function findUserByPhoneOrEmail(identifier: string): Promise<{
         }
       } else {
         if (matchesPhone(clean, uPhone) || (u.nationalId && u.nationalId.trim() === clean)) {
+          const prefName = resolvePreferredPersonName(u.name, u.profile_data?.name, u) || (u.name || "طالب");
           return {
             id: u.id || u.uid || `u_${Date.now()}`,
-            name: u.name || "طالب",
+            name: prefName,
             phone: u.phone || clean,
             email: u.email || "",
             role: u.role || "student",
@@ -985,10 +999,19 @@ function getCorsOrigin(originHeader?: string): string | null {
     }
   }
 
-  const allowedOriginEnv = process.env.ALLOWED_ORIGIN;
-  if (allowedOriginEnv) {
-    const allowedList = allowedOriginEnv.split(",").map((s) => s.trim());
-    if (allowedList.includes(originHeader)) return originHeader;
+  const combinedEnvOrigins = [
+    process.env.ALLOWED_ORIGIN,
+    process.env.ALLOWED_ORIGINS,
+    process.env.PLATFORM_ORIGIN,
+  ]
+    .filter(Boolean)
+    .join(",");
+  if (combinedEnvOrigins) {
+    const allowedList = combinedEnvOrigins
+      .split(",")
+      .map((s) => s.trim().replace(/\/+$/, ""))
+      .filter(Boolean);
+    if (allowedList.includes(originHeader.replace(/\/+$/, ""))) return originHeader;
   }
 
   if (defaultAllowedOrigins.includes(originHeader)) {
@@ -1192,7 +1215,7 @@ export async function verifyBearerTokenStrict(token: string): Promise<any | null
             const pRes = await fetch(
               `${sbCfg.url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilters.join(','))})&limit=3`,
               {
-                headers: { apikey: sbCfg.key, Authorization: `Bearer ${sbCfg.key}` },
+                headers: buildSupabaseRestHeaders(sbCfg.key),
                 signal: AbortSignal.timeout(2500),
               }
             ).catch(() => null);
@@ -1735,10 +1758,7 @@ async function syncSingleUserSessionFromCloud(
     for (const qUrl of queryUrls) {
       try {
         const res = await fetch(qUrl, {
-          headers: {
-            apikey: sbCfg.key,
-            Authorization: `Bearer ${sbCfg.key}`,
-          },
+          headers: buildSupabaseRestHeaders(sbCfg.key),
           signal: AbortSignal.timeout(2500),
         });
         if (res.ok) {
@@ -2650,6 +2670,14 @@ app.post("/api/admin/email-config", requireOwnerTeacherOrAdminOrSecret, async (r
       appPassword: cleanPass,
       senderName: senderName ? String(senderName).trim() : "منصة المتفلسفة  التعليمية",
     });
+    syncToCloudRest(
+      "email_config",
+      encryptAuthVaultPayload({
+        appPassword: cleanPass,
+        senderName: updated.senderName,
+        updatedAt: updated.updatedAt,
+      })
+    ).catch(() => {});
 
     return res.json({
       success: true,
@@ -2943,10 +2971,17 @@ app.post("/api/auth/parent-login", rateLimiter(12, 60 * 1000), async (req, res) 
       return res.status(400).json({ error: "يرجى إدخال رقم هاتف ولي الأمر المسجل في حساب الطالب." });
     }
 
+    const deletedStore = readDeletedIds();
     const matchedMap = new Map<string, any>();
     const diskUsers = readDiskUsers();
     for (const u of diskUsers) {
       if (!u || isForeignQalbUser(u) || !isBelongingToMotafalsifa(u)) continue;
+      if (
+        deletedStore.users.includes(u.id) ||
+        ['rejected', 'suspended', 'inactive', 'disabled'].includes(String(u.status || '').toLowerCase())
+      ) {
+        continue;
+      }
       if (
         matchesPhone(u.parentPhone || "", rawPhone) ||
         matchesPhone(u.fatherPhone || "", rawPhone) ||
@@ -2961,6 +2996,12 @@ app.post("/api/auth/parent-login", rateLimiter(12, 60 * 1000), async (req, res) 
         const cloudUsers = await fetchPlatformUsersFromCloud();
         for (const u of cloudUsers) {
           if (!u || isForeignQalbUser(u) || !isBelongingToMotafalsifa(u)) continue;
+          if (
+            deletedStore.users.includes(u.id) ||
+            ['rejected', 'suspended', 'inactive', 'disabled'].includes(String(u.status || '').toLowerCase())
+          ) {
+            continue;
+          }
           if (
             matchesPhone(u.parentPhone || "", rawPhone) ||
             matchesPhone(u.fatherPhone || "", rawPhone) ||
@@ -3696,7 +3737,7 @@ function writeDiskUsers(users: any[]): boolean {
 
 const AUTH_VAULT_SECRET = getOrCreateServerSecret("auth_vault_secret", "JWT_SECRET");
 
-function encryptAuthVaultPayload(credsMap: Record<string, { password?: string; accountNumber?: string }>): { iv: string; payload: string } {
+function encryptAuthVaultPayload(credsMap: Record<string, any>): { iv: string; payload: string } {
   const key = crypto.createHash("sha256").update(AUTH_VAULT_SECRET).digest();
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv("aes-256-cbc", key, iv);
@@ -3704,7 +3745,7 @@ function encryptAuthVaultPayload(credsMap: Record<string, { password?: string; a
   return { iv: iv.toString("hex"), payload: encrypted.toString("base64") };
 }
 
-function decryptAuthVaultPayload(enc: any): Record<string, { password?: string; accountNumber?: string }> {
+function decryptAuthVaultPayload(enc: any): Record<string, any> {
   try {
     if (!enc || !enc.iv || !enc.payload) return {};
     const key = crypto.createHash("sha256").update(AUTH_VAULT_SECRET).digest();
@@ -3766,6 +3807,11 @@ const DEMO_COURSE_IDS = [
   'course-exams-chemistry',
 ];
 
+const DEMO_NOTIFICATION_IDS = [
+  'notif-welcome-2027',
+  'notif-system-tracking',
+];
+
 // Track courses modified or saved in the current container session so in-session edits always take priority
 const serverModifiedCourseIds = new Set<string>();
 
@@ -3778,6 +3824,7 @@ interface DeletedIdsStore {
   lessons?: string[];
   notifications?: string[];
   coupons?: string[];
+  bundles?: string[];
 }
 function readDeletedIds(): DeletedIdsStore {
   ensureDataDir();
@@ -3792,10 +3839,11 @@ function readDeletedIds(): DeletedIdsStore {
         lessons: Array.isArray(parsed.lessons) ? parsed.lessons : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         coupons: Array.isArray(parsed.coupons) ? parsed.coupons : [],
+        bundles: Array.isArray(parsed.bundles) ? parsed.bundles : [],
       };
     }
   } catch {}
-  return { courses: [], users: [], videos: [], exams: [], lessons: [], notifications: [], coupons: [] };
+  return { courses: [], users: [], videos: [], exams: [], lessons: [], notifications: [], coupons: [], bundles: [] };
 }
 
 function writeDeletedIdsStore(store: DeletedIdsStore, syncCloud = true): void {
@@ -3869,6 +3917,10 @@ function cleanCoursesForDisk(courses: any[], deleted: DeletedIdsStore): any[] {
                   ...v,
                   id: v.id || `vid_${nowMs}_${lIdx}_${vIdx}`,
                   order: v.order || vIdx + 1,
+                  // Agora videos must never be statically isLive: true; live status is authoritative only via live session started by teacher
+                  ...(v.sourceType === 'agora' || String(v.url || '').startsWith('agora://')
+                    ? { isLive: false }
+                    : {}),
                 })),
             };
           }),
@@ -3975,6 +4027,56 @@ function writeDiskSubmissions(submissions: any[], syncVault = true): boolean {
   return true;
 }
 
+function readDiskNotifications(): any[] {
+  if (cachedDiskNotifications !== null) return cachedDiskNotifications;
+  ensureDataDir();
+  try {
+    if (fs.existsSync(NOTIFICATIONS_FILE)) {
+      const content = fs.readFileSync(NOTIFICATIONS_FILE, "utf8");
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        const deleted = [...(readDeletedIds().notifications || []), ...DEMO_NOTIFICATION_IDS];
+        cachedDiskNotifications = parsed.filter((n: any) => n && n.id && !deleted.includes(n.id));
+        return cachedDiskNotifications;
+      }
+    }
+  } catch (e) {
+    console.warn("Could not read disk notifications:", e);
+  }
+  cachedDiskNotifications = [];
+  return [];
+}
+
+function writeDiskNotifications(notifications: any[]): boolean {
+  const deleted = [...(readDeletedIds().notifications || []), ...DEMO_NOTIFICATION_IDS];
+  const cleaned = (Array.isArray(notifications) ? notifications : [])
+    .filter((n: any) => n && n.id && !deleted.includes(n.id))
+    .slice(0, 500);
+  cachedDiskNotifications = cleaned;
+  ensureDataDir();
+  fs.promises.writeFile(NOTIFICATIONS_FILE, JSON.stringify(cleaned, null, 2), "utf8").catch((e) => {
+    console.warn("Could not write disk notifications:", e);
+  });
+  syncToCloudRest("notifications", cleaned).catch(() => {});
+  return true;
+}
+
+async function appendServerNotification(notification: any): Promise<void> {
+  if (!notification || !notification.id) return;
+  const local = readDiskNotifications();
+  const cloud = await fetchCloudDocData("notifications").catch(() => null);
+  const combined = [notification, ...(Array.isArray(cloud) ? cloud : []), ...local];
+  const seen = new Set<string>();
+  const deduped: any[] = [];
+  for (const item of combined) {
+    if (!item || !item.id || seen.has(String(item.id))) continue;
+    seen.add(String(item.id));
+    deduped.push(item);
+  }
+  writeDiskNotifications(deduped);
+  await syncToCloudRest("notifications", deduped.slice(0, 500)).catch(() => false);
+}
+
 function findExamLocally(examId: string, courseId?: string): any | null {
   if (!examId) return null;
   // 1. Search disk exams
@@ -4014,10 +4116,8 @@ async function fetchCloudCourses(): Promise<any[] | null> {
     const { url, key, serviceRoleKey } = getSupabaseServerConfig();
     if (url && key) {
       const res = await fetch(`${url}/rest/v1/courses?select=id,catalog_data`, {
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-        },
+        headers: buildSupabaseRestHeaders(key),
+        signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
         const rows = await res.json();
@@ -4026,10 +4126,8 @@ async function fetchCloudCourses(): Promise<any[] | null> {
           if (serviceRoleKey) {
             try {
               const mRes = await fetch(`${url}/rest/v1/protected_course_media?select=course_id,media_payload`, {
-                headers: {
-                  apikey: serviceRoleKey,
-                  Authorization: `Bearer ${serviceRoleKey}`,
-                },
+                headers: buildSupabaseRestHeaders(serviceRoleKey),
+                signal: AbortSignal.timeout(4000),
               });
               if (mRes.ok) {
                 const mRows = await mRes.json();
@@ -4251,6 +4349,7 @@ async function hydrateServerFromCloud(force = false): Promise<void> {
         lessons: Array.from(new Set([...(localDeleted.lessons || []), ...(Array.isArray(vaultDeleted.lessons) ? vaultDeleted.lessons : []), ...(Array.isArray(cloudDeletedObj.lessons) ? cloudDeletedObj.lessons : [])])),
         notifications: Array.from(new Set([...(localDeleted.notifications || []), ...(Array.isArray(vaultDeleted.notifications) ? vaultDeleted.notifications : []), ...(Array.isArray(cloudDeletedObj.notifications) ? cloudDeletedObj.notifications : [])])),
         coupons: Array.from(new Set([...(localDeleted.coupons || []), ...(Array.isArray(vaultDeleted.coupons) ? vaultDeleted.coupons : []), ...(Array.isArray(cloudDeletedObj.coupons) ? cloudDeletedObj.coupons : [])])),
+        bundles: Array.from(new Set([...(localDeleted.bundles || []), ...(Array.isArray(vaultDeleted.bundles) ? vaultDeleted.bundles : []), ...(Array.isArray(cloudDeletedObj.bundles) ? cloudDeletedObj.bundles : [])])),
       };
       writeDeletedIdsStore(mergedDeleted, false);
 
@@ -4370,6 +4469,94 @@ async function hydrateServerFromCloud(force = false): Promise<void> {
       };
       if (Object.keys(mergedSettings).length > 0) {
         writeDiskSettings(mergedSettings);
+      }
+
+      // 4b. Hydrate wallet orders, coupons, admin credentials, and encrypted service configs
+      const [
+        cloudAdminCreds,
+        cloudWalletOrders,
+        cloudCoupons,
+        cloudMuxCfg,
+        cloudFawaterakCfg,
+        cloudWalletCfg,
+        cloudEmailCfg,
+      ] = await Promise.all([
+        fetchCloudDocData("admin_credentials").catch(() => null),
+        fetchCloudDocData("wallet_orders").catch(() => null),
+        fetchCloudDocData("coupons").catch(() => null),
+        fetchCloudDocData("mux_runtime_config").catch(() => null),
+        fetchCloudDocData("fawaterak_config").catch(() => null),
+        fetchCloudDocData("wallet_config").catch(() => null),
+        fetchCloudDocData("email_config").catch(() => null),
+      ]);
+
+      if (
+        cloudAdminCreds &&
+        typeof cloudAdminCreds === "object" &&
+        String(cloudAdminCreds.passwordHash || "").startsWith("scrypt$") &&
+        !fs.existsSync(ADMIN_CREDENTIALS_FILE)
+      ) {
+        ensureDataDir();
+        try {
+          fs.writeFileSync(ADMIN_CREDENTIALS_FILE, JSON.stringify(cloudAdminCreds, null, 2), {
+            mode: 0o600,
+            encoding: "utf8",
+          });
+        } catch {}
+      }
+
+      if (Array.isArray(cloudWalletOrders) && cloudWalletOrders.length > 0) {
+        let changed = false;
+        cloudWalletOrders.forEach((o: any) => {
+          if (o && o.id && !ordersStore.has(o.id)) {
+            ordersStore.set(o.id, o);
+            if (o.transactionId) usedTransactionIds.add(String(o.transactionId));
+            changed = true;
+          }
+        });
+        if (changed) saveOrdersToDisk();
+      }
+
+      if (Array.isArray(cloudCoupons) && cloudCoupons.length > 0) {
+        replaceCouponsStoreFromCloud(cloudCoupons, activeDeleted.coupons || []);
+      }
+
+      if (cloudMuxCfg && typeof cloudMuxCfg === "object") {
+        const decMux = cloudMuxCfg.iv && cloudMuxCfg.payload ? decryptAuthVaultPayload(cloudMuxCfg) : cloudMuxCfg;
+        if (decMux && Object.keys(decMux).length > 0) {
+          hydrateMuxRuntimeConfig(decMux as any);
+        }
+      }
+
+      if (cloudFawaterakCfg && typeof cloudFawaterakCfg === "object") {
+        const decFw = cloudFawaterakCfg.iv && cloudFawaterakCfg.payload ? decryptAuthVaultPayload(cloudFawaterakCfg) : cloudFawaterakCfg;
+        if (decFw && (decFw.hashKey || decFw.providerKey)) {
+          updateFawaterakConfig(
+            !process.env.FAWATERAK_HASH_KEY ? decFw.hashKey : undefined,
+            !process.env.FAWATERAK_PROVIDER_KEY ? decFw.providerKey : undefined
+          );
+        }
+      }
+
+      if (cloudWalletCfg && typeof cloudWalletCfg === "object") {
+        const decWc = cloudWalletCfg.iv && cloudWalletCfg.payload ? decryptAuthVaultPayload(cloudWalletCfg) : cloudWalletCfg;
+        if (decWc && Object.keys(decWc).length > 0) {
+          updateWalletConfig({
+            ...(decWc.receivingWalletNumber && !process.env.VODAFONE_CASH_NUMBER ? { receivingWalletNumber: decWc.receivingWalletNumber } : {}),
+            ...(decWc.receivingWalletName ? { receivingWalletName: decWc.receivingWalletName } : {}),
+            ...(decWc.webhookSecret && !process.env.SMS_GATEWAY_SECRET ? { webhookSecret: decWc.webhookSecret } : {}),
+          });
+        }
+      }
+
+      if (cloudEmailCfg && typeof cloudEmailCfg === "object") {
+        const decEm = cloudEmailCfg.iv && cloudEmailCfg.payload ? decryptAuthVaultPayload(cloudEmailCfg) : cloudEmailCfg;
+        if (decEm && decEm.appPassword) {
+          saveEmailConfig({
+            appPassword: String(decEm.appPassword),
+            ...(decEm.senderName ? { senderName: String(decEm.senderName) } : {}),
+          });
+        }
       }
 
       // 5. If cloud vault snapshot did not exist yet, seed it immediately!
@@ -4626,9 +4813,11 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
     const fullyCompressed = await deepSanitizeAndCompress(preservedCourses);
     writeDiskCourses(fullyCompressed);
 
-    const sbCfg = getSupabaseServerConfig();
-    const tableSyncRes = await syncCoursesToSupabaseTables(fullyCompressed, undefined, idToken);
-    await syncToCloudRest("courses", fullyCompressed, idToken).catch(() => false);
+    const deletedStore = readDeletedIds();
+    const [cloudStoreOk, cloudTablesOk] = await Promise.all([
+      syncToCloudRest("courses", fullyCompressed).catch(() => false),
+      syncCoursesToSupabaseTables(fullyCompressed, deletedStore.courses || [], idToken).catch(() => false),
+    ]);
 
     const examMap = new Map<string, any>();
     readDiskExams().forEach((e) => { if (e?.id) examMap.set(e.id, e); });
@@ -4639,16 +4828,14 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
     });
     const compressedExams = await deepSanitizeAndCompress(Array.from(examMap.values()));
     writeDiskExams(compressedExams);
-    await syncToCloudRest("exams", compressedExams, idToken).catch(() => false);
+    syncToCloudRest("exams", compressedExams).catch(() => {});
 
-    if (sbCfg.url && sbCfg.key && !tableSyncRes.ok) {
-      return res.status(500).json({
-        success: false,
-        error: tableSyncRes.error || "تعذر حفظ بيانات الكورس في قاعدة البيانات.",
-      });
-    }
-
-    res.json({ success: true, count: fullyCompressed.length, courses: fullyCompressed });
+    res.json({
+      success: true,
+      count: fullyCompressed.length,
+      courses: fullyCompressed,
+      cloudSynced: Boolean(cloudTablesOk || cloudStoreOk),
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to save courses" });
   }
@@ -4666,12 +4853,169 @@ app.delete("/api/courses/:id", verifyCloudAuthToken, requireRestrictedTeacher, a
     const updated = existing.filter((c: any) => c.id !== id);
     writeDiskCourses(updated);
 
-    await syncCoursesToSupabaseTables([], [id], idToken).catch(() => {});
-    await syncToCloudRest("courses", updated, idToken).catch(() => false);
+    const deletedStore = readDeletedIds();
+    await Promise.all([
+      syncToCloudRest("courses", updated).catch(() => false),
+      syncCoursesToSupabaseTables(updated, Array.from(new Set([...(deletedStore.courses || []), id])), idToken).catch(() => false),
+    ]);
 
     res.json({ success: true, deletedCourseId: id, count: updated.length, courses: updated });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to delete course" });
+  }
+});
+
+// ============================================================================
+// COURSE PDF UPLOAD & STREAMING ENDPOINTS
+// ============================================================================
+const COURSE_PDFS_DIR = path.join(DATA_DIR, "course_pdfs");
+const PDF_TEMP_UPLOAD_DIR = path.join("/tmp", "course_pdf_uploads");
+try {
+  if (!fs.existsSync(COURSE_PDFS_DIR)) fs.mkdirSync(COURSE_PDFS_DIR, { recursive: true });
+  if (!fs.existsSync(PDF_TEMP_UPLOAD_DIR)) fs.mkdirSync(PDF_TEMP_UPLOAD_DIR, { recursive: true });
+} catch {}
+
+const coursePdfMulterUpload = multer({
+  dest: PDF_TEMP_UPLOAD_DIR,
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+app.post(
+  "/api/courses/upload-pdf",
+  verifyCloudAuthToken,
+  requireRestrictedTeacher,
+  coursePdfMulterUpload.single("file"),
+  async (req: AuthenticatedRequest & { file?: Express.Multer.File }, res) => {
+    const tempPath = req.file?.path;
+    try {
+      if (!req.file || !tempPath) {
+        return res.status(400).json({ success: false, error: "لم يتم استلام ملف PDF" });
+      }
+      const origName = String(req.file.originalname || "").toLowerCase();
+      const mime = String(req.file.mimetype || "").toLowerCase();
+      if (!origName.endsWith(".pdf") && !mime.includes("pdf")) {
+        try { fs.unlinkSync(tempPath); } catch {}
+        return res.status(400).json({ success: false, error: "يرجى اختيار ملف بصيغة PDF فقط" });
+      }
+
+      if (!fs.existsSync(COURSE_PDFS_DIR)) {
+        fs.mkdirSync(COURSE_PDFS_DIR, { recursive: true });
+      }
+      const safeFileName = `pdf_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.pdf`;
+      const destPath = path.join(COURSE_PDFS_DIR, safeFileName);
+      try {
+        fs.renameSync(tempPath, destPath);
+      } catch {
+        fs.copyFileSync(tempPath, destPath);
+        try { fs.unlinkSync(tempPath); } catch {}
+      }
+
+      return res.json({
+        success: true,
+        fileName: safeFileName,
+        fileUrl: `/api/courses/pdfs/${encodeURIComponent(safeFileName)}`,
+        sizeBytes: req.file.size,
+      });
+    } catch (err: any) {
+      if (tempPath) {
+        try { fs.unlinkSync(tempPath); } catch {}
+      }
+      return res.status(500).json({ success: false, error: err?.message || "فشل حفظ ملف الـ PDF" });
+    }
+  }
+);
+
+app.get("/api/courses/pdfs/:fileName", (req, res) => {
+  try {
+    const rawName = path.basename(String(req.params.fileName || ""));
+    if (!/^[a-zA-Z0-9._-]+\.pdf$/i.test(rawName)) {
+      return res.status(400).json({ error: "Invalid PDF filename" });
+    }
+    const targetPath = path.join(COURSE_PDFS_DIR, rawName);
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: "PDF file not found" });
+    }
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", `inline; filename="${rawName}"`);
+    return res.sendFile(targetPath);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to read PDF" });
+  }
+});
+
+const UPLOADED_IMAGES_DIR = path.join(DATA_DIR, "uploaded_images");
+app.post("/api/storage/upload-image", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { dataUrl, folder = "general" } = req.body || {};
+    const raw = String(dataUrl || "").trim();
+    const match = raw.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      return res.status(400).json({ success: false, error: "صيغة الصورة غير صالحة." });
+    }
+    const mimeType = match[1].toLowerCase().replace("jpg", "jpeg");
+    const ext = mimeType.split("/")[1] || "webp";
+    const buffer = Buffer.from(match[2], "base64");
+    if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) {
+      return res.status(400).json({ success: false, error: "حجم الصورة يتجاوز الحد المسموح (4 ميجابايت)." });
+    }
+
+    const safeFolder = String(folder || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "general";
+    const safeFileName = `img_${safeFolder}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${ext}`;
+
+    const sbCfg = getSupabaseServerConfig();
+    if (sbCfg.url && sbCfg.serviceRoleKey) {
+      try {
+        for (const bucket of ["course-materials", "platform-media", "public", "uploads"]) {
+          const storagePath = `images/${safeFolder}/${safeFileName}`;
+          const upRes = await fetch(`${sbCfg.url}/storage/v1/object/${bucket}/${storagePath}`, {
+            method: "POST",
+            headers: buildSupabaseRestHeaders(sbCfg.serviceRoleKey, {
+              "Content-Type": mimeType,
+              "x-upsert": "true",
+            }),
+            body: buffer,
+            signal: AbortSignal.timeout(10000),
+          });
+          if (upRes.ok) {
+            const publicUrl = `${sbCfg.url}/storage/v1/object/public/${bucket}/${storagePath}`;
+            return res.json({ success: true, url: publicUrl, storage: "supabase" });
+          }
+        }
+      } catch {}
+    }
+
+    if (!fs.existsSync(UPLOADED_IMAGES_DIR)) {
+      fs.mkdirSync(UPLOADED_IMAGES_DIR, { recursive: true });
+    }
+    fs.writeFileSync(path.join(UPLOADED_IMAGES_DIR, safeFileName), buffer);
+    return res.json({
+      success: true,
+      url: `/api/storage/images/${encodeURIComponent(safeFileName)}`,
+      storage: "disk",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "فشل حفظ الصورة" });
+  }
+});
+
+app.get("/api/storage/images/:fileName", (req, res) => {
+  try {
+    const rawName = path.basename(String(req.params.fileName || ""));
+    if (!/^img_[a-zA-Z0-9_-]+\.(jpeg|png|webp|gif)$/i.test(rawName)) {
+      return res.status(400).json({ error: "Invalid image filename" });
+    }
+    const targetPath = path.join(UPLOADED_IMAGES_DIR, rawName);
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: "Image not found" });
+    }
+    const ext = rawName.split(".").pop()?.toLowerCase() || "webp";
+    res.setHeader("Content-Type", `image/${ext}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    return res.sendFile(targetPath);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to read image" });
   }
 });
 
@@ -4722,8 +5066,13 @@ app.post("/api/users/save", verifyCloudAuthToken, requireRestrictedTeacher, asyn
         if (ex?.id) existingById.set(String(ex.id), ex);
       }
 
-      const mergedUsers = users.map((u: any) => {
-        if (!u || !u.id) return u;
+      const mergedUsersMap = new Map<string, any>();
+      existingDisk.forEach((u: any) => {
+        if (u?.id) mergedUsersMap.set(String(u.id), u);
+      });
+
+      users.forEach((u: any) => {
+        if (!u || !u.id) return;
         const prev = existingById.get(String(u.id));
         const prevMeta = getStoredSessionMeta(u.id, u.phone);
         const liveTok = prevMeta?.current_session_token || prev?.current_session_token || prev?.activeSessionId || "";
@@ -4741,33 +5090,29 @@ app.post("/api/users/save", verifyCloudAuthToken, requireRestrictedTeacher, asyn
             activeSessionMetaStore.delete(pk);
           }
           broadcastForceLogoutToOtherSessions(u.id, u.phone || "", "__terminated__");
-          return u;
+          mergedUsersMap.set(String(u.id), u);
+          return;
         }
 
         // Preserve newer authoritative server session token so stale admin lists never clobber an active login
         if (liveTok && liveTok !== incomingTok && prevLoginTs >= incomingLoginTs) {
-          return {
+          mergedUsersMap.set(String(u.id), {
+            ...prev,
             ...u,
             current_session_token: liveTok,
             activeSessionId: liveTok,
             isOnline: prev?.isOnline ?? u.isOnline,
             lastLoginAt: prev?.lastLoginAt || u.lastLoginAt,
-          };
+          });
+          return;
         }
-        return u;
+        mergedUsersMap.set(String(u.id), prev ? { ...prev, ...u } : u);
       });
 
-      const authHeader = req.headers.authorization || "";
-      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
-      writeDiskUsers(mergedUsers);
-      await syncToCloudRest("users", mergedUsers, idToken).catch(() => false);
-      const sbCfg = getSupabaseServerConfig();
-      if (sbCfg.url && sbCfg.key && mergedUsers.length > 0) {
-        const saved = await upsertCloudPlatformUsers(mergedUsers, idToken).catch(() => false);
-        if (!saved) {
-          return res.status(500).json({ success: false, error: "تعذر مزامنة بيانات المستخدمين مع قاعدة البيانات." });
-        }
-      }
+      const finalMergedUsersList = Array.from(mergedUsersMap.values());
+      writeDiskUsers(finalMergedUsersList);
+      syncToCloudRest("users", finalMergedUsersList).catch(() => {});
+      upsertCloudPlatformUsers(finalMergedUsersList).catch(() => {});
     }
     res.json({ success: true, count: Array.isArray(users) ? users.length : 0 });
   } catch (err: any) {
@@ -4790,9 +5135,17 @@ app.post("/api/users/save-single", verifyCloudAuthToken, async (req: Authenticat
     }
 
     const existing = readDiskUsers();
-    const idx = existing.findIndex(
+    let idx = existing.findIndex(
       (u: any) => u && (u.id === user.id || (user.phone && u.phone && matchesPhone(u.phone, user.phone)))
     );
+
+    let cloudFoundUser: any = null;
+    if (idx === -1) {
+      cloudFoundUser = await findUserByPhoneOrEmail(user.phone || user.email || user.id).catch(() => null);
+      if (cloudFoundUser) {
+        idx = existing.findIndex((u: any) => u && (u.id === cloudFoundUser.id || (cloudFoundUser.phone && u.phone && matchesPhone(u.phone, cloudFoundUser.phone))));
+      }
+    }
 
     const callerIsAdmin =
       caller?.admin === true ||
@@ -4802,13 +5155,17 @@ app.post("/api/users/save-single", verifyCloudAuthToken, async (req: Authenticat
     // SECURITY: Non-staff callers can NEVER alter role, assistant flags, walletBalance, or enrolledCourseIds
     const safeIncomingUser = { ...user, platform: "al_motafalsifa" };
     if (!callerIsAdmin && safeIncomingUser.role === "admin") {
-      safeIncomingUser.role = idx >= 0 ? (existing[idx].role || "student") : "student";
+      safeIncomingUser.role = idx >= 0 ? (existing[idx].role || "student") : (cloudFoundUser?.role || "student");
     }
     if (safeIncomingUser.password && !String(safeIncomingUser.password).startsWith("scrypt$")) {
       safeIncomingUser.password = hashPasswordScrypt(String(safeIncomingUser.password));
     }
-    if (idx >= 0) {
-      const prevUser = existing[idx];
+
+    const prevUser = idx >= 0 ? existing[idx] : cloudFoundUser;
+    const resolvedName = resolvePreferredPersonName(safeIncomingUser.name, prevUser?.name, safeIncomingUser, prevUser) || String(safeIncomingUser.name || prevUser?.name || "");
+    safeIncomingUser.name = resolvedName;
+
+    if (prevUser) {
       if (!isStaff) {
         safeIncomingUser.role = prevUser.role || "student";
         safeIncomingUser.isAssistant = prevUser.isAssistant;
@@ -4840,7 +5197,7 @@ app.post("/api/users/save-single", verifyCloudAuthToken, async (req: Authenticat
       safeIncomingUser.enrolledCourseIds = [];
     }
 
-    const mergedSingleUser = idx >= 0 ? { ...existing[idx], ...safeIncomingUser } : safeIncomingUser;
+    const mergedSingleUser = prevUser ? { ...prevUser, ...safeIncomingUser } : safeIncomingUser;
     if (isStaff && !mergedSingleUser.current_session_token && !mergedSingleUser.activeSessionId && mergedSingleUser.lastLogoutAt) {
       activeUserSessionsStore.delete(mergedSingleUser.id);
       activeSessionMetaStore.delete(mergedSingleUser.id);
@@ -4857,17 +5214,9 @@ app.post("/api/users/save-single", verifyCloudAuthToken, async (req: Authenticat
     } else {
       updatedUsers = [...existing, mergedSingleUser];
     }
-    const authHeader = req.headers.authorization || "";
-    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
     writeDiskUsers(updatedUsers);
-    await syncToCloudRest("users", updatedUsers, idToken).catch(() => false);
-    const sbCfg = getSupabaseServerConfig();
-    if (sbCfg.url && sbCfg.key) {
-      const saved = await upsertCloudPlatformUsers([mergedSingleUser], idToken).catch(() => false);
-      if (!saved) {
-        return res.status(500).json({ success: false, error: "تعذر حفظ بيانات المستخدم واشتراكاته في قاعدة البيانات." });
-      }
-    }
+    syncToCloudRest("users", updatedUsers).catch(() => {});
+    await upsertCloudPlatformUsers([mergedSingleUser]).catch(() => false);
 
     const clientSafeUser = sanitizeUserForClient(mergedSingleUser);
     res.json({ success: true, user: clientSafeUser });
@@ -4928,12 +5277,12 @@ function writeDiskSettings(settings: any): void {
   } catch {}
 }
 
-app.post("/api/settings/save", verifyCloudAuthToken, requireAdmin, async (req: AuthenticatedRequest, res) => {
+app.post("/api/settings/save", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req: AuthenticatedRequest, res) => {
   try {
     const { settings } = req.body || {};
     if (settings && typeof settings === "object") {
       writeDiskSettings(settings);
-      syncToCloudRest("settings", settings).catch(() => {});
+      await syncToCloudRest("settings", settings).catch(() => {});
     }
     res.json({ success: true, settings });
   } catch (err: any) {
@@ -5044,6 +5393,20 @@ app.get("/api/platform-data", async (req, res) => {
       safeSettings = publicSettings;
     }
 
+    const allDiskNotifications = readDiskNotifications();
+    const deletedNotifIds = deleted.notifications || [];
+    const callerIds = new Set(
+      caller ? [caller.uid, caller.id].filter(Boolean).map(String) : []
+    );
+    const visibleNotifications = allDiskNotifications.filter((n: any) => {
+      if (!n || !n.id || deletedNotifIds.includes(n.id)) return false;
+      if (isStaff) return true;
+      if (Array.isArray(n.recipientUserIds) && n.recipientUserIds.length > 0) {
+        return callerIds.size > 0 && n.recipientUserIds.some((rid: any) => callerIds.has(String(rid)));
+      }
+      return true;
+    });
+
     res.json({
       success: true,
       courses: safeCourses,
@@ -5051,13 +5414,98 @@ app.get("/api/platform-data", async (req, res) => {
       deletedUserIds: deleted.users,
       deletedVideoIds: deleted.videos || [],
       deletedExamIds: deleted.exams || [],
+      deletedNotificationIds: deletedNotifIds,
       exams: safeExams,
       users: safeUsers,
       settings: safeSettings,
+      notifications: visibleNotifications,
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to get platform data" });
   }
+});
+
+app.get("/api/notifications", async (req, res) => {
+  try {
+    const caller = await optionalAuthUser(req);
+    const isStaff = isStaffUser(caller);
+    const deleted = [...(readDeletedIds().notifications || []), ...DEMO_NOTIFICATION_IDS];
+    const local = readDiskNotifications();
+    const cloud = await fetchCloudDocData("notifications").catch(() => null);
+    const mergedMap = new Map<string, any>();
+    for (const n of [...(Array.isArray(cloud) ? cloud : []), ...local]) {
+      if (!n || !n.id || deleted.includes(n.id)) continue;
+      if (!mergedMap.has(String(n.id))) mergedMap.set(String(n.id), n);
+    }
+    const merged = Array.from(mergedMap.values());
+    if (merged.length > local.length) {
+      writeDiskNotifications(merged);
+    }
+    const callerIds = new Set(
+      caller ? [caller.uid, caller.id].filter(Boolean).map(String) : []
+    );
+    const visible = merged.filter((n: any) => {
+      if (isStaff) return true;
+      if (Array.isArray(n.recipientUserIds) && n.recipientUserIds.length > 0) {
+        return callerIds.size > 0 && n.recipientUserIds.some((rid: any) => callerIds.has(String(rid)));
+      }
+      return true;
+    });
+    return res.json({ success: true, notifications: visible });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to load notifications" });
+  }
+});
+
+app.post("/api/notifications", verifyCloudAuthToken, (req: AuthenticatedRequest, res) => {
+  try {
+    const list = Array.isArray(req.body?.notifications) ? req.body.notifications : null;
+    if (!list) {
+      return res.status(400).json({ success: false, error: "notifications array required" });
+    }
+    if (isStaffUser(req.user)) {
+      writeDiskNotifications(list);
+      return res.json({ success: true, count: list.length });
+    }
+    // Non-staff can only update their own readByUserIds / dismissedByUserIds on existing items
+    const existing = readDiskNotifications();
+    const callerId = String(req.user?.uid || req.user?.id || "");
+    const incomingMap = new Map<string, any>(list.filter((n: any) => n?.id).map((n: any) => [String(n.id), n]));
+    const updated = existing.map((n: any) => {
+      const inc: any = incomingMap.get(String(n.id));
+      if (!inc || !callerId) return n;
+      const nextRead = Array.isArray(inc.readByUserIds) && inc.readByUserIds.includes(callerId)
+        ? Array.from(new Set([...(n.readByUserIds || []), callerId]))
+        : (n.readByUserIds || []);
+      const nextDismissed = Array.isArray(inc.dismissedByUserIds) && inc.dismissedByUserIds.includes(callerId)
+        ? Array.from(new Set([...(n.dismissedByUserIds || []), callerId]))
+        : (n.dismissedByUserIds || []);
+      return { ...n, readByUserIds: nextRead, dismissedByUserIds: nextDismissed };
+    });
+    writeDiskNotifications(updated);
+    return res.json({ success: true, count: updated.length });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to save notifications" });
+  }
+});
+
+app.delete("/api/notifications/:id", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const id = String(req.params.id || "").trim();
+  if (!id) return res.status(400).json({ success: false });
+  const deleted = readDeletedIds();
+  const nextDel = Array.from(new Set([...(deleted.notifications || []), id]));
+  writeDeletedIdsStore({ ...deleted, notifications: nextDel });
+  writeDiskNotifications(readDiskNotifications().filter((n: any) => n?.id !== id));
+  return res.json({ success: true });
+});
+
+app.delete("/api/notifications", verifyCloudAuthToken, requireRestrictedTeacher, (_req, res) => {
+  const existing = readDiskNotifications();
+  const deleted = readDeletedIds();
+  const nextDel = Array.from(new Set([...(deleted.notifications || []), ...existing.map((n: any) => n?.id).filter(Boolean)]));
+  writeDeletedIdsStore({ ...deleted, notifications: nextDel });
+  writeDiskNotifications([]);
+  return res.json({ success: true });
 });
 
 // Dedicated endpoints to synchronize deleted IDs across clients and server
@@ -5073,7 +5521,7 @@ app.get("/api/deleted-ids", async (req, res) => {
 
 app.post("/api/deleted-ids", verifyCloudAuthToken, requireRestrictedTeacher, (req: AuthenticatedRequest, res) => {
   const { type, id } = req.body;
-  const allowedTypes: (keyof DeletedIdsStore)[] = ['courses', 'users', 'videos', 'exams', 'lessons', 'notifications', 'coupons'];
+  const allowedTypes: (keyof DeletedIdsStore)[] = ['courses', 'users', 'videos', 'exams', 'lessons', 'notifications', 'coupons', 'bundles'];
   if (allowedTypes.includes(type) && typeof id === 'string' && id.trim()) {
     const cleanId = id.trim();
     addDeletedId(type, cleanId);
@@ -5904,6 +6352,9 @@ app.post("/api/auth/signup", rateLimiter(15, 60 * 1000), async (req, res) => {
     const rawRequestedEmail = (email || existing?.email || `${cleanDigits}@al-motafalsifa.edu`).trim().toLowerCase();
     const generatedEmail = isForeignQalbUser({ email: rawRequestedEmail }) ? `${cleanDigits}@al-motafalsifa.edu` : rawRequestedEmail;
 
+    const fourPartName = assembleFourPartName({ firstName, secondName, thirdName, lastName });
+    const resolvedName = resolvePreferredPersonName(name, fourPartName, existing?.name) || fourPartName || String(name || existing?.name || 'طالب مسجل');
+
     const sbCfgSignup = getSupabaseServerConfig();
     if (!cloudUid && sbCfgSignup.url && sbCfgSignup.serviceRoleKey) {
       try {
@@ -5918,7 +6369,15 @@ app.post("/api/auth/signup", rateLimiter(15, 60 * 1000), async (req, res) => {
             email: generatedEmail,
             password: cleanPass,
             email_confirm: true,
-            user_metadata: { phone: cleanPhone, role: "student" },
+            user_metadata: {
+              phone: cleanPhone,
+              role: "student",
+              name: resolvedName,
+              firstName: firstName || "",
+              secondName: secondName || "",
+              thirdName: thirdName || "",
+              lastName: lastName || "",
+            },
           }),
         });
         if (sbRes.ok) {
@@ -5929,11 +6388,6 @@ app.post("/api/auth/signup", rateLimiter(15, 60 * 1000), async (req, res) => {
     }
 
     const newId = cloudUid || `st_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-    const resolvedName =
-      name ||
-      `${firstName || ''} ${secondName || ''} ${thirdName || ''} ${lastName || ''}`.trim() ||
-      existing?.name ||
-      'طالب منصة المتفلسفة ';
     const primaryParent = parentPhone || fatherPhone || motherPhone || existing?.parentPhone || '';
     const incomingFingerprint = String(req.body?.deviceFingerprint || req.headers["x-device-fingerprint"] || "").trim();
     const deviceSessionId = registerAuthoritativeUserSession({
@@ -6103,12 +6557,14 @@ app.post("/api/auth/bootstrap-admin", rateLimiter(10, 60 * 1000), async (req, re
 
     const passwordHash = hashPasswordScrypt(cleanPass);
     const nowIso = new Date().toISOString();
+    const adminCredsPayload = { email: cleanEmail, passwordHash, updatedAt: nowIso };
     ensureDataDir();
     fs.writeFileSync(
       ADMIN_CREDENTIALS_FILE,
-      JSON.stringify({ email: cleanEmail, passwordHash, updatedAt: nowIso }, null, 2),
+      JSON.stringify(adminCredsPayload, null, 2),
       { mode: 0o600, encoding: "utf8" }
     );
+    syncToCloudRest("admin_credentials", adminCredsPayload).catch(() => {});
 
     const diskUsers = readDiskUsers();
     const adminUser: any = {
@@ -6354,39 +6810,54 @@ app.post("/api/auth/login", rateLimiter(20, 60 * 1000), async (req, res) => {
       }
     }
 
-    // If Supabase Auth verified the user but `user` wasn't in diskUsers yet, fetch or construct profile
-    if (isPasswordVerified && !user) {
-      if (!user) {
-        const isTeacherEmail = (verifiedCloudEmail || "").trim().toLowerCase() === "almtflsft@gmail.com";
-        user = {
-          id: verifiedCloudUid || (isTeacherEmail ? "teacher-1791139743075" : `st_${Date.now()}`),
-          name: isTeacherEmail ? "أ/ سوزان كريم فهمي" : "طالب منصة المتفلسفة ",
-          phone: cleanDigits || (isTeacherEmail ? "" : input),
-          email: verifiedCloudEmail || `${cleanDigits}@al-motafalsifa.edu`,
-          role: isTeacherEmail ? "teacher" : "student",
-          ...(isTeacherEmail ? { subject: "الفلسفة والمنطق" } : {}),
-          platform: "al_motafalsifa",
-          status: "active",
-          schoolYear: "الصف الأول الثانوي",
-          registeredAt: new Date().toISOString().split("T")[0],
-          enrolledCourseIds: [],
-          examResults: {},
-        };
-      } else if ((user.email || "").trim().toLowerCase() === "almtflsft@gmail.com") {
-        user = {
-          ...user,
-          role: "teacher",
-          status: "active",
-          name: user.name && user.name !== "طالب منصة المتفلسفة " ? user.name : "أ/ سوزان كريم فهمي",
-          subject: user.subject || "الفلسفة والمنطق",
-        };
-      }
+    const deletedStore = readDeletedIds();
+    const isDeletedUser = user && (
+      deletedStore.users.includes(user.id) ||
+      (user.auth_uid && deletedStore.users.includes(user.auth_uid)) ||
+      (user.uid && deletedStore.users.includes(user.uid)) ||
+      (user.phone && deletedStore.users.some((id: string) => matchesPhone(id, user.phone)))
+    );
+
+    const isRejectedOrSuspended = user && ['rejected', 'suspended', 'inactive', 'disabled'].includes(String(user.status || '').toLowerCase());
+
+    if (isDeletedUser || isRejectedOrSuspended) {
+      return res.status(403).json({
+        success: false,
+        error: isDeletedUser
+          ? "عذراً، تم حذف هذا الحساب نهائياً من قِبل الإدارة. لا يمكن تسجيل الدخول."
+          : "عذراً، هذا الحساب معطل أو مرفوض من قِبل الإدارة. لا يمكن تسجيل الدخول."
+      });
     }
+
+    if (isPasswordVerified && !user) {
+      return res.status(403).json({
+        success: false,
+        error: "عذراً، تم حذف هذا الحساب من قِبل الإدارة. لا يمكن تسجيل الدخول."
+      });
+    }
+
     if (user && (user.email || "").trim().toLowerCase() === "almtflsft@gmail.com") {
+      const deletedStore = readDeletedIds();
+      const isTeacherDeleted =
+        deletedStore.users.includes(user.id) ||
+        deletedStore.users.includes(user.email) ||
+        deletedStore.users.includes(user.auth_uid) ||
+        (user.phone && deletedStore.users.some((id: string) => matchesPhone(id, user.phone)));
+      const isTeacherSuspended = ['rejected', 'suspended', 'inactive', 'disabled'].includes(String(user.status || '').toLowerCase());
+
+      if (isTeacherDeleted || isTeacherSuspended) {
+        return res.status(403).json({
+          success: false,
+          error: isTeacherDeleted
+            ? "عذراً، تم حذف حساب المعلمة نهائياً من قِبل الإدارة. لا يمكن تسجيل الدخول."
+            : "عذراً، حساب المعلمة معطل أو مرفوض من قِبل الإدارة. لا يمكن تسجيل الدخول."
+        });
+      }
+
       user = {
         ...user,
         role: "teacher",
-        status: "active",
+        status: user.status || "active",
         name: user.name && user.name !== "طالب منصة المتفلسفة " ? user.name : "أ/ سوزان كريم فهمي",
         subject: user.subject || "الفلسفة والمنطق",
       };
@@ -7127,7 +7598,11 @@ app.post("/api/exams/save", verifyCloudAuthToken, requireRestrictedTeacher, asyn
 
     if (courseUpdated) {
       writeDiskCourses(updatedCourses);
+      const authHeader = req.headers.authorization || "";
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
+      const deletedStore = readDeletedIds();
       syncToCloudRest("courses", updatedCourses).catch(() => {});
+      syncCoursesToSupabaseTables(updatedCourses, deletedStore.courses || [], idToken).catch(() => {});
     }
     syncToCloudRest("exams", currentExams).catch(() => {});
 
@@ -10429,11 +10904,14 @@ import {
   unlockCourseForStudent,
   getAppBaseUrl,
   updateFawaterakConfig,
+  replaceCouponsStoreFromCloud,
 } from "./fawaterakService";
 
 import {
   WALLET_CONFIG,
   ordersStore,
+  usedTransactionIds,
+  saveOrdersToDisk,
   createStudentWalletOrder,
   processIncomingSmsWebhook,
   adminApproveWalletOrder,
@@ -10509,6 +10987,7 @@ async function getAuthoritativeCourseFromDB(
 // API: Validate Coupon Code & Calculate Discount (Using Authoritative Server Course Price)
 app.post("/api/coupons/validate", rateLimiter(40, 5 * 60 * 1000), async (req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const { code, originalPrice = 0, courseId } = req.body || {};
     const authCourse = await getAuthoritativeCourseFromDB(courseId, Number(originalPrice) || 0);
     const result = validateCoupon(code, authCourse.price, courseId);
@@ -10527,8 +11006,9 @@ app.post("/api/coupons/validate", rateLimiter(40, 5 * 60 * 1000), async (req, re
 });
 
 // API: List All Coupons (Staff)
-app.get("/api/coupons", verifyCloudAuthToken, requireRestrictedTeacher, (_req, res) => {
+app.get("/api/coupons", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const couponsList = Array.from(couponsStore.values());
     res.json({ coupons: couponsList });
   } catch (err: any) {
@@ -10537,7 +11017,7 @@ app.get("/api/coupons", verifyCloudAuthToken, requireRestrictedTeacher, (_req, r
 });
 
 // API: Create New Coupon (Staff)
-app.post("/api/coupons", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
+app.post("/api/coupons", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const { code, discountType, discountValue, maxUses, courseIds, minCoursePrice, expiresAt, note } = req.body;
     const cleanCode = (code || "").trim().toUpperCase();
@@ -10564,7 +11044,9 @@ app.post("/api/coupons", verifyCloudAuthToken, requireRestrictedTeacher, async (
     };
 
     couponsStore.set(cleanCode, newCoupon as any);
-    syncToCloudRest("coupons", Array.from(couponsStore.values())).catch(() => {});
+    const allCoupons = Array.from(couponsStore.values());
+    saveDiskCoupons(allCoupons);
+    await syncToCloudRest("coupons", allCoupons).catch(() => {});
 
     res.json({ success: true, coupon: newCoupon });
   } catch (err: any) {
@@ -10573,7 +11055,7 @@ app.post("/api/coupons", verifyCloudAuthToken, requireRestrictedTeacher, async (
 });
 
 // API: Toggle Coupon Status (Staff)
-app.patch("/api/coupons/:code/toggle", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
+app.patch("/api/coupons/:code/toggle", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const targetCode = (req.params.code || "").trim().toUpperCase();
     const coupon = couponsStore.get(targetCode);
@@ -10582,7 +11064,9 @@ app.patch("/api/coupons/:code/toggle", verifyCloudAuthToken, requireRestrictedTe
     }
     coupon.isActive = !coupon.isActive;
     couponsStore.set(targetCode, coupon);
-    syncToCloudRest("coupons", Array.from(couponsStore.values())).catch(() => {});
+    const allCoupons = Array.from(couponsStore.values());
+    saveDiskCoupons(allCoupons);
+    await syncToCloudRest("coupons", allCoupons).catch(() => {});
 
     res.json({ success: true, isActive: coupon.isActive });
   } catch (err: any) {
@@ -10591,13 +11075,16 @@ app.patch("/api/coupons/:code/toggle", verifyCloudAuthToken, requireRestrictedTe
 });
 
 // API: Delete Coupon (Staff)
-app.delete("/api/coupons/:code", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
+app.delete("/api/coupons/:code", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const targetCode = (req.params.code || "").trim().toUpperCase();
     const coupon = couponsStore.get(targetCode);
     if (coupon) {
       couponsStore.delete(targetCode);
-      syncToCloudRest("coupons", Array.from(couponsStore.values())).catch(() => {});
+      addDeletedId("coupons", targetCode);
+      const allCoupons = Array.from(couponsStore.values());
+      saveDiskCoupons(allCoupons);
+      await syncToCloudRest("coupons", allCoupons).catch(() => {});
     }
     res.json({ success: true });
   } catch (err: any) {
@@ -10701,16 +11188,6 @@ app.all("/api/fawaterak/webhook", async (req, res) => {
           paymentMethod: payload.payment_method || invoice?.paymentMethod || "fawaterak",
           invoiceId,
         });
-
-        // The disk-only unlock helper is retained for legacy integrations, but
-        // course access is checked against platform_users. Only sync when this
-        // server has the original invoice record or an already existing account.
-        await persistConfirmedPaymentEnrollment(
-          String(studentId),
-          String(courseId),
-          invoice?.studentPhone || String(payload.studentPhone || payload.data?.customer?.phone || ""),
-          invoice?.studentName || "طالب المنصة"
-        );
 
         if (invoice) {
           invoice.status = "paid";
@@ -10822,12 +11299,17 @@ app.all("/api/fawaterak/hash-verify", async (req, res) => {
     const signature = req.headers["x-fawaterak-signature"] as string | undefined;
     const isVerified = verifyWebhookSignature(payload, signature);
 
+    const activeBase = getAppBaseUrl(req);
+    let platformHost = activeBase;
+    try {
+      platformHost = new URL(activeBase).host;
+    } catch {}
     res.json({
       success: true,
       status: "hash_active",
       verified: isVerified,
       algorithm: "SHA256",
-      platform: "motafalsifa.vercel.app",
+      platform: platformHost,
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
@@ -10874,12 +11356,6 @@ app.all("/api/fawaterak/callback", async (req, res) => {
         amount: invoice.finalAmount,
         invoiceId: String(invoiceId),
       });
-      await persistConfirmedPaymentEnrollment(
-        String(invoice.studentId),
-        String(courseId),
-        invoice.studentPhone || "",
-        invoice.studentName || "طالب المنصة"
-      );
     }
   }
 
@@ -10919,9 +11395,10 @@ app.get("/api/fawaterak/check-status", async (req, res) => {
   }
 });
 
-// API: List Fawaterak Invoices (Admin)
-app.get("/api/fawaterak/invoices", verifyCloudAuthToken, requireAdmin, (_req, res) => {
+// API: List Fawaterak Invoices (Staff)
+app.get("/api/fawaterak/invoices", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const invoicesList = Array.from(invoicesStore.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -10931,9 +11408,10 @@ app.get("/api/fawaterak/invoices", verifyCloudAuthToken, requireAdmin, (_req, re
   }
 });
 
-// API: Weekly Course Sales & Revenue Breakdown (Admin Technical Support Only)
-app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, res) => {
+// API: Weekly Course Sales & Revenue Breakdown (Teacher & Admin)
+app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const courses = readDiskCourses();
     const courseById = new Map<string, any>();
     for (const c of courses) {
@@ -10984,7 +11462,7 @@ app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, re
       transactions.push({
         id: `wg_${o.id}`,
         studentId: sid,
-        studentName: o.studentName || userObj?.name || "طالب",
+        studentName: resolvePreferredPersonName(o.studentName, userObj?.name, userObj) || "طالب",
         studentPhone: o.studentPhone || userObj?.phone || "",
         courseId: cid,
         courseTitle: o.courseTitle || courseObj?.title || "كورس تعليمي",
@@ -11011,7 +11489,7 @@ app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, re
       transactions.push({
         id: `fw_${inv.id}`,
         studentId: sid,
-        studentName: inv.studentName || userObj?.name || "طالب",
+        studentName: resolvePreferredPersonName(inv.studentName, userObj?.name, userObj) || "طالب",
         studentPhone: inv.studentPhone || userObj?.phone || "",
         courseId: cid,
         courseTitle: inv.courseTitle || courseObj?.title || "كورس تعليمي",
@@ -11038,7 +11516,7 @@ app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, re
       transactions.push({
         id: `ac_${code.code}`,
         studentId: sid,
-        studentName: code.usedByStudentName || userObj?.name || "طالب بكود تفعيل",
+        studentName: resolvePreferredPersonName(code.usedByStudentName, userObj?.name, userObj) || "طالب بكود تفعيل",
         studentPhone: code.usedByStudentPhone || userObj?.phone || "",
         courseId: cid,
         courseTitle: code.courseTitle || courseObj?.title || "كورس تعليمي",
@@ -11064,7 +11542,7 @@ app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, re
         transactions.push({
           id: `enr_${u.id}_${cid}`,
           studentId: String(u.id),
-          studentName: u.name || "طالب",
+          studentName: resolvePreferredPersonName(u.name, u.profile_data?.name, u) || "طالب",
           studentPhone: u.phone || "",
           courseId: String(cid),
           courseTitle: courseObj.title || "كورس تعليمي",
@@ -11139,18 +11617,18 @@ app.get("/api/admin/weekly-sales", verifyCloudAuthToken, requireAdmin, (_req, re
 app.get("/api/fawaterak/activation-info", verifyCloudAuthToken, requireAdmin, (req, res) => {
   const currentBase = getAppBaseUrl(req);
   return res.json({
-    platformUrl: "https://motafalsifa.vercel.app",
+    platformUrl: currentBase,
     currentOriginUrl: currentBase,
     urls: {
-      successCallback: "https://motafalsifa.vercel.app/api/fawaterak/callback?status=paid",
-      pendingCallback: "https://motafalsifa.vercel.app/api/fawaterak/callback?status=pending",
-      failedCallback: "https://motafalsifa.vercel.app/api/fawaterak/callback?status=failed",
-      paidWebhook: "https://motafalsifa.vercel.app/api/fawaterak/webhook",
-      cancellationWebhook: "https://motafalsifa.vercel.app/api/fawaterak/cancel",
-      refundWebhook: "https://motafalsifa.vercel.app/api/fawaterak/refund",
-      failedWebhook: "https://motafalsifa.vercel.app/api/fawaterak/failed",
-      hashVerifyWebhook: "https://motafalsifa.vercel.app/api/fawaterak/hash-verify",
-      checkStatus: "https://motafalsifa.vercel.app/api/fawaterak/check-status",
+      successCallback: `${currentBase}/api/fawaterak/callback?status=paid`,
+      pendingCallback: `${currentBase}/api/fawaterak/callback?status=pending`,
+      failedCallback: `${currentBase}/api/fawaterak/callback?status=failed`,
+      paidWebhook: `${currentBase}/api/fawaterak/webhook`,
+      cancellationWebhook: `${currentBase}/api/fawaterak/cancel`,
+      refundWebhook: `${currentBase}/api/fawaterak/refund`,
+      failedWebhook: `${currentBase}/api/fawaterak/failed`,
+      hashVerifyWebhook: `${currentBase}/api/fawaterak/hash-verify`,
+      checkStatus: `${currentBase}/api/fawaterak/check-status`,
     },
     config: {
       isKeyConfigured: Boolean(FAWATERAK_CONFIG.hashKey && FAWATERAK_CONFIG.hashKey.length > 10),
@@ -11170,6 +11648,14 @@ app.post("/api/fawaterak/update-keys", verifyCloudAuthToken, requireAdmin, (req,
   try {
     const { hashKey, providerKey } = req.body || {};
     const updated = updateFawaterakConfig(hashKey, providerKey);
+    syncToCloudRest(
+      "fawaterak_config",
+      encryptAuthVaultPayload({
+        hashKey: FAWATERAK_CONFIG.hashKey,
+        providerKey: FAWATERAK_CONFIG.providerKey,
+        updatedAt: new Date().toISOString(),
+      })
+    ).catch(() => {});
     return res.json({ success: true, updated });
   } catch (err: any) {
     return res.status(500).json({ error: "فشل تحديث بيانات مفاتيح فواتيرك." });
@@ -11195,6 +11681,29 @@ app.all(["/api/gateway/sms-webhook", "/api/wallet/sms-webhook"], async (req, res
     };
 
     const result = await processIncomingSmsWebhook(payload);
+    if (result && (result as any).activated && (result as any).studentId) {
+      try {
+        const { diskUsers, uIdx, studentRecord } = await resolveStudentAccountRecordFromDB(
+          (result as any).studentId,
+          (result as any).studentPhone,
+          (result as any).studentName
+        );
+        const currentCourses = Array.isArray(studentRecord.enrolledCourseIds) ? studentRecord.enrolledCourseIds : [];
+        const coursesToAdd = Array.isArray((result as any).bundleCourseIds) && (result as any).bundleCourseIds.length > 0
+          ? (result as any).bundleCourseIds
+          : [(result as any).courseId].filter(Boolean);
+        studentRecord.enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
+        studentRecord.updatedAt = new Date().toISOString();
+        if (uIdx >= 0) diskUsers[uIdx] = studentRecord;
+        else diskUsers.push(studentRecord);
+        writeDiskUsers(diskUsers);
+        syncToCloudRest("users", diskUsers).catch(() => {});
+        await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
+      } catch (e) {
+        console.error("Failed to sync sms webhook activation to user profile:", e);
+      }
+    }
+    await syncToCloudRest("wallet_orders", Array.from(ordersStore.values())).catch(() => {});
     return res.status(result.status || 200).json(result);
   } catch (err: any) {
     console.error("[SMS Gateway Webhook Error]:", err);
@@ -11267,9 +11776,11 @@ app.post("/api/gateway/create-order", verifyCloudAuthToken, rateLimiter(30, 5 * 
       finalPrice = authCourse.price;
     }
 
+    const resolvedStudentName = resolvePreferredPersonName(studentName, req.user?.name) || "طالب المنصة";
+
     const result = await createStudentWalletOrder({
       studentId: effectiveStudentId,
-      studentName: studentName || req.user?.name || "طالب المنصة",
+      studentName: resolvedStudentName,
       studentPhone: studentPhone || "",
       senderPhone: senderPhone.trim(),
       transactionId: transactionId ? String(transactionId).trim() : undefined,
@@ -11283,24 +11794,33 @@ app.post("/api/gateway/create-order", verifyCloudAuthToken, rateLimiter(30, 5 * 
       couponCode,
     });
 
-    // If unlocked immediately (e.g., 100% coupon), refresh in-memory disk users cache and unlock in users.json
+    // If unlocked immediately (e.g., 100% coupon), refresh in-memory disk users cache and unlock in users.json and Supabase
     if (result.instantActivated && result.order) {
-      const diskUsers = readDiskUsers();
-      const uIdx = diskUsers.findIndex((u: any) => String(u.id) === String(studentId));
+      const { diskUsers, uIdx, studentRecord } = await resolveStudentAccountRecordFromDB(
+        effectiveStudentId,
+        studentPhone || senderPhone,
+        resolvedStudentName
+      );
+      const currentCourses: string[] = Array.isArray(studentRecord.enrolledCourseIds)
+        ? studentRecord.enrolledCourseIds
+        : [];
+      const coursesToAdd =
+        Array.isArray(resolvedBundleCourseIds) && resolvedBundleCourseIds.length > 0
+          ? resolvedBundleCourseIds
+          : [finalCourseId];
+      studentRecord.enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
+      studentRecord.updatedAt = new Date().toISOString();
       if (uIdx >= 0) {
-        const currentCourses: string[] = Array.isArray(diskUsers[uIdx].enrolledCourseIds)
-          ? diskUsers[uIdx].enrolledCourseIds
-          : [];
-        const coursesToAdd =
-          Array.isArray(resolvedBundleCourseIds) && resolvedBundleCourseIds.length > 0
-            ? resolvedBundleCourseIds
-            : [finalCourseId];
-        diskUsers[uIdx].enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
-        writeDiskUsers(diskUsers);
-        syncToCloudRest("users", diskUsers).catch(() => {});
+        diskUsers[uIdx] = studentRecord;
+      } else {
+        diskUsers.push(studentRecord);
       }
+      writeDiskUsers(diskUsers);
+      syncToCloudRest("users", diskUsers).catch(() => {});
+      await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
     }
 
+    await syncToCloudRest("wallet_orders", Array.from(ordersStore.values())).catch(() => {});
     return res.json(result);
   } catch (err: any) {
     console.error("[Create Wallet Order Error]:", err);
@@ -11371,20 +11891,25 @@ async function resolveStudentAccountRecordFromDB(
   const diskUsers = readDiskUsers();
   const cleanPhone = String(studentPhone || "").replace(/\D/g, "");
 
-  const matchesIdentity = (u: any) => {
+  let uIdx = diskUsers.findIndex((u: any) => {
     if (!u) return false;
-    const identifiers = [u.id, u.uid, u.auth_uid, u.authUid].filter(Boolean).map(String);
-    return identifiers.includes(String(studentId)) ||
-      (cleanPhone.length >= 10 && matchesPhone(studentPhone, String(u.phone || u.phone_number || "")));
-  };
-  let uIdx = diskUsers.findIndex(matchesIdentity);
+    const uPhone = String(u.phone || "").replace(/\D/g, "");
+    return u.id === studentId || (cleanPhone.length >= 10 && uPhone === cleanPhone);
+  });
 
-  // Always merge the authoritative platform_users row, even when an older local row exists.
+  // Check Supabase Cloud users if not yet on disk
   let cloudUserFromList: any = null;
-  try {
-    const cloudUsers = await fetchPlatformUsersFromCloud();
-    cloudUserFromList = cloudUsers.find(matchesIdentity) || null;
-  } catch {}
+  if (uIdx === -1) {
+    try {
+      const cloudUsers = await fetchPlatformUsersFromCloud();
+      cloudUserFromList = cloudUsers.find(
+        (u: any) =>
+          u &&
+          (u.id === studentId ||
+            (cleanPhone.length >= 10 && String(u.phone || "").replace(/\D/g, "") === cleanPhone))
+      );
+    } catch {}
+  }
 
   const diskUser = uIdx !== -1 ? diskUsers[uIdx] : null;
   const hasDiskBalance = diskUser && typeof diskUser.walletBalance === "number";
@@ -11413,8 +11938,7 @@ async function resolveStudentAccountRecordFromDB(
   if (uIdx === -1) {
     const newStudentRecord = {
       ...(cloudUserFromList || {}),
-      id: String(cloudUserFromList?.id || studentId),
-      uid: String(cloudUserFromList?.uid || studentId),
+      id: studentId,
       name: cloudUserFromList?.name || studentName || "طالب المنصة",
       phone: cloudUserFromList?.phone || studentPhone || "",
       role: cloudUserFromList?.role || "student",
@@ -11428,12 +11952,8 @@ async function resolveStudentAccountRecordFromDB(
     diskUsers.push(newStudentRecord);
     uIdx = diskUsers.length - 1;
   } else {
-    diskUsers[uIdx] = {
-      ...(cloudUserFromList || {}),
-      ...diskUsers[uIdx],
-      walletBalance: resolvedBalance,
-      enrolledCourseIds: mergedEnrolled,
-    };
+    diskUsers[uIdx].walletBalance = resolvedBalance;
+    diskUsers[uIdx].enrolledCourseIds = mergedEnrolled;
   }
 
   return {
@@ -11443,64 +11963,6 @@ async function resolveStudentAccountRecordFromDB(
     resolvedBalance,
     hasServerBalanceRecord,
   };
-}
-
-async function persistStudentEnrollmentToCloud(diskUsers: any[], studentRecord: any, bearerToken?: string): Promise<void> {
-  writeDiskUsers(diskUsers);
-  const sbCfg = getSupabaseServerConfig();
-  if (!sbCfg.url || !sbCfg.key) {
-    return;
-  }
-  const savedToPlatformUsers = await upsertCloudPlatformUsers([studentRecord], bearerToken).catch(() => false);
-  if (!savedToPlatformUsers) {
-    throw new Error('تعذر حفظ اشتراك الطالب في قاعدة البيانات السحابية. تحقق من إعدادات Supabase وصلاحية الكتابة إلى platform_users.');
-  }
-  // Keep the legacy platform_store snapshot in sync as a secondary source.
-  await syncToCloudRest('users', diskUsers, bearerToken).catch(() => false);
-}
-
-async function persistConfirmedPaymentEnrollment(
-  studentId: string,
-  courseId: string,
-  studentPhone = "",
-  studentName = "طالب المنصة"
-): Promise<void> {
-  const cleanId = String(studentId || "").trim();
-  const cleanCourseId = String(courseId || "").trim();
-  if (!cleanId || !cleanCourseId) throw new Error("بيانات الطالب أو الكورس غير مكتملة.");
-
-  // A gateway callback may grant access only to an account already present in
-  // the platform; never create a new student from callback-provided metadata.
-  const [diskUsers, cloudUsers] = await Promise.all([
-    Promise.resolve(readDiskUsers()),
-    fetchPlatformUsersFromCloud(),
-  ]);
-  const cleanPhone = String(studentPhone || "");
-  const isSameAccount = (user: any) => {
-    if (!user) return false;
-    const ids = [user.id, user.uid, user.auth_uid, user.authUid].filter(Boolean).map(String);
-    return ids.includes(cleanId) || (cleanPhone && matchesPhone(cleanPhone, String(user.phone || user.phone_number || "")));
-  };
-  const matched = [...diskUsers, ...cloudUsers].find(isSameAccount);
-  if (!matched || (matched.role && matched.role !== "student")) {
-    throw new Error("تعذر مطابقة الفاتورة مع حساب طالب موجود في المنصة.");
-  }
-
-  const resolved = await resolveStudentAccountRecordFromDB(
-    cleanId,
-    cleanPhone,
-    matched.name || studentName
-  );
-  const student = resolved.studentRecord;
-  if (!student || (student.role && student.role !== "student")) {
-    throw new Error("تعذر تأكيد حساب الطالب قبل تفعيل الكورس.");
-  }
-  student.enrolledCourseIds = Array.from(
-    new Set([...(Array.isArray(student.enrolledCourseIds) ? student.enrolledCourseIds : []), cleanCourseId])
-  );
-  student.updatedAt = new Date().toISOString();
-  resolved.diskUsers[resolved.uIdx] = student;
-  await persistStudentEnrollmentToCloud(resolved.diskUsers, student);
 }
 
 app.get("/api/courses/:courseId/enrollment-status", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
@@ -11568,28 +12030,15 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
     if (!effectiveStudentId) {
       return res.status(401).json({ error: "يرجى تسجيل الدخول بحساب الطالب أولاً." });
     }
-    if (!isStaffUser(req.user)) {
-      const authIds = new Set([req.user?.uid, req.user?.id].filter(Boolean).map(String));
-      const allowedIds = new Set(authIds);
-      const authEmail = String(req.user?.email || "").trim().toLowerCase();
-      const authPhone = String(req.user?.phone_number || req.user?.phone || "");
-      if (!allowedIds.has(String(effectiveStudentId))) {
-        const cloudUsers = await fetchPlatformUsersFromCloud().catch(() => []);
-        const candidates = [...readDiskUsers(), ...(Array.isArray(cloudUsers) ? cloudUsers : [])];
-        const ownRecords = candidates.filter((record: any) => {
-          if (!record) return false;
-          const recordIds = [record.id, record.uid, record.auth_uid, record.authUid].filter(Boolean).map(String);
-          return recordIds.some((id) => authIds.has(id)) ||
-            (authEmail && String(record.email || "").trim().toLowerCase() === authEmail) ||
-            (authPhone && matchesPhone(authPhone, String(record.phone || record.phone_number || "")));
-        });
-        ownRecords.forEach((record: any) =>
-          [record.id, record.uid, record.auth_uid, record.authUid].filter(Boolean).forEach((id: any) => allowedIds.add(String(id)))
-        );
-      }
-      if (!allowedIds.has(String(effectiveStudentId))) {
-        return res.status(403).json({ error: "غير مصرح: لا يمكنك تفعيل اشتراك لحساب مستخدم آخر." });
-      }
+    const reqEmailLower = String(req.user?.email || "").trim().toLowerCase();
+    const reqPhoneDigits = String(req.user?.phone || "").replace(/\D/g, "");
+    const cleanStudentPhone = String(studentPhone || "").replace(/\D/g, "");
+    const matchesIdentity =
+      req.user?.uid === effectiveStudentId ||
+      (reqPhoneDigits && cleanStudentPhone && matchesPhone(reqPhoneDigits, cleanStudentPhone)) ||
+      (reqEmailLower && reqEmailLower.endsWith("@al-motafalsifa.edu") && cleanStudentPhone && matchesPhone(reqEmailLower.split("@")[0], cleanStudentPhone));
+    if (!isStaffUser(req.user) && !matchesIdentity) {
+      return res.status(403).json({ error: "غير مصرح: لا يمكنك تفعيل اشتراك لحساب مستخدم آخر." });
     }
 
     // 1. Fetch authoritative course price from the server database (Prevents any client-side price manipulation)
@@ -11617,9 +12066,9 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
     // 3. Locate student record & existing account balance in server database (users.json + Supabase)
     const { diskUsers, uIdx, studentRecord, resolvedBalance } =
       await resolveStudentAccountRecordFromDB(
-        studentId,
+        effectiveStudentId,
         studentPhone || "",
-        studentName,
+        resolvePreferredPersonName(studentName, req.user?.name),
         typeof accountBalance === "number" ? accountBalance : undefined
       );
 
@@ -11631,9 +12080,6 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       hour: "2-digit",
       minute: "2-digit",
     });
-
-    const authHeader = req.headers.authorization || "";
-    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
 
     // ========================================================================
     // CASE A: 100% DISCOUNT COUPON OR FREE COURSE ('coupon_100')
@@ -11649,25 +12095,33 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       if (validatedCouponObj) {
         validatedCouponObj.usedCount = (Number(validatedCouponObj.usedCount) || 0) + 1;
         couponsStore.set(validatedCouponObj.code.toUpperCase(), validatedCouponObj);
-        saveDiskCoupons(Array.from(couponsStore.values()));
+        const allCoupons = Array.from(couponsStore.values());
+        saveDiskCoupons(allCoupons);
+        await syncToCloudRest("coupons", allCoupons).catch(() => {});
       }
 
       const nextEnrolled = Array.from(new Set([...(studentRecord.enrolledCourseIds || []), courseId]));
       studentRecord.enrolledCourseIds = nextEnrolled;
       studentRecord.updatedAt = nowIso;
       diskUsers[uIdx] = studentRecord;
-      await persistStudentEnrollmentToCloud(diskUsers, studentRecord, idToken);
-
-      await unlockCourseForStudent({
-        studentId: studentRecord.id,
-        studentName: studentRecord.name || studentName,
-        studentPhone: studentRecord.phone || studentPhone,
-        courseId,
-        courseTitle: authCourse.title,
-        amount: 0,
-        paymentMethod: validatedCouponObj ? `coupon_100_${validatedCouponObj.code}` : "free_course",
-        invoiceId: `FREE100_${Date.now()}`,
-      });
+      writeDiskUsers(diskUsers);
+      syncToCloudRest("users", diskUsers).catch(() => {});
+      await Promise.race([
+        Promise.allSettled([
+          upsertCloudPlatformUsers([studentRecord]),
+          unlockCourseForStudent({
+            studentId: studentRecord.id,
+            studentName: studentRecord.name || studentName,
+            studentPhone: studentRecord.phone || studentPhone,
+            courseId,
+            courseTitle: authCourse.title,
+            amount: 0,
+            paymentMethod: validatedCouponObj ? `coupon_100_${validatedCouponObj.code}` : "free_course",
+            invoiceId: `FREE100_${Date.now()}`,
+          }),
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
 
       const { password: _, ...safeUser } = studentRecord;
       return res.json({
@@ -11700,10 +12154,10 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
         return res.status(400).json({ error: "الرجاء إدخال كود كارت شراء الكورس أولاً." });
       }
 
-      // SECURITY: Only validate against authoritative server & Supabase access codes
+      // SECURITY: Only validate against authoritative server & Supabase access codes (never merge untrusted clientKnownCodes)
       let serverCodes = loadServerAccessCodes();
-      let fromAccessCodesTable = false;
 
+      // Also check Supabase access_codes if code not yet in local list
       let codeIdx = serverCodes.findIndex(
         (c: any) =>
           String(c.code || "").trim().toUpperCase() === cleanCardCode &&
@@ -11736,38 +12190,6 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       }
 
       if (codeIdx === -1) {
-        try {
-          const sbCfg = getSupabaseServerConfig();
-          const authJwt = sbCfg.serviceRoleKey || idToken || sbCfg.key;
-          if (sbCfg.url && sbCfg.key && authJwt) {
-            const tableRes = await fetch(
-              `${sbCfg.url}/rest/v1/access_codes?code=ilike.${encodeURIComponent(cleanCardCode)}&limit=1`,
-              {
-                headers: { apikey: sbCfg.anonKey || sbCfg.key, Authorization: `Bearer ${authJwt}` },
-                signal: AbortSignal.timeout(3500),
-              }
-            );
-            if (tableRes.ok) {
-              const rows = await tableRes.json();
-              const row = Array.isArray(rows) ? rows[0] : null;
-              if (row && (!row.course_id || row.course_id === "*" || row.course_id === courseId)) {
-                fromAccessCodesTable = true;
-                const mappedCard = {
-                  ...(row.payload || {}),
-                  code: row.code,
-                  courseId: row.course_id || "*",
-                  isUsed: Boolean(row.is_used),
-                  usedByStudentId: row.used_by || row.payload?.usedByStudentId,
-                };
-                serverCodes.push(mappedCard);
-                codeIdx = serverCodes.length - 1;
-              }
-            }
-          }
-        } catch {}
-      }
-
-      if (codeIdx === -1) {
         return res.status(404).json({
           error: "عذراً، كود كارت شراء الكورس غير صحيح أو لا ينتمي لهذا الكورس. يرجى التأكد من الكود أو مراجعة الإدارة.",
         });
@@ -11791,37 +12213,16 @@ app.post("/api/courses/subscribe-db", verifyCloudAuthToken, rateLimiter(35, 5 * 
       };
       serverCodes[codeIdx] = updatedCard;
       saveServerAccessCodes(serverCodes);
-
-      if (fromAccessCodesTable) {
-        try {
-          const sbCfg = getSupabaseServerConfig();
-          const authJwt = sbCfg.serviceRoleKey || idToken || sbCfg.key;
-          if (sbCfg.url && sbCfg.key && authJwt) {
-            await fetch(`${sbCfg.url}/rest/v1/access_codes?code=eq.${encodeURIComponent(updatedCard.code)}`, {
-              method: "PATCH",
-              headers: {
-                apikey: sbCfg.anonKey || sbCfg.key,
-                Authorization: `Bearer ${authJwt}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                is_used: true,
-                used_by: studentRecord.id,
-                payload: updatedCard,
-                updated_at: nowIso,
-              }),
-              signal: AbortSignal.timeout(3500),
-            }).catch(() => null);
-          }
-        } catch {}
-      }
+      await syncToCloudRest("access_codes", serverCodes).catch(() => {});
 
       // Enroll student in database
       const nextEnrolled = Array.from(new Set([...(studentRecord.enrolledCourseIds || []), courseId]));
       studentRecord.enrolledCourseIds = nextEnrolled;
       studentRecord.updatedAt = nowIso;
       diskUsers[uIdx] = studentRecord;
-      await persistStudentEnrollmentToCloud(diskUsers, studentRecord, idToken);
+      writeDiskUsers(diskUsers);
+      syncToCloudRest("users", diskUsers).catch(() => {});
+      await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
 
       await unlockCourseForStudent({
         studentId: studentRecord.id,
@@ -11883,6 +12284,7 @@ app.get("/api/gateway/order-status/:orderId", verifyCloudAuthToken, async (req: 
 // 4. List All Orders for Teacher / Admin Dashboard
 app.get("/api/gateway/orders", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const allOrders = Array.from(ordersStore.values());
     allOrders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -11893,7 +12295,7 @@ app.get("/api/gateway/orders", verifyCloudAuthToken, requireOwnerTeacherOrAdmin,
       config: {
         receivingWalletNumber: WALLET_CONFIG.receivingWalletNumber,
         receivingWalletName: WALLET_CONFIG.receivingWalletName,
-        webhookUrl: "https://motafalsifa.vercel.app/api/gateway/sms-webhook",
+        webhookUrl: `${getAppBaseUrl(_req)}/api/gateway/sms-webhook`,
       },
     });
   } catch (err: any) {
@@ -11911,21 +12313,34 @@ app.post("/api/gateway/orders/:orderId/approve", verifyCloudAuthToken, requireOw
       if (reviewedBy) {
         result.order.reviewedBy = String(reviewedBy);
       }
-      const diskUsers = readDiskUsers();
-      const uIdx = diskUsers.findIndex((u: any) => String(u.id) === String(result.order.studentId));
-      if (uIdx >= 0) {
-        const currentCourses: string[] = Array.isArray(diskUsers[uIdx].enrolledCourseIds)
-          ? diskUsers[uIdx].enrolledCourseIds
+      try {
+        const { diskUsers, uIdx, studentRecord } = await resolveStudentAccountRecordFromDB(
+          result.order.studentId,
+          result.order.studentPhone || result.order.senderPhone,
+          result.order.studentName
+        );
+        const currentCourses: string[] = Array.isArray(studentRecord.enrolledCourseIds)
+          ? studentRecord.enrolledCourseIds
           : [];
         const coursesToAdd =
           Array.isArray(result.order.bundleCourseIds) && result.order.bundleCourseIds.length > 0
             ? result.order.bundleCourseIds
-            : [result.order.courseId];
-        diskUsers[uIdx].enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
+            : [result.order.courseId].filter(Boolean);
+        studentRecord.enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
+        studentRecord.updatedAt = new Date().toISOString();
+        if (uIdx >= 0) {
+          diskUsers[uIdx] = studentRecord;
+        } else {
+          diskUsers.push(studentRecord);
+        }
         writeDiskUsers(diskUsers);
         syncToCloudRest("users", diskUsers).catch(() => {});
+        await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
+      } catch (e) {
+        console.error("Failed to sync approved student enrollment to cloud:", e);
       }
     }
+    await syncToCloudRest("wallet_orders", Array.from(ordersStore.values())).catch(() => {});
     return res.json(result);
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "فشل اعتماد الطلب." });
@@ -11938,6 +12353,7 @@ app.post("/api/gateway/orders/:orderId/reject", verifyCloudAuthToken, requireOwn
     const { orderId } = req.params;
     const { reason } = req.body || {};
     const result = await adminRejectWalletOrder(orderId, reason);
+    await syncToCloudRest("wallet_orders", Array.from(ordersStore.values())).catch(() => {});
     return res.json(result);
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "فشل رفض الطلب." });
@@ -11958,6 +12374,31 @@ app.post("/api/gateway/simulate-sms", verifyCloudAuthToken, requireOwnerTeacherO
       secret: WALLET_CONFIG.webhookSecret,
     });
 
+    if (result && (result as any).activated && (result as any).studentId) {
+      try {
+        const { diskUsers, uIdx, studentRecord } = await resolveStudentAccountRecordFromDB(
+          (result as any).studentId,
+          (result as any).studentPhone,
+          (result as any).studentName
+        );
+        const currentCourses = Array.isArray(studentRecord.enrolledCourseIds) ? studentRecord.enrolledCourseIds : [];
+        const coursesToAdd = Array.isArray((result as any).bundleCourseIds) && (result as any).bundleCourseIds.length > 0
+          ? (result as any).bundleCourseIds
+          : [(result as any).courseId].filter(Boolean);
+        studentRecord.enrolledCourseIds = Array.from(new Set([...currentCourses, ...coursesToAdd]));
+        studentRecord.updatedAt = new Date().toISOString();
+        if (uIdx >= 0) diskUsers[uIdx] = studentRecord;
+        else diskUsers.push(studentRecord);
+        writeDiskUsers(diskUsers);
+        syncToCloudRest("users", diskUsers).catch(() => {});
+        await upsertCloudPlatformUsers([studentRecord]).catch(() => false);
+      } catch (e) {
+        console.error("Failed to sync simulated sms activation to user profile:", e);
+      }
+    }
+
+    await syncToCloudRest("wallet_orders", Array.from(ordersStore.values())).catch(() => {});
+
     return res.json({
       simulation: true,
       result,
@@ -11972,7 +12413,7 @@ app.get("/api/gateway/config", (req, res) => {
   return res.json({
     receivingWalletNumber: WALLET_CONFIG.receivingWalletNumber,
     receivingWalletName: WALLET_CONFIG.receivingWalletName,
-    webhookUrl: "https://motafalsifa.vercel.app/api/gateway/sms-webhook",
+    webhookUrl: `${getAppBaseUrl(req)}/api/gateway/sms-webhook`,
     taskerPayloadTemplate: JSON.stringify({
       sender: "%SMSRF",
       message: "%SMSRB",
@@ -11988,12 +12429,21 @@ app.post("/api/gateway/config", verifyCloudAuthToken, requireOwnerTeacherOrAdmin
       webhookSecret,
       receivingWalletName,
     });
+    syncToCloudRest(
+      "wallet_config",
+      encryptAuthVaultPayload({
+        receivingWalletNumber: updated.receivingWalletNumber,
+        receivingWalletName: updated.receivingWalletName,
+        webhookSecret: updated.webhookSecret,
+        updatedAt: new Date().toISOString(),
+      })
+    ).catch(() => {});
     return res.json({
       success: true,
       config: {
         receivingWalletNumber: updated.receivingWalletNumber,
         receivingWalletName: updated.receivingWalletName,
-        webhookUrl: "https://motafalsifa.vercel.app/api/gateway/sms-webhook",
+        webhookUrl: `${getAppBaseUrl(req)}/api/gateway/sms-webhook`,
       },
     });
   } catch (err: any) {
@@ -12454,9 +12904,10 @@ app.get("/api/support-chat/ticket/:ticketId", (req, res) => {
   }
 });
 
-// 3. Get all tickets for Admin Dashboard
-app.get("/api/support-chat/tickets", verifyCloudAuthToken, requireAdmin, (_req, res) => {
+// 3. Get all tickets for Admin/Teacher Dashboard
+app.get("/api/support-chat/tickets", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const sorted = [...memorySupportTickets].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
     return res.json({ success: true, tickets: sorted });
   } catch (err: any) {
@@ -12549,8 +13000,8 @@ app.post("/api/support-chat/mark-read", async (req, res) => {
   }
 });
 
-// 6. Delete a support ticket (Admin)
-app.delete("/api/support-chat/ticket/:ticketId", verifyCloudAuthToken, requireAdmin, async (req, res) => {
+// 6. Delete a support ticket (Admin & Teacher)
+app.delete("/api/support-chat/ticket/:ticketId", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const ticketId = req.params.ticketId;
     memorySupportTickets = memorySupportTickets.filter((t) => t.id !== ticketId);
@@ -12725,8 +13176,9 @@ function saveBundlesToDisk(bundles: any[]): void {
   }
 }
 
-app.get("/api/bundles", (_req, res) => {
+app.get("/api/bundles", async (_req, res) => {
   try {
+    await hydrateServerFromCloud(false).catch(() => {});
     const bundles = loadBundlesFromDisk();
     return res.json({ bundles });
   } catch (err: any) {
@@ -12734,7 +13186,7 @@ app.get("/api/bundles", (_req, res) => {
   }
 });
 
-app.post("/api/bundles", verifyCloudAuthToken, requireAdmin, (req, res) => {
+app.post("/api/bundles", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const {
       title,
@@ -12784,6 +13236,7 @@ app.post("/api/bundles", verifyCloudAuthToken, requireAdmin, (req, res) => {
     const bundles = loadBundlesFromDisk();
     bundles.unshift(newBundle);
     saveBundlesToDisk(bundles);
+    await syncToCloudRest("bundles", bundles).catch(() => {});
 
     return res.json({ success: true, bundle: newBundle, bundles });
   } catch (err: any) {
@@ -12791,11 +13244,13 @@ app.post("/api/bundles", verifyCloudAuthToken, requireAdmin, (req, res) => {
   }
 });
 
-app.delete("/api/bundles/:id", verifyCloudAuthToken, requireAdmin, (req, res) => {
+app.delete("/api/bundles/:id", verifyCloudAuthToken, requireOwnerTeacherOrAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const bundles = loadBundlesFromDisk().filter((b: any) => String(b.id) !== String(id));
     saveBundlesToDisk(bundles);
+    addDeletedId("bundles", id);
+    await syncToCloudRest("bundles", bundles).catch(() => {});
     return res.json({ success: true, bundles });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "فشل حذف الباقة." });
@@ -13190,7 +13645,7 @@ app.post("/api/onedrive/cloudshell-sync", rateLimiter(10, 5 * 60 * 1000), async 
       if (meRes.data) {
         ownerName = meRes.data.displayName || ownerName;
         ownerEmail = meRes.data.mail || meRes.data.userPrincipalName || "";
-        mySiteUrl = "https://fayoum3moe-my.sharepoint.com/personal/471331550_fayoum3_moe_edu_eg/_layouts/15/onedrive.aspx";
+        mySiteUrl = "";
         driveOk = true;
       }
     } catch {}
@@ -13551,7 +14006,7 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
               const uidRes = await fetch(
                 `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilter)})&limit=3`,
                 {
-                  headers: { apikey: key, Authorization: `Bearer ${key}` },
+                  headers: buildSupabaseRestHeaders(key),
                   signal: AbortSignal.timeout(2500),
                 }
               ).catch(() => null);
@@ -13591,7 +14046,7 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
               const uidRes = await fetch(
                 `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilter)})&limit=3`,
                 {
-                  headers: { apikey: key, Authorization: `Bearer ${key}` },
+                  headers: buildSupabaseRestHeaders(key),
                   signal: AbortSignal.timeout(2500),
                 }
               ).catch(() => null);
@@ -13724,24 +14179,51 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
     }
 
     const uid = String(u?.uid || u?.id || `guest_${Date.now()}`);
-    const isTeacher = u?.role === "teacher" || u?.role === "admin" || u?.role === "assistant" || u?.admin === true;
+    const isTeacher = isStaffUser(u);
 
-    if (!courseId || !sessionId) {
-      return res.status(400).json({ success: false, error: 'معرّف الحصة والكورس مطلوبان.' });
+    if (!courseId) {
+      return res.status(400).json({ success: false, error: 'معرّف الكورس مطلوب.' });
     }
-    const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
-    const matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId);
-    if (!matchedSession || String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
-      return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+    let targetCourse = readDiskCourses().find((c: any) => String(c.id) === courseId);
+    if (!targetCourse) {
+      const cloudCourses = await fetchCloudCourses().catch(() => null);
+      if (Array.isArray(cloudCourses)) {
+        targetCourse = cloudCourses.find((c: any) => String(c.id) === courseId);
+      }
     }
-    if (!isTeacher && matchedSession.status !== 'live') {
-      return res.status(403).json({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' });
+    if (!targetCourse) {
+      return res.status(404).json({ success: false, error: 'الكورس غير موجود.' });
     }
-    const targetCourse = readDiskCourses().find((c: any) => String(c.id) === courseId);
-    if (!targetCourse || targetCourse.deliveryMode !== 'live') {
-      return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
+
+    let matchedSession: any = null;
+    if (sessionId) {
+      const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
+      matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId);
+      if (!matchedSession || String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
+        return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+      }
+      if (!isTeacher && matchedSession.status !== 'live') {
+        return res.status(403).json({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' });
+      }
+      if (targetCourse.deliveryMode !== 'live') {
+        return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
+      }
+    } else {
+      // Inline lesson agora:// channel inside a recorded/integrated course
+      const hasInlineAgoraVideo = (targetCourse.lessons || []).some((lesson: any) =>
+        (lesson?.videos || []).some((v: any) => {
+          const ch = String(v?.agoraChannel || '').trim();
+          const uStr = String(v?.url || '').trim();
+          return ch === channel || uStr === `agora://${channel}`;
+        })
+      );
+      if (!hasInlineAgoraVideo) {
+        return res.status(403).json({ success: false, error: 'قناة البث المباشر غير مسجلة في دروس هذا الكورس.' });
+      }
     }
+
     if (!isTeacher) {
+      const isFreeCourse = Number(targetCourse.price || 0) === 0;
       const lookupKey = String(u.email || u.phone_number || u.uid || '').trim();
       const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
       const diskUsers = readDiskUsers();
@@ -13752,13 +14234,13 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
       );
       const enrolledIds = [u.enrolledCourseIds, fullUser?.enrolledCourseIds, matchedUser?.enrolledCourseIds]
         .filter(Array.isArray).flat();
-      if (!enrolledIds.some((id: any) => String(id) === courseId)) {
+      if (!isFreeCourse && !enrolledIds.some((id: any) => String(id) === courseId)) {
         return res.status(403).json({ success: false, error: 'هذا البث متاح للطلاب المشتركين في الكورس فقط.' });
       }
     }
 
     let isApprovedSpeaker = false;
-    if (!isTeacher && Array.isArray(matchedSession.approvedSpeakerIds)) {
+    if (!isTeacher && matchedSession && Array.isArray(matchedSession.approvedSpeakerIds)) {
       isApprovedSpeaker = matchedSession.approvedSpeakerIds.some(
         (spId: any) => String(spId) === uid || (u?.id && String(spId) === String(u.id))
       );
@@ -13812,6 +14294,7 @@ app.get("/api/mux/dual-account/status", (_req, res) => {
 app.post("/api/mux/dual-account/switch", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
   const target = req.body?.target === 2 ? 2 : 1;
   const status = switchMuxAccount(target);
+  syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
   return res.json({ success: true, message: `تم تفعيل حساب Mux رقم ${target} بنجاح!`, ...status });
 });
 
@@ -13821,6 +14304,7 @@ app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestr
   const tokenSecret = typeof req.body?.tokenSecret === "string" ? req.body.tokenSecret.trim() : "";
   if (req.body?.clear === true) {
     const status = clearRuntimeMuxAccount(account);
+    syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
     return res.json({ success: true, message: `تم مسح بيانات الجلسة لحساب Mux رقم ${account}.`, ...status });
   }
   if (!tokenId || !tokenSecret) {
@@ -13831,6 +14315,7 @@ app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestr
     tokenSecret,
     label: req.body?.label,
   });
+  syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
   return res.json({ success: true, message: `تم ربط حساب Mux رقم ${account} في جلسة الخادم بنجاح!`, ...status });
 });
 
@@ -13839,6 +14324,7 @@ app.post("/api/mux/signing-key/create", verifyCloudAuthToken, requireRestrictedT
   if (!result.success) {
     return res.status(400).json({ success: false, error: result.error || "فشل إنشاء مفتاح التوقيع على Mux." });
   }
+  syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
   return res.json({
     success: true,
     signingKeyId: result.signingKeyId,
@@ -13846,6 +14332,71 @@ app.post("/api/mux/signing-key/create", verifyCloudAuthToken, requireRestrictedT
     ...getMuxAccountStatus(),
   });
 });
+
+// ============================================================================
+// DOODSTREAM LOCAL UPLOAD & CONFIG ENDPOINTS
+// ============================================================================
+const DOOD_TEMP_UPLOAD_DIR = path.join("/tmp", "dood_uploads");
+try {
+  if (!fs.existsSync(DOOD_TEMP_UPLOAD_DIR)) fs.mkdirSync(DOOD_TEMP_UPLOAD_DIR, { recursive: true });
+} catch {}
+
+const doodMulterUpload = multer({
+  dest: DOOD_TEMP_UPLOAD_DIR,
+  limits: { fileSize: 500 * 1024 * 1024 },
+});
+
+app.get("/api/dood/status", verifyCloudAuthToken, requireRestrictedTeacher, (_req, res) => {
+  const cfg = getDoodConfig();
+  return res.json({
+    success: true,
+    isConfigured: isDoodConfigured(),
+    baseUrl: cfg.baseUrl,
+  });
+});
+
+app.post("/api/dood/config", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
+  const { apiKey, baseUrl } = req.body || {};
+  if (!apiKey || String(apiKey).trim().length < 6) {
+    return res.status(400).json({ success: false, error: "يرجى إدخال مفتاح DoodStream API صالح." });
+  }
+  const result = updateDoodConfig(String(apiKey), baseUrl ? String(baseUrl) : undefined);
+  return res.json(result);
+});
+
+app.post(
+  "/api/dood/upload/local",
+  verifyCloudAuthToken,
+  requireRestrictedTeacher,
+  doodMulterUpload.single("file"),
+  async (req: AuthenticatedRequest & { file?: Express.Multer.File }, res) => {
+    const tempFilePath = req.file?.path;
+    try {
+      if (!isDoodConfigured()) {
+        return res.status(400).json({
+          success: false,
+          error: "مفتاح DoodStream API غير مضبوط. يرجى إضافة DOOD_API_KEY في متغيرات البيئة.",
+        });
+      }
+      if (!req.file || !tempFilePath) {
+        return res.status(400).json({ success: false, error: "يرجى اختيار ملف فيديو للرفع." });
+      }
+      const data = await uploadLocalVideoToDood(tempFilePath, req.file.originalname);
+      return res.json({ success: true, data });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "فشل رفع الفيديو إلى DoodStream.",
+      });
+    } finally {
+      if (tempFilePath) {
+        try {
+          if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
+        } catch {}
+      }
+    }
+  }
+);
 
 // 1. Initialize temporary chunked upload before AES-128 slicing
 app.post("/api/github-hls/upload/init", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
@@ -14217,7 +14768,7 @@ app.get("/api/github-hls/:videoId/enc.key", async (req, res) => {
   return res.send(keyBuf);
 });
 
-app.post("/api/github-hls/visibility", verifyCloudAuthToken, requireAdmin, async (_req, res) => {
+app.post("/api/github-hls/visibility", verifyCloudAuthToken, requireRestrictedTeacher, async (_req, res) => {
   try {
     // Always enforce Private mode so original repository assets stay invisible on GitHub
     const result = await setVaultRepoVisibility(true);
@@ -14493,8 +15044,10 @@ registerLiveStudioRoutes(app, {
   verifyBearerTokenStrict,
   fetchCloudDocData,
   syncToCloudRest,
+  appendServerNotification,
   getSupabaseServerConfig,
   readDiskCourses,
+  fetchCloudCourses,
   readDiskUsers,
   findUserByPhoneOrEmail,
   matchesPhone,

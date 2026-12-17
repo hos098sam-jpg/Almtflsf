@@ -62,7 +62,6 @@ import {
 } from 'lucide-react';
 import { LuckyWheelModal } from './LuckyWheelModal';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
-import { LiveSessionsHub } from './LiveSessionsHub';
 const motafalsifaLogo = '/logo.png';
 import { getClientAuthHeaders } from '../utils/authToken';
 import {
@@ -71,21 +70,18 @@ import {
   normalizeGrade,
   OFFICIAL_SCHOOL_GRADES,
   isPrimaryOrPrepGrade,
-  isThirdSecondaryGrade,
   isStudentCurrentlyOnline,
 } from '../utils/studentStats';
+import { matchesUrlId, toCleanUrlId } from '../utils/urlRouter';
 import {
   User,
   Course,
-  CourseDeliveryMode,
   CourseExam,
   PlatformSettings,
   ExamQuestion,
-  SchoolYearGrade,
   StudentExamSubmission,
   PlatformNotification
 } from '../types';
-import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import { AdminSupportChatTab } from './AdminSupportChatTab';
 import { WeeklyCourseSalesPage } from './WeeklyCourseSalesPage';
@@ -107,9 +103,13 @@ import {
   getCloudSyncStatus,
   CloudSyncState,
   getStudentEnrolledCourses,
-  saveStudentEnrolledCourses
+  saveStudentEnrolledCourses,
+  updateLocalUsersCacheOnly,
+  getLastSingleUserSaveError
 } from '../data/initialData';
+import { formatStudentDisplayName } from '../utils/nameUtils';
 import { compressImageFile } from '../utils/imageUtils';
+import { ConfirmDialog } from './ConfirmDialog';
 import {
   broadcastNotification,
   getSavedNotifications,
@@ -154,7 +154,6 @@ type AdminTabType =
   | 'weekly_sales'
   | 'students'
   | 'courses'
-  | 'live_studio'
   | 'manual_exam'
   | 'settings'
   | 'notifications'
@@ -187,10 +186,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (requestedTab === 'lucky_wheel') {
       setIsLuckyWheelOpen(true);
+    } else if (requestedTab === 'live_studio') {
+      setActiveTabState('courses');
     } else if (requestedTab && requestedTab !== 'competitions') {
       setActiveTabState(requestedTab as AdminTabType);
     }
-  }, [requestedTab, requestedTabNonce]);
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const cid = params.get('courseId');
+      if (cid && courses.length > 0) {
+        const matched = courses.find((c) => matchesUrlId(c.id, cid));
+        if (matched) setSelectedCourseForExam(matched.id);
+      }
+    }
+  }, [requestedTab, requestedTabNonce, courses]);
 
   useEffect(() => {
     const handleOpenLuckyWheel = () => {
@@ -200,8 +209,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => window.removeEventListener('open-admin-lucky-wheel', handleOpenLuckyWheel);
   }, []);
 
-  // --- Feedback Toast ---
+  // --- Feedback Toast & Confirm Dialog ---
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => void } | null>(null);
   const showFeedback = (text: string, type: 'success' | 'error' = 'success') => {
     setFeedbackMsg({ text, type });
     setTimeout(() => setFeedbackMsg(null), 4000);
@@ -224,7 +234,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [supabaseKeyInput, setSupabaseKeyInput] = useState<string>(() => getSupabaseAnonKey());
   const [supabaseHealth, setSupabaseHealth] = useState<SupabaseHealthStatus | null>(null);
   const [isCheckingSupabase, setIsCheckingSupabase] = useState<boolean>(false);
-  const [sbAuthEmail, setSbAuthEmail] = useState<string>(() => currentUser?.email || 'ho1029ssam@gmail.com');
+  const [sbAuthEmail, setSbAuthEmail] = useState<string>(() => currentUser?.email || '');
   const [sbAuthPassword, setSbAuthPassword] = useState<string>('');
   const [isConnectingSbAuth, setIsConnectingSbAuth] = useState<boolean>(false);
   const [isCreatingMuxSigningKey, setIsCreatingMuxSigningKey] = useState(false);
@@ -236,12 +246,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     'clear_sb' | 'clear_cache' | 'clear_courses' | 'clear_students' | 'clear_all' | null
   >(null);
   const [expandedStudentActionsId, setExpandedStudentActionsId] = useState<string | null>(null);
+  const [savingEnrollmentCourseKey, setSavingEnrollmentCourseKey] = useState<string | null>(null);
 
   const fetchMediaInfraStatus = async () => {
     try {
       const [muxRes, agoraRes] = await Promise.all([
-        fetch('/api/mux/dual-account/status').then((r) => r.json()).catch(() => null),
-        fetch('/api/live/agora/config').then((r) => r.json()).catch(() => null),
+        fetch('/api/mux/dual-account/status', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
+        fetch('/api/live/agora/config', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
       ]);
       if (muxRes?.success) setMuxInfraStatus(muxRes);
       if (agoraRes?.success) setAgoraInfraStatus(agoraRes);
@@ -438,40 +449,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteNotification = (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا الإشعار؟ سيتم حذفه من كافة أجهزة الطلاب عبر السحابة.')) {
-      deleteNotification(id);
-      setSavedNotifsList(getSavedNotifications());
-      showFeedback('تم حذف الإشعار بنجاح من السحابة 🗑️', 'success');
-    }
+    setConfirmDialog({
+      title: 'حذف الإشعار',
+      message: 'هل أنت متأكد من حذف هذا الإشعار؟ سيتم حذفه من كافة أجهزة الطلاب عبر السحابة.',
+      confirmLabel: 'حذف الإشعار',
+      onConfirm: () => {
+        deleteNotification(id);
+        setSavedNotifsList(getSavedNotifications());
+        showFeedback('تم حذف الإشعار بنجاح من السحابة 🗑️', 'success');
+        setConfirmDialog(null);
+      },
+    });
   };
 
   const handleClearAllNotifications = () => {
-    if (window.confirm('هل تريد مسح سجل الإشعارات بالكامل؟ سيتم إزالته من السحابة ولدى كافة الطلاب.')) {
-      clearAllNotifications();
-      setSavedNotifsList([]);
-      showFeedback('تم تفريغ سجل الإشعارات بالكامل من السحابة 🧹', 'success');
-    }
-  };
-
-  const handleApplyTemplate = (title: string, msg: string, priority: 'normal' | 'urgent', target: 'all' | 'students' | 'parents') => {
-    setNotifTitle(title);
-    setNotifMessage(msg);
-    setNotifPriority(priority);
-    setNotifTarget(target);
-    showFeedback('تم تطبيق قالب الإشعار! يمكنك تعديله والضغط على إرسال.', 'success');
+    setConfirmDialog({
+      title: 'مسح جميع الإشعارات',
+      message: 'هل تريد مسح سجل الإشعارات بالكامل؟ سيتم إزالته من السحابة ولدى كافة الطلاب.',
+      confirmLabel: 'مسح الكل',
+      onConfirm: () => {
+        clearAllNotifications();
+        setSavedNotifsList([]);
+        showFeedback('تم تفريغ سجل الإشعارات بالكامل من السحابة 🧹', 'success');
+        setConfirmDialog(null);
+      },
+    });
   };
 
   const handleTestDeviceNotification = async () => {
     const granted = await requestDeviceNotificationPermission();
     if (granted) {
-      await broadcastNotification(
-        '🔔 اختبار إشعار الجهاز والسحابة',
-        'يعمل نظام إشعارات الأجهزة وسحابة Supabase بنجاح على منصة المتفلسفة التعليمية!',
-        'normal',
-        'all'
-      );
-      setSavedNotifsList(getSavedNotifications());
-      showFeedback('تم إرسال إشعار تجريبي يظهر على جهازك ومتزامن مع السحابة الآن بنجاح! ☁️', 'success');
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        try {
+          new Notification('منصة المتفلسفة التعليمية', {
+            body: 'إشعارات المتصفح مفعلة وتعمل بنجاح على هذا الجهاز.',
+            icon: '/logo.png',
+            dir: 'rtl',
+            lang: 'ar',
+          });
+        } catch {}
+      }
+      showFeedback('تم اختبار إشعار المتصفح المحلي بنجاح دون حفظ أو إرسال إشعار للطلاب ✅', 'success');
     } else {
       showFeedback('يرجى تفعيل صلاحية الإشعارات من إعدادات المتصفح لتلقي إشعارات الجهاز', 'error');
     }
@@ -496,23 +514,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return students.find((s) => s.id === selectedStudentForModal.id) || selectedStudentForModal;
   }, [selectedStudentForModal, students]);
 
-  // --- Course Creation Modal / State ---
-  const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
-  const [newCourseTitle, setNewCourseTitle] = useState('');
-  const [newCourseYear, setNewCourseYear] = useState<SchoolYearGrade>('الصف الأول الثانوي');
-  const [newCourseDivision, setNewCourseDivision] = useState<string>('عام لجميع الشعب');
-  const [newCourseSubject, setNewCourseSubject] = useState('الفلسفة والمنطق');
-  const [newCoursePrice, setNewCoursePrice] = useState<number>(180);
-  const [newCoursePaymentPhone, setNewCoursePaymentPhone] = useState<string>('');
-  const [newCoursePaymentQrCode, setNewCoursePaymentQrCode] = useState<string>('');
-  const [newCourseCover, setNewCourseCover] = useState('https://images.unsplash.com/photo-1636466497217-26a8cbeaf0aa?q=80&w=800&auto=format&fit=crop');
-  const [newCourseDesc, setNewCourseDesc] = useState('');
-  const [newCourseInstructor, setNewCourseInstructor] = useState('إدارة المنصة');
-  const [newDeliveryMode, setNewDeliveryMode] = useState<CourseDeliveryMode>('recorded');
-  const [managingLessonsCourse, setManagingLessonsCourse] = useState<Course | null>(null);
-
   // --- Manual Exam Creation State ---
-  const [selectedCourseForExam, setSelectedCourseForExam] = useState<string>(courses[0]?.id || '');
+  const [selectedCourseForExam, setSelectedCourseForExam] = useState<string>('');
   const [manualExamTitle, setManualExamTitle] = useState('');
   const [manualExamLesson, setManualExamLesson] = useState('');
   const [manualExamDuration, setManualExamDuration] = useState<number>(30);
@@ -536,13 +539,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       id: `q-${Date.now()}-1`,
       type: 'mcq',
-      questionText: 'السؤال الأول: اختر الإجابة الصحيحة وفق المعادلة الموضحة بالصورة',
+      questionText: '',
       questionImage: '',
       marks: 10,
-      options: ['الخيار (أ)', 'الخيار (ب)', 'الخيار (ج)', 'الخيار (د)'],
+      options: ['', '', '', ''],
       optionImages: ['', '', '', ''],
       correctOptionIndex: 0,
-      modelAnswer: 'التعليل النموذجي: تطبيق قانون القوة والحركة المباشر.',
+      modelAnswer: '',
       modelAnswerImage: '',
       rubricCriteria: [],
     }
@@ -564,20 +567,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.addEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
     return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
   }, []);
-
-  // Course Edit Modal for Admin
-  const [editingCourseAdmin, setEditingCourseAdmin] = useState<Course | null>(null);
-  const [isEditCourseModalOpen, setIsEditCourseModalOpen] = useState(false);
-  const [editCourseTitle, setEditCourseTitle] = useState('');
-  const [editDeliveryMode, setEditDeliveryMode] = useState<CourseDeliveryMode>('recorded');
-  const [editCoursePrice, setEditCoursePrice] = useState(0);
-  const [editCourseDesc, setEditCourseDesc] = useState('');
-  const [editCourseSchoolYear, setEditCourseSchoolYear] = useState('الصف الأول الثانوي');
-  const [editCourseDivision, setEditCourseDivision] = useState('عام لجميع الشعب');
-  const [editCourseSubject, setEditCourseSubject] = useState('الفلسفة والمنطق');
-  const [editCourseCover, setEditCourseCover] = useState('');
-  const [editCoursePaymentPhone, setEditCoursePaymentPhone] = useState('');
-  const [editCoursePaymentQrCode, setEditCoursePaymentQrCode] = useState('');
 
   // Filter students and deduplicate by id or phone
   const rawRegisteredStudents = students.filter(
@@ -672,85 +661,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   };
 
-  // --- Admin Course Discount ("تنزيل خصم على الكورس بعد إضافته") ---
-  const [discountModalCourse, setDiscountModalCourse] = useState<Course | null>(null);
-  const [discountBasePrice, setDiscountBasePrice] = useState<number>(0);
-  const [discountPercentInput, setDiscountPercentInput] = useState<number>(25);
-  const [discountNewPriceInput, setDiscountNewPriceInput] = useState<number>(0);
-
-  const handleOpenCourseDiscountModal = (course: Course) => {
-    const currentPrice = Math.max(0, Number(course.price) || 0);
-    const existingOriginal = Math.max(0, Number(course.originalPrice) || 0);
-    const hasExistingDiscount = existingOriginal > currentPrice && existingOriginal > 0;
-    const base = hasExistingDiscount ? existingOriginal : currentPrice;
-    const defaultPct = hasExistingDiscount
-      ? Math.max(1, Math.min(99, Number(course.discountPercentage) || Math.round(((base - currentPrice) / base) * 100)))
-      : 25;
-    const calculatedNew = hasExistingDiscount
-      ? currentPrice
-      : Math.max(0, Math.round(base * (1 - defaultPct / 100)));
-
-    setDiscountModalCourse(course);
-    setDiscountBasePrice(base);
-    setDiscountPercentInput(defaultPct);
-    setDiscountNewPriceInput(calculatedNew);
-  };
-
-  const handleDiscountPercentChange = (pctValue: number, customBase?: number) => {
-    const base = customBase !== undefined ? customBase : discountBasePrice;
-    const clampedPct = Math.max(0, Math.min(100, Number(pctValue) || 0));
-    setDiscountPercentInput(clampedPct);
-    const newPrice = Math.max(0, Math.round(base * (1 - clampedPct / 100)));
-    setDiscountNewPriceInput(newPrice);
-  };
-
-  const handleDiscountNewPriceChange = (newPriceValue: number, customBase?: number) => {
-    const base = customBase !== undefined ? customBase : discountBasePrice;
-    const validNew = Math.max(0, Number(newPriceValue) || 0);
-    setDiscountNewPriceInput(validNew);
-    if (base > 0 && validNew < base) {
-      const pct = Math.max(1, Math.min(100, Math.round(((base - validNew) / base) * 100)));
-      setDiscountPercentInput(pct);
-    } else {
-      setDiscountPercentInput(0);
-    }
-  };
-
-  const handleSaveCourseDiscount = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!discountModalCourse) return;
-    const base = Math.max(0, Number(discountBasePrice) || 0);
-    const newPrice = Math.max(0, Number(discountNewPriceInput) || 0);
-
-    if (base <= 0) {
-      showFeedback('يرجى تحديد السعر الأصلي للكورس أولاً (أكبر من صفر) لتنزيل خصم عليه', 'error');
-      return;
-    }
-    if (newPrice >= base) {
-      showFeedback('يجب أن يكون السعر الجديد بعد الخصم أقل من السعر القديم للكورس', 'error');
-      return;
-    }
-
-    const finalPercent = Math.max(1, Math.min(100, Math.round(((base - newPrice) / base) * 100)));
-    const updated = courses.map((c) =>
-      c.id === discountModalCourse.id
-        ? {
-            ...c,
-            originalPrice: base,
-            price: newPrice,
-            discountPercentage: finalPercent,
-          }
-        : c
-    );
-
-    onUpdateCourses(updated);
-    saveCourses(updated);
-    setDiscountModalCourse(null);
-    showFeedback(
-      `تم تنزيل خصم (${finalPercent}%) على كورس "${discountModalCourse.title}"! يظهر للطلاب السعر القديم (${base} ج.م) مشطوباً والسعر الجديد (${newPrice} ج.م) 🔥✅`
-    );
-  };
-
   const handleRemoveCourseDiscount = (course: Course) => {
     const restoredPrice =
       course.originalPrice && course.originalPrice > course.price ? course.originalPrice : course.price;
@@ -766,68 +676,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
     onUpdateCourses(updated);
     saveCourses(updated);
-    setDiscountModalCourse(null);
     showFeedback(`تم إلغاء الخصم على كورس "${course.title}" وإرجاع السعر الأصلي (${restoredPrice} ج.م) بنجاح.`);
-  };
-
-  // --- Admin Course Editing ---
-  const handleOpenEditCourseAdmin = (course: Course) => {
-    setEditingCourseAdmin(course);
-    setEditCourseTitle(course.title || '');
-    setEditDeliveryMode(course.deliveryMode || 'recorded');
-    setEditCoursePrice(course.price ?? 0);
-    setEditCoursePaymentPhone(course.paymentPhone || '');
-    setEditCoursePaymentQrCode(course.paymentQrCode || '');
-    setEditCourseDesc(course.description || '');
-    setEditCourseSchoolYear(course.schoolYear || 'الصف الأول الثانوي');
-    setEditCourseDivision(course.division || 'عام لجميع الشعب');
-    setEditCourseSubject(course.subject || '');
-    setEditCourseCover(course.coverImage || '');
-    setIsEditCourseModalOpen(true);
-  };
-
-  const handleSaveEditCourseAdmin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCourseAdmin) return;
-    if (editDeliveryMode === 'live' && ((editingCourseAdmin.lessons || []).length || (editingCourseAdmin.exams || []).length)) {
-      showFeedback('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر؛ أنشئي كورساً مباشراً مستقلاً.', 'error');
-      return;
-    }
-    if (!editCourseTitle.trim()) {
-      showFeedback('يرجى إدخال اسم الكورس', 'error');
-      return;
-    }
-
-    const finalEditDivision = isPrimaryOrPrepGrade(editCourseSchoolYear) ? '' : editCourseDivision;
-    const newNumericPrice = Number(editCoursePrice) || 0;
-    const updated = courses.map((c) => {
-      if (c.id !== editingCourseAdmin.id) return c;
-      const keepDiscount = c.originalPrice && c.originalPrice > newNumericPrice && newNumericPrice >= 0;
-      const recalcPercent =
-        keepDiscount && c.originalPrice
-          ? Math.max(1, Math.min(100, Math.round(((c.originalPrice - newNumericPrice) / c.originalPrice) * 100)))
-          : undefined;
-      return {
-        ...c,
-        title: editCourseTitle.trim(),
-        deliveryMode: editDeliveryMode,
-        price: newNumericPrice,
-        originalPrice: keepDiscount ? c.originalPrice : undefined,
-        discountPercentage: keepDiscount ? recalcPercent : undefined,
-        paymentPhone: editCoursePaymentPhone.trim() || undefined,
-        paymentQrCode: editCoursePaymentQrCode || undefined,
-        description: editCourseDesc.trim(),
-        schoolYear: editCourseSchoolYear,
-        division: finalEditDivision,
-        subject: editCourseSubject,
-        coverImage: editCourseCover,
-      };
-    });
-
-    onUpdateCourses(updated);
-    saveCourses(updated);
-    setIsEditCourseModalOpen(false);
-    showFeedback('تم حفظ وتحديث بيانات الكورس بنجاح ✅');
   };
 
   // --- Student Actions ---
@@ -843,7 +692,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onUpdateStudents(updated);
     saveUsers(updated);
     if (updatedStudent) {
-      saveSingleUserToServer(updatedStudent).catch(() => {});
+      saveSingleUserToServer(updatedStudent).then((ok) => {
+        if (!ok) {
+          showFeedback(getLastSingleUserSaveError() || 'تعذر حفظ تفعيل الطالب في السحابة.', 'error');
+        }
+      }).catch(() => {
+        showFeedback('تعذر الاتصال بالخادم لتأكيد تفعيل حساب الطالب.', 'error');
+      });
     }
     showFeedback(`تم قبول واعتماد حساب الطالب (${studentName}) بنجاح! تم تفعيل الحساب وسيتوجه الطالب فوراً إلى لوحة التحكم.`);
     if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
@@ -863,7 +718,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onUpdateStudents(updated);
     saveUsers(updated);
     if (updatedStudent) {
-      saveSingleUserToServer(updatedStudent).catch(() => {});
+      saveSingleUserToServer(updatedStudent).then((ok) => {
+        if (!ok) {
+          showFeedback(getLastSingleUserSaveError() || 'تعذر حفظ رفض الحساب في السحابة.', 'error');
+        }
+      }).catch(() => {
+        showFeedback('تعذر الاتصال بالخادم لحفظ حالة الطالب.', 'error');
+      });
     }
     showFeedback(`تم رفض طلب حساب الطالب (${studentName}). سيظهر له تنبيه بإنشاء حساب جديد والتأكد من صحة المعلومات.`, 'error');
     if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
@@ -883,7 +744,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onUpdateStudents(updated);
     saveUsers(updated);
     if (updatedStudent) {
-      saveSingleUserToServer(updatedStudent).catch(() => {});
+      saveSingleUserToServer(updatedStudent).then((ok) => {
+        if (!ok) {
+          showFeedback(getLastSingleUserSaveError() || 'تعذر تأكيد الحفظ في السحابة.', 'error');
+        }
+      }).catch(() => {
+        showFeedback('تعذر الاتصال بالخادم لتحديث حالة الطالب.', 'error');
+      });
     }
     showFeedback(`تمت إعادة حساب الطالب (${studentName}) إلى حالة قيد المراجعة سحابياً.`);
     if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
@@ -891,30 +758,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleDeleteStudent = async (studentId: string, studentName: string) => {
-    if (
-      !window.confirm(
-        `هل أنت متأكد من حذف حساب الطالب "${studentName}" نهائياً من المنصة وسحابة Supabase؟\n\nتنبيه: سيتم مسح الحساب وبياناته بالكامل ولا يمكن استرجاعه.`
-      )
-    ) {
-      return;
-    }
+  const handleDeleteStudent = (studentId: string, studentName: string) => {
+    setConfirmDialog({
+      title: 'حذف حساب الطالب نهائياً',
+      message: `هل أنت متأكد من حذف حساب الطالب "${studentName}" نهائياً من المنصة وسحابة Supabase؟\n\nتنبيه: سيتم مسح الحساب وبياناته بالكامل ولا يمكن استرجاعه.`,
+      confirmLabel: 'حذف الحساب نهائياً',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          addDeletedUserId(studentId);
+          const updated = students.filter((s) => s.id !== studentId);
+          onUpdateStudents(updated);
+          saveUsers(updated);
+          const ok = await deleteUserFromServer(studentId).catch(() => false);
+          if (!ok) {
+            showFeedback('تم الحذف محلياً، تعذر تأكيد حذف الطالب من الخادم.', 'error');
+            return;
+          }
 
-    try {
-      addDeletedUserId(studentId);
-      const updated = students.filter((s) => s.id !== studentId);
-      onUpdateStudents(updated);
-      saveUsers(updated);
-      deleteUserFromServer(studentId).catch(() => {});
-
-      if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
-        setSelectedStudentForModal(null);
-      }
-      showFeedback(`تم حذف حساب الطالب "${studentName}" بنجاح من المنصة وسحابة Supabase 🗑️`, 'success');
-    } catch (err) {
-      console.warn('Error deleting student:', err);
-      showFeedback('حدث خطأ أثناء حذف الحساب، يرجى المحاولة مرة أخرى.', 'error');
-    }
+          if (selectedStudentForModal && selectedStudentForModal.id === studentId) {
+            setSelectedStudentForModal(null);
+          }
+          showFeedback(`تم حذف حساب الطالب "${studentName}" بنجاح من المنصة وسحابة Supabase 🗑️`, 'success');
+        } catch (err) {
+          console.warn('Error deleting student:', err);
+          showFeedback('حدث خطأ أثناء حذف الحساب، يرجى المحاولة مرة أخرى.', 'error');
+        }
+      },
+    });
   };
 
   const handleManualRefreshStudents = async () => {
@@ -1045,55 +916,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // --- Course Actions ---
-  const handleCreateCourse = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCourseTitle.trim()) return;
-
-    const finalNewDivision = isPrimaryOrPrepGrade(newCourseYear) ? '' : newCourseDivision;
-    const newCourse: Course = {
-      id: `course-${Date.now()}`,
-      title: newCourseTitle.trim(),
-      schoolYear: newCourseYear,
-      division: finalNewDivision,
-      subject: newCourseSubject,
-      branch: finalNewDivision.includes('أدبي') ? 'literary' : 'scientific',
-      coverImage: newCourseCover || 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=800&auto=format&fit=crop',
-      price: Number(newCoursePrice) || 0,
-      priceCurrency: 'جنيه',
-      paymentPhone: newCoursePaymentPhone.trim() || undefined,
-      paymentQrCode: newCoursePaymentQrCode || undefined,
-      description: newCourseDesc || 'كورس تعليمي شامل ومنهجي مع بنك امتحانات تسلسلي واشتراك بالكود المعتمد.',
-      instructor: 'أ/ سوزان كريم فهمي',
-      instructorId: 'teacher-1791139743075',
-      teacherName: 'أ/ سوزان كريم فهمي',
-      deliveryMode: newDeliveryMode,
-      isLocked: true, // المغلق افتراضياً ويتطلب كود
-      isPublished: true,
-      createdAt: new Date().toISOString().split('T')[0],
-      lessons: [],
-      exams: [],
-    };
-
-    const updated = [newCourse, ...courses];
-    onUpdateCourses(updated);
-    saveCourses(updated);
-    setIsAddCourseModalOpen(false);
-    setNewCourseTitle('');
-    setNewCourseDesc('');
-    setNewCoursePaymentPhone('');
-    setNewCoursePaymentQrCode('');
-    showFeedback(`تم إنشاء كورس (${newCourse.title}) بنجاح وحفظه في المنصة!`);
-  };
 
   const handleDeleteCourse = (courseId: string, courseTitle: string) => {
-    if (window.confirm(`هل أنت متأكد تماماً من حذف كورس (${courseTitle}) وجميع الامتحانات المرتبطة به؟`)) {
-      addDeletedCourseId(courseId);
-      const updated = courses.filter((c) => c.id !== courseId);
-      onUpdateCourses(updated);
-      saveCourses(updated);
-      deleteCourseFromServer(courseId).catch(() => {});
-      showFeedback(`تم حذف كورس (${courseTitle}) بنجاح!`, 'error');
-    }
+    setConfirmDialog({
+      title: 'حذف الكورس نهائياً',
+      message: `هل أنت متأكد تماماً من حذف كورس (${courseTitle}) وجميع الامتحانات المرتبطة به؟`,
+      confirmLabel: 'حذف الكورس',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        addDeletedCourseId(courseId);
+        const updated = courses.filter((c) => c.id !== courseId);
+        onUpdateCourses(updated);
+        saveCourses(updated);
+        const ok = await deleteCourseFromServer(courseId).catch(() => false);
+        if (!ok) {
+          showFeedback(`تم حذف كورس (${courseTitle}) محلياً ولكن تعذر تأكيد الحذف على الخادم.`, 'error');
+        } else {
+          showFeedback(`تم حذف كورس (${courseTitle}) بنجاح!`, 'success');
+        }
+      },
+    });
   };
 
   // --- Manual Exam Question Actions ---
@@ -1101,15 +943,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const newQ: ManualQuestionDraft = {
       id: `q-${Date.now()}-${questionsDraft.length + 1}`,
       type,
-      questionText: type === 'mcq' ? `سؤال اختيار من متعدد #${questionsDraft.length + 1}` : `سؤال مقالي واستنتاج #${questionsDraft.length + 1}`,
+      questionText: '',
       questionImage: '',
       marks: type === 'mcq' ? 10 : 20,
-      options: type === 'mcq' ? ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث', 'الخيار الرابع'] : [],
+      options: type === 'mcq' ? ['', '', '', ''] : [],
       optionImages: type === 'mcq' ? ['', '', '', ''] : [],
       correctOptionIndex: 0,
-      modelAnswer: type === 'mcq' ? 'التعليل: الإجابة النموذجية الصحيحة وفق القواعد المعتمدة.' : 'خطوات الحل والتعويض النموذجي مع الواحدة الرياضية.',
+      modelAnswer: '',
       modelAnswerImage: '',
-      rubricCriteria: type === 'essay' ? ['كتابة القانون والرمز (5 درجات)', 'التعويض الحسابي (10 درجات)', 'الناتج والواحدة (5 درجات)'] : [],
+      rubricCriteria: [],
     };
     setQuestionsDraft([...questionsDraft, newQ]);
   };
@@ -1187,12 +1029,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {
         id: `q-${Date.now()}-1`,
         type: 'mcq',
-        questionText: 'السؤال الأول: اختر الإجابة الصحيحة',
+        questionText: '',
         questionImage: '',
         marks: 10,
-        options: ['الخيار (أ)', 'الخيار (ب)', 'الخيار (ج)', 'الخيار (د)'],
+        options: ['', '', '', ''],
+        optionImages: ['', '', '', ''],
         correctOptionIndex: 0,
-        modelAnswer: 'الإجابة النموذجية المعتمدة.',
+        modelAnswer: '',
         modelAnswerImage: '',
         rubricCriteria: [],
       }
@@ -1260,7 +1103,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <span className="font-black text-[#E31B23]">
               {activeTab === 'students' && '👥 إدارة الطلاب'}
               {activeTab === 'courses' && '📚 إدارة الكورسات'}
-              {activeTab === 'live_studio' && '🔴 الحصص المباشرة (Live Studio)'}
               {activeTab === 'weekly_sales' && '💰 مبيعات واشتراكات الكورسات'}
               {activeTab === 'analytics' && '📊 الإحصائيات والتحليلات'}
               {activeTab === 'manual_exam' && '📝 منشئ الامتحانات اليدوي'}
@@ -1306,19 +1148,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}>
               {courses.length}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('live_studio')}
-            className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-              activeTab === 'live_studio'
-                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/25'
-                : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
-            }`}
-          >
-            <Radio className={`w-4 h-4 shrink-0 ${activeTab === 'live_studio' ? 'text-white animate-pulse' : 'text-rose-600'}`} />
-            <span>الحصص المباشرة (Live) 🔴</span>
           </button>
 
           <button
@@ -1450,17 +1279,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* ========================================================================= */}
       {/* TAB 0: ANALYTICS & RECHARTS STATISTICAL DASHBOARD */}
       {/* ========================================================================= */}
-      {activeTab === 'live_studio' && (
-        <div className="space-y-6 animate-fadeIn">
-          <LiveSessionsHub
-            mode="teacher"
-            currentUser={currentUser}
-            courses={courses}
-            onRequireAuth={onOpenAuth}
-          />
-        </div>
-      )}
-
       {activeTab === 'analytics' && (
         <AdminAnalyticsDashboard
           students={students}
@@ -1752,7 +1570,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="px-2.5 py-1 rounded-xl bg-white/15 border border-white/15 flex items-center gap-1.5 text-[11px]"
                       >
                         <span className="font-mono font-black text-amber-300">#{idx + 1}</span>
-                        <span className="font-bold text-white">{ts.student.name}</span>
+                        <span className="font-bold text-white">{formatStudentDisplayName(ts.student)}</span>
                         <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-500/30 text-emerald-300 font-mono">
                           %{ts.stats.averagePercentage} ({ts.stats.totalScore} د)
                         </span>
@@ -1781,7 +1599,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <tr key={st.id} className="hover:bg-slate-50/60 transition-colors">
                           <td className="p-4 pr-6">
                             <div className="font-black text-slate-900 text-sm flex items-center gap-2">
-                              <span>{st.name}</span>
+                              <span>{formatStudentDisplayName(st)}</span>
                               {loggedIn && (
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-100" title="متصل الآن"></span>
                               )}
@@ -1873,7 +1691,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
                     <span className="text-slate-400 font-bold block">الاسم الرباعي:</span>
-                    <span className="text-slate-900 font-black text-sm">{selectedStudentForModal.name}</span>
+                    <span className="text-slate-900 font-black text-sm">{formatStudentDisplayName(selectedStudentForModal)}</span>
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
@@ -2121,33 +1939,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span>{courseObj?.title || `كورس (${cId})`}</span>
                               <button
                                 type="button"
+                                disabled={savingEnrollmentCourseKey === `revoke_${cId}`}
                                 title="إلغاء اشتراك الطالب في هذا الكورس"
                                 onClick={async () => {
-                                  const updatedIds = (selectedStudentForModal.enrolledCourseIds || []).filter(
-                                    (id) => id !== cId
-                                  );
+                                  const prevStudent = selectedStudentForModal;
+                                  const prevIds = prevStudent.enrolledCourseIds || [];
+                                  const updatedIds = prevIds.filter((id) => id !== cId);
                                   const updatedStudent = {
-                                    ...selectedStudentForModal,
+                                    ...prevStudent,
                                     enrolledCourseIds: updatedIds,
                                     updatedAt: new Date().toISOString(),
                                   };
+                                  setSavingEnrollmentCourseKey(`revoke_${cId}`);
                                   setSelectedStudentForModal(updatedStudent);
-                                  saveStudentEnrolledCourses(selectedStudentForModal.id, updatedIds);
+                                  saveStudentEnrolledCourses(prevStudent.id, updatedIds);
                                   const updatedList = students.map((s) =>
-                                    s.id === selectedStudentForModal.id ? updatedStudent : s
+                                    s.id === prevStudent.id ? updatedStudent : s
                                   );
                                   onUpdateStudents(updatedList);
-                                  saveUsers(updatedList);
-                                  const savedOk = await saveSingleUserToServer(updatedStudent);
-                                  if (!savedOk) {
-                                    showFeedback('تعذر حفظ إلغاء الاشتراك في قاعدة البيانات. تأكد من صلاحيات الإدارة وحاول مرة أخرى.', 'error');
-                                    return;
+                                  updateLocalUsersCacheOnly(updatedList);
+                                  try {
+                                    const ok = await saveSingleUserToServer(updatedStudent);
+                                    if (ok) {
+                                      showFeedback(`تم إلغاء اشتراك الطالب في كورس (${courseObj?.title || cId}) وحفظه سحابياً`);
+                                    } else {
+                                      setSelectedStudentForModal(prevStudent);
+                                      saveStudentEnrolledCourses(prevStudent.id, prevIds);
+                                      onUpdateStudents(students);
+                                      updateLocalUsersCacheOnly(students);
+                                      showFeedback(getLastSingleUserSaveError() || 'فشل حفظ إلغاء الاشتراك سحابياً.', 'error');
+                                    }
+                                  } catch {
+                                    setSelectedStudentForModal(prevStudent);
+                                    saveStudentEnrolledCourses(prevStudent.id, prevIds);
+                                    onUpdateStudents(students);
+                                    updateLocalUsersCacheOnly(students);
+                                    showFeedback('تعذر الاتصال بالخادم لإلغاء الاشتراك.', 'error');
+                                  } finally {
+                                    setSavingEnrollmentCourseKey(null);
                                   }
-                                  showFeedback(`تم إلغاء اشتراك الطالب في كورس (${courseObj?.title || cId})`);
                                 }}
-                                className="w-4 h-4 rounded-full bg-indigo-200 hover:bg-rose-500 hover:text-white flex items-center justify-center text-[10px] text-indigo-800 transition-all cursor-pointer"
+                                className="w-4 h-4 rounded-full bg-indigo-200 hover:bg-rose-500 hover:text-white flex items-center justify-center text-[10px] text-indigo-800 transition-all cursor-pointer disabled:opacity-40"
                               >
-                                ✕
+                                {savingEnrollmentCourseKey === `revoke_${cId}` ? '…' : '✕'}
                               </button>
                             </div>
                           );
@@ -2177,6 +2011,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </select>
                       <button
                         type="button"
+                        disabled={savingEnrollmentCourseKey === 'grant_new'}
                         onClick={async () => {
                           const selectEl = document.getElementById(
                             'admin-enroll-course-select'
@@ -2184,34 +2019,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           const selectedCourseId = selectEl?.value;
                           if (!selectedCourseId) return;
 
+                          const prevStudent = selectedStudentForModal;
+                          const prevIds = prevStudent.enrolledCourseIds || [];
                           const updatedIds = Array.from(
-                            new Set([...(selectedStudentForModal.enrolledCourseIds || []), selectedCourseId])
+                            new Set([...prevIds, selectedCourseId])
                           );
                           const updatedStudent = {
-                            ...selectedStudentForModal,
+                            ...prevStudent,
                             enrolledCourseIds: updatedIds,
                             updatedAt: new Date().toISOString(),
                           };
+                          setSavingEnrollmentCourseKey('grant_new');
                           setSelectedStudentForModal(updatedStudent);
-                          saveStudentEnrolledCourses(selectedStudentForModal.id, updatedIds);
+                          saveStudentEnrolledCourses(prevStudent.id, updatedIds);
                           const updatedList = students.map((s) =>
-                            s.id === selectedStudentForModal.id ? updatedStudent : s
+                            s.id === prevStudent.id ? updatedStudent : s
                           );
                           onUpdateStudents(updatedList);
-                          saveUsers(updatedList);
-                          const savedOk = await saveSingleUserToServer(updatedStudent);
-                          if (!savedOk) {
-                            showFeedback('تعذر تثبيت اشتراك الطالب في قاعدة البيانات. تأكد من تسجيل الدخول بحساب الإدارة وحاول مرة أخرى.', 'error');
-                            return;
+                          updateLocalUsersCacheOnly(updatedList);
+                          try {
+                            const ok = await saveSingleUserToServer(updatedStudent);
+                            if (ok) {
+                              selectEl.value = '';
+                              const cName = courses.find((c) => c.id === selectedCourseId)?.title;
+                              showFeedback(`تم تثبيت اشتراك الطالب في (${cName || selectedCourseId}) وحفظه سحابياً بنجاح.`);
+                            } else {
+                              setSelectedStudentForModal(prevStudent);
+                              saveStudentEnrolledCourses(prevStudent.id, prevIds);
+                              onUpdateStudents(students);
+                              updateLocalUsersCacheOnly(students);
+                              showFeedback(getLastSingleUserSaveError() || 'فشل حفظ الاشتراك سحابياً.', 'error');
+                            }
+                          } catch {
+                            setSelectedStudentForModal(prevStudent);
+                            saveStudentEnrolledCourses(prevStudent.id, prevIds);
+                            onUpdateStudents(students);
+                            updateLocalUsersCacheOnly(students);
+                            showFeedback('تعذر الاتصال بالخادم لتثبيت الاشتراك.', 'error');
+                          } finally {
+                            setSavingEnrollmentCourseKey(null);
                           }
-                          selectEl.value = '';
-                          const cName = courses.find((c) => c.id === selectedCourseId)?.title;
-                          showFeedback(`تم تثبيت اشتراك الطالب في (${cName || selectedCourseId}) بنجاح.`);
                         }}
-                        className="w-full sm:w-auto px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
+                        className="w-full sm:w-auto px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>منح وتثبيت الاشتراك</span>
+                        <span>{savingEnrollmentCourseKey === 'grant_new' ? 'جاري الحفظ...' : 'منح وتثبيت الاشتراك'}</span>
                       </button>
                     </div>
                   </div>
@@ -2355,13 +2207,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  onClick={() => setIsAddCourseModalOpen(true)}
+                <a
+                  href="/admin/courses/new"
                   className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200 flex items-center gap-2 shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>إضافة كورس جديد</span>
-                </button>
+                </a>
               </div>
             </div>
 
@@ -2403,12 +2255,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     >
                       <div className="space-y-3">
                         <div className="relative h-44 rounded-2xl overflow-hidden bg-slate-100">
-                          <img
-                            src={course.coverImage}
-                            alt={course.title}
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
+                          {course.coverImage ? (
+                            <img
+                              src={course.coverImage}
+                              alt={course.title}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/40">
+                              <BookOpen className="w-10 h-10" />
+                            </div>
+                          )}
                           <div className="absolute top-2.5 right-2.5 flex flex-col gap-1 items-end">
                             <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-slate-900/80 text-white backdrop-blur-md">
                               {course.schoolYear}
@@ -2515,768 +2373,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       {/* Course Card Actions: Manage Lessons, Apply Discount, Edit, Exam, Delete */}
-                      <div className="pt-3 border-t border-slate-100 space-y-2">
-                        {course.deliveryMode !== 'live' && <button
-                          onClick={() => setManagingLessonsCourse(course)}
-                          className="w-full py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
-                        >
-                          <Layers className="w-3.5 h-3.5" />
-                          <span>إدارة الدروس والفيديوهات والـ PDF 🎥</span>
-                        </button>
-                        }
-
-                        {/* Button to apply or edit course discount after adding the course */}
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenCourseDiscountModal(course)}
-                            className={`flex-1 py-2 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer ${
-                              hasDiscount
-                                ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                                : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
-                            }`}
-                          >
-                            <span>🏷️</span>
-                            <span>
-                              {hasDiscount
-                                ? `تعديل الخصم الحالي (${discountPercent}%)`
-                                : 'تنزيل خصم على الكورس %'}
-                            </span>
-                          </button>
-                          {hasDiscount && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCourseDiscount(course)}
-                              className="py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-[11px] transition-all cursor-pointer shrink-0"
-                              title="إلغاء الخصم وإرجاع السعر الأصلي"
+                      {(() => {
+                        const cleanCourseUrlId = encodeURIComponent(toCleanUrlId(course.id));
+                        return (
+                          <div className="pt-3 border-t border-slate-100 space-y-2">
+                            <a
+                              href={`/admin/courses/${cleanCourseUrlId}/lessons`}
+                              className="w-full py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                             >
-                              إلغاء الخصم
-                            </button>
-                          )}
-                        </div>
+                              <Layers className="w-3.5 h-3.5" />
+                              <span>إدارة الدروس والفيديوهات والـ PDF 🎥</span>
+                            </a>
 
-                        <div className="flex items-center justify-between pt-0.5">
-                          <button
-                            onClick={() => {
-                              setSelectedCourseForExam(course.id || '');
-                              setActiveTab('manual_exam');
-                            }}
-                            className="text-xs font-black text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>إضافة امتحان</span>
-                          </button>
+                            {/* Link to dedicated standalone discount page */}
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={`/admin/courses/${cleanCourseUrlId}/discount`}
+                                className={`flex-1 py-2 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer ${
+                                  hasDiscount
+                                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                                }`}
+                              >
+                                <span>🏷️</span>
+                                <span>
+                                  {hasDiscount
+                                    ? `تعديل الخصم الحالي (${discountPercent}%)`
+                                    : 'تنزيل خصم على الكورس %'}
+                                </span>
+                              </a>
+                              {hasDiscount && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveCourseDiscount(course)}
+                                  className="py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-[11px] transition-all cursor-pointer shrink-0"
+                                  title="إلغاء الخصم وإرجاع السعر الأصلي"
+                                >
+                                  إلغاء الخصم
+                                </button>
+                              )}
+                            </div>
 
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleOpenEditCourseAdmin(course)}
-                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-black text-xs transition-all flex items-center gap-1 cursor-pointer border border-slate-200/80"
-                              title="تعديل بيانات الكورس"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                              <span>تعديل ✏️</span>
-                            </button>
+                            <div className="flex items-center justify-between pt-0.5">
+                              <a
+                                href={`/admin/manual_exam?courseId=${cleanCourseUrlId}`}
+                                className="text-xs font-black text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>إضافة امتحان</span>
+                              </a>
 
-                            <button
-                              onClick={() => handleDeleteCourse(course.id, course.title)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer"
-                              title="حذف الكورس نهائياً"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                              <div className="flex items-center gap-1">
+                                <a
+                                  href={`/admin/courses/${cleanCourseUrlId}/edit`}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-black text-xs transition-all flex items-center gap-1 cursor-pointer border border-slate-200/80"
+                                  title="تعديل بيانات الكورس"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                  <span>تعديل ✏️</span>
+                                </a>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCourse(course.id, course.title)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer"
+                                  title="حذف الكورس نهائياً"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
               </div>
             )}
-
-            {/* Modal for Course Discount ("تنزيل خصم على الكورس بعد إضافته") */}
-            {discountModalCourse && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/75 backdrop-blur-sm animate-fadeIn">
-                <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-lg shadow-2xl p-6 sm:p-8 space-y-5 max-h-[92vh] overflow-y-auto">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div>
-                      <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                        <span>🏷️</span>
-                        <span>تنزيل خصم على الكورس للطلاب</span>
-                      </h3>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        يظهر للطلاب في صفحة الكورسات السعر القديم مشطوباً عليه وبجانبه السعر الجديد ونسبة الخصم بالمية (%)
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDiscountModalCourse(null)}
-                      className="text-slate-400 hover:text-slate-600 font-black text-base p-1 cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 block">الكورس المختار:</span>
-                      <h4 className="text-sm font-black text-slate-900">{discountModalCourse.title}</h4>
-                      <span className="text-[11px] text-indigo-600 font-bold">
-                        {discountModalCourse.schoolYear} • {discountModalCourse.subject}
-                      </span>
-                    </div>
-                    <div className="text-left shrink-0">
-                      <span className="text-[10px] font-bold text-slate-400 block">السعر الحالي:</span>
-                      <span className="text-sm font-black text-slate-900">{discountModalCourse.price} ج.م</span>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleSaveCourseDiscount} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-black text-slate-800 mb-1.5">
-                        1. السعر القديم (الأصلي قبل الخصم - سيظهر مشطوباً عليه) بالجنيه:
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        required
-                        value={discountBasePrice}
-                        onChange={(e) => {
-                          const newBase = Math.max(0, Number(e.target.value) || 0);
-                          setDiscountBasePrice(newBase);
-                          handleDiscountPercentChange(discountPercentInput, newBase);
-                        }}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-sm font-black font-mono bg-slate-50 focus:bg-white focus:border-indigo-600 outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-black text-slate-800 mb-1.5">
-                        2. اختر أو اكتب نسبة الخصم بالمية (%):
-                      </label>
-                      <div className="flex flex-wrap gap-1.5 mb-2.5">
-                        {[10, 15, 20, 25, 30, 40, 50, 60, 75].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => handleDiscountPercentChange(preset)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer border ${
-                              discountPercentInput === preset
-                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                                : 'bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-200'
-                            }`}
-                          >
-                            خصم {preset}%
-                          </button>
-                        ))}
-                      </div>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="1"
-                          max="100"
-                          required
-                          value={discountPercentInput}
-                          onChange={(e) => handleDiscountPercentChange(Number(e.target.value))}
-                          className="w-full p-3 pl-12 rounded-2xl border border-slate-200 text-sm font-black font-mono focus:border-rose-500 outline-none"
-                        />
-                        <span className="absolute left-4 top-3 text-sm font-black text-rose-600">%</span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-black text-slate-800 mb-1.5">
-                        3. السعر الجديد بعد الخصم (المبلغ المطلوب من الطالب بالجنيه):
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="0"
-                          required
-                          value={discountNewPriceInput}
-                          onChange={(e) => handleDiscountNewPriceChange(Number(e.target.value))}
-                          className="w-full p-3 pl-14 rounded-2xl border-2 border-emerald-500/70 bg-emerald-50/30 text-sm font-black font-mono text-emerald-900 focus:border-emerald-600 outline-none"
-                        />
-                        <span className="absolute left-4 top-3 text-xs font-black text-emerald-700">ج.م</span>
-                      </div>
-                    </div>
-
-                    {/* Live Preview Box showing exactly how students see it on Courses Page */}
-                    {discountBasePrice > 0 && discountNewPriceInput < discountBasePrice && (
-                      <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5 border border-slate-800">
-                        <span className="text-[11px] font-bold text-slate-400 block">
-                          👀 معاينة ظهور الخصم للطلاب في صفحة الكورسات:
-                        </span>
-                        <div className="flex items-center justify-between gap-2 flex-wrap bg-slate-950/90 p-3 rounded-xl border border-white/10">
-                          <div className="flex items-baseline gap-2.5 flex-wrap">
-                            <span className="text-sm font-bold text-rose-400 line-through decoration-rose-500 decoration-2">
-                              {discountBasePrice} ج.م
-                            </span>
-                            <span className="text-xl font-black text-emerald-400">
-                              {discountNewPriceInput === 0 ? 'مجاني بالكامل' : `${discountNewPriceInput} ج.م`}
-                            </span>
-                          </div>
-                          <span className="px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-black shadow-sm">
-                            🔥 خصم {Math.round(((discountBasePrice - discountNewPriceInput) / discountBasePrice) * 100)}%
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-emerald-300 font-bold">
-                          يوفر الطالب في هذا الكورس: {discountBasePrice - discountNewPriceInput} ج.م
-                        </p>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
-                      {discountModalCourse.originalPrice &&
-                      discountModalCourse.originalPrice > discountModalCourse.price ? (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCourseDiscount(discountModalCourse)}
-                          className="px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-black text-xs transition-all cursor-pointer"
-                        >
-                          إلغاء الخصم نهائياً
-                        </button>
-                      ) : (
-                        <div />
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setDiscountModalCourse(null)}
-                          className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs cursor-pointer"
-                        >
-                          إغلاق
-                        </button>
-                        <button
-                          type="submit"
-                          className="px-6 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs shadow-lg shadow-rose-200 transition-all cursor-pointer"
-                        >
-                          حفظ وتطبيق الخصم للطلاب الآن 🔥
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* Add Course Full Page View */}
-          {isAddCourseModalOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 overflow-y-auto animate-fadeIn p-4 sm:p-8">
-              <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-4xl mx-auto shadow-2xl p-6 sm:p-10 space-y-6">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h3 className="text-base font-black text-slate-900">إضافة كورس تعليمي جديد</h3>
-                  <button onClick={() => setIsAddCourseModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                    ✕
-                  </button>
-                </div>
-
-                <form onSubmit={handleCreateCourse} className="space-y-4">
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">اسم الكورس (Title):</label>
-                    <input
-                      type="text"
-                      required
-                      value={newCourseTitle}
-                      onChange={(e) => setNewCourseTitle(e.target.value)}
-                      placeholder="مثال: كورس الفلسفة والمنطق للثانوية العامة 2027"
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">نوع الكورس الأكاديمي *:</label>
-                    <select
-                      value={newDeliveryMode}
-                      onChange={(e) => setNewDeliveryMode(e.target.value as CourseDeliveryMode)}
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-black text-indigo-700"
-                    >
-                      <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                      <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className={isPrimaryOrPrepGrade(newCourseYear) ? 'sm:col-span-2' : ''}>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">السنة الدراسية:</label>
-                      <select
-                        value={newCourseYear}
-                        onChange={(e) => {
-                          const newGrade = e.target.value as SchoolYearGrade;
-                          setNewCourseYear(newGrade);
-                          setNewCourseDivision('بكالوريا');
-                        }}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white"
-                      >
-                        <option value="الصف الأول الثانوي">الصف الأول الثانوي</option>
-                      </select>
-                    </div>
-
-                    {!isPrimaryOrPrepGrade(newCourseYear) && (
-                      <div className="animate-fadeIn">
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {isThirdSecondaryGrade(newCourseYear) ? 'الشعبة (تالتة ثانوي):' : 'الشعبة (المرحلة الثانوية):'}
-                        </label>
-                        {isThirdSecondaryGrade(newCourseYear) ? (
-                          <select
-                            value={newCourseDivision}
-                            onChange={(e) => setNewCourseDivision(e.target.value)}
-                            className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white"
-                          >
-                            <option value="علمي علوم">علمي علوم</option>
-                            <option value="علمي رياضة">علمي رياضة</option>
-                            <option value="شعبة أدبي">شعبة أدبي</option>
-                            <option value="بكالوريا">بكالوريا</option>
-                            <option value="عام">عام</option>
-                            <option value="أزهر">أزهر</option>
-                            <option value="عام لجميع الشعب">عام لجميع الشعب</option>
-                          </select>
-                        ) : (
-                          <select
-                            value={newCourseDivision}
-                            onChange={(e) => setNewCourseDivision(e.target.value)}
-                            className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white"
-                          >
-                            <option value="بكالوريا">بكالوريا</option>
-                            <option value="عام">عام</option>
-                            <option value="أزهر">أزهر</option>
-                            <option value="عام لجميع الشعب">عام لجميع الشعب</option>
-                          </select>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">المادة الدراسية:</label>
-                      <input
-                        type="text"
-                        required
-                        value={newCourseSubject}
-                        onChange={(e) => setNewCourseSubject(e.target.value)}
-                        placeholder="الفيزياء / الرياضيات / الفلسفة والمنطق..."
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">تحديد السعر (بالجنيه):</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={newCoursePrice}
-                        onChange={(e) => setNewCoursePrice(Number(e.target.value))}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Payment Phone & Vodafone Cash QR Barcode for New Course */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
-                    <h4 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
-                      <CreditCard className="w-4 h-4 text-indigo-600" />
-                      <span>بيانات استلام تحويلات فودافون كاش لهذا الكورس (رقم الهاتف أو باركود QR Code):</span>
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          رقم استلام تحويلات فودافون كاش للكورس:
-                        </label>
-                        <input
-                          type="tel"
-                          dir="ltr"
-                          value={newCoursePaymentPhone}
-                          onChange={(e) => setNewCoursePaymentPhone(e.target.value)}
-                          placeholder="مثال: 01040672314"
-                          className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono font-bold text-left"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          صورة باركود فودافون كاش (QR Code):
-                        </label>
-                        <div className="flex items-center gap-2">
-                          {newCoursePaymentQrCode && (
-                            <div className="relative w-11 h-11 rounded-lg bg-white border border-indigo-200 p-0.5 shrink-0">
-                              <img src={newCoursePaymentQrCode} alt="QR" className="w-full h-full object-contain" />
-                              <button
-                                type="button"
-                                onClick={() => setNewCoursePaymentQrCode('')}
-                                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          )}
-                          <label className="flex-1 px-3 py-2 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>رفع صورة الباركود QR</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => handleImageUpload(e, (base64) => setNewCoursePaymentQrCode(base64))}
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">صورة غلاف الكورس (Cover Image):</label>
-                    <div className="space-y-2">
-                      <input
-                        type="url"
-                        value={newCourseCover}
-                        onChange={(e) => setNewCourseCover(e.target.value)}
-                        placeholder="رابط الصورة (URL)..."
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-mono"
-                        dir="ltr"
-                      />
-                      <div className="flex items-center gap-2">
-                        <label className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer flex items-center gap-1.5">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>أو ارفع صورة من الجهاز</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => handleImageUpload(e, (base64) => setNewCourseCover(base64))}
-                          />
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">وصف ومنهجية الكورس:</label>
-                    <textarea
-                      rows={3}
-                      value={newCourseDesc}
-                      onChange={(e) => setNewCourseDesc(e.target.value)}
-                      placeholder="اكتب نبذة عن المحاضرات وبنوك الامتحانات..."
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200"
-                  >
-                    حفظ وإضافة الكورس للمنصة ✅
-                  </button>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* Edit Course Full Page View for Admin */}
-          {isEditCourseModalOpen && editingCourseAdmin && (
-            <div className="fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 overflow-y-auto animate-fadeIn p-4 sm:p-8">
-              <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-4xl mx-auto shadow-2xl p-6 sm:p-10 space-y-6">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                      <Edit className="w-4 h-4 text-indigo-600" />
-                      <span>تعديل بيانات الكورس التعليمي</span>
-                    </h3>
-                    <p className="text-[11px] text-slate-400">
-                      تعديل العنوان، النوع، الشعبة، السعر، والغلاف لكورسات المنصة
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditCourseModalOpen(false)}
-                    className="text-slate-400 hover:text-slate-600 cursor-pointer text-sm font-black p-1"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                {/* Teacher / Platform attribution notice */}
-                <div className="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-xs flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <span className="font-black text-indigo-950 block">
-                      {editingCourseAdmin.instructorId || editingCourseAdmin.teacherName
-                        ? `👨‍🏫 كورس المعلم: ${editingCourseAdmin.teacherName || editingCourseAdmin.instructor}`
-                        : `👑 كورس إدارة المنصة: ${editingCourseAdmin.instructor || platformSettings.supervisorName}`}
-                    </span>
-                    <span className="text-[10px] text-indigo-700 block">
-                      معرف الكورس: {editingCourseAdmin.id}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-black bg-indigo-200/80 text-indigo-900 px-2 py-0.5 rounded-md">
-                    مادة: {editingCourseAdmin.subject}
-                  </span>
-                </div>
-
-                <form onSubmit={handleSaveEditCourseAdmin} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">اسم الكورس (Title) *:</label>
-                    <input
-                      type="text"
-                      required
-                      value={editCourseTitle}
-                      onChange={(e) => setEditCourseTitle(e.target.value)}
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">نوع الكورس الأكاديمي *:</label>
-                    <select
-                      value={editDeliveryMode}
-                      onChange={(e) => setEditDeliveryMode(e.target.value as CourseDeliveryMode)}
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-black text-indigo-700"
-                    >
-                      <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                      <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className={isPrimaryOrPrepGrade(editCourseSchoolYear) ? 'sm:col-span-2' : ''}>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">السنة الدراسية:</label>
-                      <select
-                        value={editCourseSchoolYear}
-                        onChange={(e) => {
-                          const newGrade = e.target.value as SchoolYearGrade;
-                          setEditCourseSchoolYear(newGrade);
-                          setEditCourseDivision('بكالوريا');
-                        }}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
-                      >
-                        <option value="الصف الأول الثانوي">الصف الأول الثانوي</option>
-                      </select>
-                    </div>
-
-                    {!isPrimaryOrPrepGrade(editCourseSchoolYear) && (
-                      <div className="animate-fadeIn">
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          {isThirdSecondaryGrade(editCourseSchoolYear) ? 'الشعبة (تالتة ثانوي):' : 'الشعبة (المرحلة الثانوية):'}
-                        </label>
-                        {isThirdSecondaryGrade(editCourseSchoolYear) ? (
-                          <select
-                            value={editCourseDivision}
-                            onChange={(e) => setEditCourseDivision(e.target.value)}
-                            className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
-                          >
-                            <option value="علمي علوم">علمي علوم</option>
-                            <option value="علمي رياضة">علمي رياضة</option>
-                            <option value="شعبة أدبي">شعبة أدبي</option>
-                            <option value="بكالوريا">بكالوريا</option>
-                            <option value="عام">عام</option>
-                            <option value="أزهر">أزهر</option>
-                            <option value="عام لجميع الشعب">عام لجميع الشعب</option>
-                          </select>
-                        ) : (
-                          <select
-                            value={editCourseDivision}
-                            onChange={(e) => setEditCourseDivision(e.target.value)}
-                            className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
-                          >
-                            <option value="بكالوريا">بكالوريا</option>
-                            <option value="عام">عام</option>
-                            <option value="أزهر">أزهر</option>
-                            <option value="عام لجميع الشعب">عام لجميع الشعب</option>
-                          </select>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">المادة الدراسية:</label>
-                      <input
-                        type="text"
-                        value={editCourseSubject}
-                        onChange={(e) => setEditCourseSubject(e.target.value)}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">السعر (ج.م) - ضع 0 للمجاني:</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={editCoursePrice}
-                        onChange={(e) => setEditCoursePrice(Number(e.target.value))}
-                        className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-mono font-bold"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Payment Phone & Vodafone Cash QR Barcode for Edit Course */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
-                    <h4 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
-                      <CreditCard className="w-4 h-4 text-indigo-600" />
-                      <span>بيانات استلام الاشتراكات لهذا الكورس (رقم تحويل فودافون كاش أو باركود QR Code):</span>
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          رقم استلام الاشتراكات (تحويل فودافون كاش للكورس):
-                        </label>
-                        <input
-                          type="tel"
-                          dir="ltr"
-                          value={editCoursePaymentPhone}
-                          onChange={(e) => setEditCoursePaymentPhone(e.target.value)}
-                          placeholder="مثال: 01040672314"
-                          className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono font-bold text-left"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          صورة باركود فودافون كاش (QR Code):
-                        </label>
-                        <div className="flex items-center gap-2">
-                          {editCoursePaymentQrCode && (
-                            <div className="relative w-12 h-12 rounded-lg bg-white border border-indigo-200 p-0.5 shrink-0">
-                              <img src={editCoursePaymentQrCode} alt="QR" className="w-full h-full object-contain" />
-                              <button
-                                type="button"
-                                onClick={() => setEditCoursePaymentQrCode('')}
-                                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          )}
-                          <label className="flex-1 px-3 py-2 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>رفع صورة الباركود QR</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) =>
-                                handleImageUpload(e, (base64) => {
-                                  setEditCoursePaymentQrCode(base64);
-                                  showFeedback('تم رفع صورة باركود فودافون كاش بنجاح QR ✅');
-                                })
-                              }
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Cover Image Upload from Device or URL */}
-                  <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                    <label className="block text-xs font-bold text-slate-700">
-                      غلاف الكورس (رفع من الجهاز أو رابط مباشر) 🖼️:
-                    </label>
-                    <div className="flex items-center gap-3">
-                      {editCourseCover && (
-                        <div className="w-16 h-12 rounded-xl overflow-hidden bg-slate-200 shrink-0 border border-slate-300">
-                          <img
-                            src={editCourseCover}
-                            alt="Cover Preview"
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                        </div>
-                      )}
-                      <div className="flex-1 space-y-1.5">
-                        <label className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5 transition-all">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>رفع غلاف من جهازك 💻</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) =>
-                              handleImageUpload(e, (base64) => {
-                                setEditCourseCover(base64);
-                                showFeedback('تم رفع صورة الغلاف من الجهاز بنجاح 🖼️');
-                              })
-                            }
-                          />
-                        </label>
-                        <input
-                          type="url"
-                          placeholder="أو رابط الغلاف المباشر..."
-                          value={(editCourseCover || '').startsWith('data:') ? '' : (editCourseCover ?? '')}
-                          onChange={(e) => setEditCourseCover(e.target.value)}
-                          className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-slate-900 text-[11px] font-mono focus:outline-none"
-                          dir="ltr"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">وصف ومنهجية الكورس:</label>
-                    <textarea
-                      rows={3}
-                      value={editCourseDesc ?? ''}
-                      onChange={(e) => setEditCourseDesc(e.target.value)}
-                      className="w-full p-3 rounded-2xl border border-slate-200 text-xs"
-                      placeholder="اكتب نبذة عن المحتوى والدروس..."
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleDeleteCourse(editingCourseAdmin.id, editingCourseAdmin.title);
-                        setIsEditCourseModalOpen(false);
-                      }}
-                      className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-black text-xs transition-all flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>حذف الكورس</span>
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsEditCourseModalOpen(false)}
-                        className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200 cursor-pointer"
-                      >
-                        حفظ التعديلات ✅
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* Modal for Managing Course Lessons & Media */}
-          {managingLessonsCourse && (
-            <CourseLessonManagerModal
-              course={managingLessonsCourse}
-              currentUser={currentUser}
-              isOpen={true}
-              onClose={() => setManagingLessonsCourse(null)}
-              onSaveCourse={(updatedCourse) => {
-                const exists = courses.some((c) => c.id === updatedCourse.id);
-                const updated = exists
-                  ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
-                  : [updatedCourse, ...courses];
-                onUpdateCourses(updated);
-                saveCourses(updated);
-                setManagingLessonsCourse(updatedCourse);
-                showFeedback(`تم تحديث محتوى ودروس كورس (${updatedCourse.title}) بنجاح! 🌟`);
-              }}
-            />
-          )}
-        </div>
+          </div>
       );
     })()}
 
@@ -3323,6 +2498,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) => setSelectedCourseForExam(e.target.value)}
                 className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold text-indigo-900"
               >
+                <option value="">-- اختر الكورس --</option>
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.title} ({c.schoolYear})
@@ -3337,7 +2513,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="text"
                 value={manualExamLesson ?? ''}
                 onChange={(e) => setManualExamLesson(e.target.value)}
-                placeholder="مثال: قانون أوم والمقاومة النوعية"
+                placeholder="اكتب اسم الدرس أو موضوع الامتحان..."
                 className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white"
               />
             </div>
@@ -4333,10 +3509,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
               </div>
-
-              <div className="pt-4">
-                <LiveSessionsHub mode="teacher" currentUser={currentUser} courses={courses} onRequireAuth={onOpenAuth} />
-              </div>
             </div>
           </div>
         )}
@@ -4369,7 +3541,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-2 transition-all shadow-xs self-start sm:self-auto cursor-pointer"
               >
                 <Bell className="w-4 h-4 text-amber-300" />
-                <span>اختبار إشعار جهاز وسحابة 🔔</span>
+                <span>اختبار تنبيه المتصفح المحلي 🔔</span>
               </button>
             </div>
           </div>
@@ -4384,63 +3556,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h3>
               </div>
 
-              {/* Quick Notification Templates */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-2">
-                <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  قوالب إشعارات سريعة (اضغط للتعبئة الفورية):
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(
-                      '📢 تنبيه عام لجميع الطلاب',
-                      'يرجى من جميع الطلاب الالتزام بمواعيد تسليم التكليفات والامتحانات الأسبوعية في موعدها المحدد.',
-                      'normal',
-                      'all'
-                    )}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    📢 إعلان عام
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(
-                      '📝 تم نشر امتحان إلكتروني جديد',
-                      'تم إتاحة الامتحان التتابعي الجديد في لوحة الكورسات. يرجى الدخول والحل قبل نهاية المهلة المحددة.',
-                      'urgent',
-                      'students'
-                    )}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    📝 امتحان جديد
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(
-                      '🎬 تم رفع محاضرة جديدة',
-                      'تمت إضافة فيديو المحاضرة الجديدة وملفات الشرح بصيغة PDF داخل الكورس الخاص بك.',
-                      'normal',
-                      'students'
-                    )}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    🎬 محاضرة جديدة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(
-                      '🏆 مسابقة جديدة مع جوائز تقديرية',
-                      'تم إطلاق مسابقة الأسبوع التعليمية! شارك الآن وتنافس للحصول على درع التفوق والجوائز المادية.',
-                      'urgent',
-                      'all'
-                    )}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    🏆 مسابقة أسبوعية
-                  </button>
-                </div>
-              </div>
-
               <form onSubmit={handleBroadcastNotification} className="space-y-4">
                 {/* Title */}
                 <div className="space-y-1.5">
@@ -4451,7 +3566,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     type="text"
                     value={notifTitle}
                     onChange={(e) => setNotifTitle(e.target.value)}
-                    placeholder="مثال: تنبيه هام بخصوص امتحان الفيزياء التتابعي"
+                    placeholder="اكتب عنوان الإشعار هنا..."
                     className="w-full px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-hidden transition-all"
                     required
                   />
@@ -4634,6 +3749,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         student={reportModalStudent}
         courses={courses}
         submissions={submissions}
+      />
+      <ConfirmDialog
+        isOpen={Boolean(confirmDialog)}
+        title={confirmDialog?.title}
+        message={confirmDialog?.message || ''}
+        confirmLabel={confirmDialog?.confirmLabel || 'تأكيد'}
+        onConfirm={() => confirmDialog?.onConfirm()}
+        onCancel={() => setConfirmDialog(null)}
       />
     </div>
   );

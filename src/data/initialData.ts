@@ -26,6 +26,7 @@ import { DEFAULT_COURSES } from './defaultCourses';
 import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 import { deleteMuxVideoFromServer } from '../utils/muxUploadClient';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { isPlaceholderPersonName, resolvePreferredPersonName } from '../utils/nameUtils';
 import {
   deleteCourseFromSupabase,
   deleteUserFromSupabase,
@@ -223,10 +224,6 @@ export async function saveToCloud(collectionName: string, data: any): Promise<bo
         return;
       }
 
-      if (collectionName === "courses" && Array.isArray(sanitized)) {
-        syncCoursesToServer(sanitized).catch(() => {});
-      }
-
       resolve(supabaseSuccess || !isSupabaseConfigured());
     }, 250);
 
@@ -319,15 +316,18 @@ export function getDeletedExamIds(): string[] {
   return [];
 }
 
+const DEFAULT_DELETED_NOTIF_IDS = ['notif-welcome-2027', 'notif-system-tracking'];
 export function getDeletedNotificationIds(): string[] {
   try {
     const saved = localStorage.getItem('al_motafalsifa_deleted_notification_ids');
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return Array.from(new Set([...DEFAULT_DELETED_NOTIF_IDS, ...parsed]));
+      }
     }
   } catch {}
-  return [];
+  return [...DEFAULT_DELETED_NOTIF_IDS];
 }
 
 export function getDeletedCouponIds(): string[] {
@@ -664,38 +664,11 @@ purgeDemoData();
 
 let pendingCoursesSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let latestCoursesToSync: Course[] | null = null;
+let pendingCoursesSyncWaiters: Array<(ok: boolean) => void> = [];
+let lastServerCoursesSyncError: string | null = null;
 
-export async function syncCoursesToServerImmediate(
-  courses: Course[]
-): Promise<{ ok: boolean; error?: string }> {
-  if (pendingCoursesSyncTimer) {
-    clearTimeout(pendingCoursesSyncTimer);
-    pendingCoursesSyncTimer = null;
-  }
-  latestCoursesToSync = courses;
-  try {
-    const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch('/api/courses/save', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ courses }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = data?.error || `تعذر حفظ الكورس على الخادم (${res.status}).`;
-      notifyCloudStatus('error', msg);
-      return { ok: false, error: msg };
-    }
-    if (data && data.success === false) {
-      const msg = data.error || 'تعذر حفظ الكورس على الخادم.';
-      notifyCloudStatus('error', msg);
-      return { ok: false, error: msg };
-    }
-    notifyCloudStatus('connected', null);
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || 'تعذر الاتصال بالخادم لحفظ الكورس.' };
-  }
+export function getLastServerCoursesSyncError(): string | null {
+  return lastServerCoursesSyncError;
 }
 
 export async function syncCoursesToServer(courses: Course[]): Promise<boolean> {
@@ -704,11 +677,31 @@ export async function syncCoursesToServer(courses: Course[]): Promise<boolean> {
     clearTimeout(pendingCoursesSyncTimer);
   }
   return new Promise((resolve) => {
+    pendingCoursesSyncWaiters.push(resolve);
     pendingCoursesSyncTimer = setTimeout(async () => {
       pendingCoursesSyncTimer = null;
+      const waiters = pendingCoursesSyncWaiters;
+      pendingCoursesSyncWaiters = [];
       const payload = latestCoursesToSync || courses;
-      const res = await syncCoursesToServerImmediate(payload);
-      resolve(res.ok);
+      try {
+        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        const res = await fetch('/api/courses/save', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ courses: payload }),
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          lastServerCoursesSyncError = errBody?.error || `HTTP ${res.status}`;
+          waiters.forEach((w) => w(false));
+          return;
+        }
+        lastServerCoursesSyncError = null;
+        waiters.forEach((w) => w(true));
+      } catch (e: any) {
+        lastServerCoursesSyncError = e?.message || 'تعذر الاتصال بالخادم';
+        waiters.forEach((w) => w(false));
+      }
     }, 150);
   });
 }
@@ -921,13 +914,14 @@ export function mergeUsers(existingUsers: User[], incomingUsers: User[]): User[]
     const newer = incIsNewer ? inc : base;
     const older = incIsNewer ? base : inc;
 
+    const resolvedMergedName =
+      resolvePreferredPersonName(newer, older) ||
+      (!isPlaceholderPersonName(newer.name) ? newer.name : !isPlaceholderPersonName(older.name) ? older.name : newer.name || older.name);
+
     userMap.set(inc.id, {
       ...older,
       ...newer,
-      name:
-        newer.name && newer.name !== 'طالب منصة المتفلسفة ' && newer.name !== 'مستخدم منصة المتفلسفة '
-          ? newer.name
-          : older.name,
+      name: resolvedMergedName,
       enrolledCourseIds: mergedEnrolled,
       examResults: mergedExamResults,
       completedVideos: mergedCompletedVideos,
@@ -1207,7 +1201,7 @@ export async function deleteExamFromStore(examId: string, courseId?: string): Pr
   }
 }
 
-function prepareCoursesForSave(courses: Course[]): Course[] {
+export function saveCourses(courses: Course[]) {
   const deletedIds = getDeletedCourseIds();
   const now = new Date().toISOString();
   const cleaned = (courses || [])
@@ -1215,11 +1209,13 @@ function prepareCoursesForSave(courses: Course[]): Course[] {
     .map((c) => ({
       ...c,
       revision: Number((c as any).revision || 1) + 1,
-      updatedAt: now,
+      updatedAt: now, // Always set to current timestamp so modifications supersede previous versions
     }));
 
+  // Store only the active exams that currently belong to the courses
   try {
     const examMap = new Map<string, CourseExam>();
+
     cleaned.forEach((course) => {
       (course.exams || []).forEach((exam) => {
         if (exam?.id) {
@@ -1248,44 +1244,14 @@ function prepareCoursesForSave(courses: Course[]): Course[] {
 
   const activeUser = getCurrentUser();
   setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(cleaned, activeUser?.role));
-  return cleaned;
-}
 
-export function saveCourses(courses: Course[]) {
-  const cleaned = prepareCoursesForSave(courses);
   saveToCloud("courses", cleaned).catch((err) => {
     console.warn("Client Cloud courses save notice:", err);
   });
-}
 
-export async function saveCoursesAndAwait(
-  courses: Course[]
-): Promise<{ ok: boolean; error?: string }> {
-  const cleaned = prepareCoursesForSave(courses);
-  if (writeDebounceTimers.has("courses")) {
-    clearTimeout(writeDebounceTimers.get("courses"));
-    writeDebounceTimers.delete("courses");
-  }
-
-  const sbConfigured = isSupabaseConfigured();
-  const [sbOk, apiRes] = await Promise.all([
-    sbConfigured
-      ? saveCoursesToSupabase(sanitizePayload(cleaned), getDeletedCourseIds()).catch(() => false)
-      : Promise.resolve(false),
-    syncCoursesToServerImmediate(cleaned),
-  ]);
-
-  if (apiRes.ok || sbOk) {
-    notifyCloudStatus('connected', null);
-    return { ok: true };
-  }
-
-  const errMsg =
-    apiRes.error ||
-    getLastSupabaseError() ||
-    'تعذر حفظ تعديلات الحصة والكورس في قاعدة البيانات. تأكد من تسجيل الدخول بحساب الإدارة أو المعلم.';
-  notifyCloudStatus('error', errMsg);
-  return { ok: false, error: errMsg };
+  syncCoursesToServer(cleaned).catch((err) => {
+    console.warn("Server API courses sync notice:", err);
+  });
 }
 
 export async function deleteCourseFromServer(courseId: string): Promise<boolean> {
@@ -1377,10 +1343,25 @@ export async function deleteUserFromServer(userId: string): Promise<boolean> {
   }
 }
 
+let lastSingleUserSaveError: string | null = null;
+
+export function getLastSingleUserSaveError(): string | null {
+  return lastSingleUserSaveError;
+}
+
+export function updateLocalUsersCacheOnly(users: User[]) {
+  const cleaned = (users || []).filter((u) => !isDemoOrDeletedUser(u));
+  const activeUser = getCurrentUser();
+  setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(cleaned, activeUser));
+}
+
 export async function saveSingleUserToServer(user: User): Promise<boolean> {
+  lastSingleUserSaveError = null;
   try {
+    const cleanName = resolvePreferredPersonName(user);
     const stampedUser: User = {
       ...user,
+      ...(cleanName ? { name: cleanName } : isPlaceholderPersonName(user.name) ? { name: '' } : {}),
       updatedAt: user.updatedAt || new Date().toISOString(),
       _enrolledSynced: true,
     };
@@ -1394,50 +1375,69 @@ export async function saveSingleUserToServer(user: User): Promise<boolean> {
     const idx = current.findIndex((u) => u.id === stampedUser.id || (stampedUser.phone && u.phone === stampedUser.phone));
     const updated: User[] =
       idx >= 0
-        ? current.map((u, i) => (i === idx ? { ...u, ...stampedUser } : u))
+        ? current.map((u, i) => (i === idx ? { ...u, ...stampedUser, name: resolvePreferredPersonName(stampedUser, u) || stampedUser.name || u.name } : u))
         : [...current, stampedUser];
 
     const activeUser = getCurrentUser();
     setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(updated, activeUser || stampedUser));
 
     const apiHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+    const signal = typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function'
+      ? (AbortSignal as any).timeout(12000)
+      : undefined;
 
-    const sbConfigured = isSupabaseConfigured();
-    const apiPromise = fetch('/api/users/save-single', {
-      method: 'POST',
-      headers: apiHeaders,
-      body: JSON.stringify({ user: stampedUser }),
-    })
-      .then(async (res) => {
-        const json = await res.json().catch(() => ({}));
-        return {
-          ok: res.ok && json?.success !== false,
-          status: res.status,
-          error: json?.error,
-        };
+    const [serverOutcome, sbOutcome] = await Promise.all([
+      fetch('/api/users/save-single', {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({ user: stampedUser }),
+        ...(signal ? { signal } : {}),
       })
-      .catch(() => ({ ok: false, status: 0, error: 'network_error' }));
+        .then(async (res) => {
+          const ct = res.headers.get('content-type') || '';
+          const payload = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+          if (!res.ok) {
+            lastSingleUserSaveError = payload?.error || `تعذر الحفظ على الخادم (${res.status})`;
+            return { ok: false, user: null };
+          }
+          return { ok: true, user: payload?.user || null };
+        })
+        .catch((err: any) => {
+          lastSingleUserSaveError = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بالخادم.' : (err?.message || 'تعذر الاتصال بالخادم.');
+          return { ok: false, user: null };
+        }),
+      isSupabaseConfigured()
+        ? saveSingleUserToSupabase(stampedUser).catch(() => false)
+        : Promise.resolve(false),
+    ]);
 
-    const sbPromise = sbConfigured
-      ? saveSingleUserToSupabase(stampedUser).catch(() => false)
-      : Promise.resolve(false);
+    if (serverOutcome.ok && serverOutcome.user) {
+      const mergedUpdated = updated.map((u) =>
+        u.id === serverOutcome.user.id || (u.phone && u.phone === serverOutcome.user.phone)
+          ? {
+              ...u,
+              ...serverOutcome.user,
+              name: resolvePreferredPersonName(serverOutcome.user, u) || serverOutcome.user.name || u.name,
+            }
+          : u
+      );
+      setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(mergedUpdated, activeUser || serverOutcome.user));
+    }
 
     const effectiveRole = activeUser?.role || stampedUser.role;
-    const cloudSnapshotPromise =
-      effectiveRole === 'admin' || effectiveRole === 'teacher'
-        ? saveToCloud('users', updated).catch(() => false)
-        : Promise.resolve(false);
-
-    const [apiRes, sbOk] = await Promise.all([apiPromise, sbPromise, cloudSnapshotPromise]);
-
-    if (apiRes.status === 401 || apiRes.status === 403) {
-      return Boolean(sbOk);
+    if ((serverOutcome.ok || sbOutcome) && (effectiveRole === 'admin' || effectiveRole === 'teacher')) {
+      saveToCloud('users', updated).catch(() => false);
     }
-    if (sbConfigured) {
-      return Boolean(apiRes.ok || sbOk);
+
+    if (!serverOutcome.ok && !sbOutcome) {
+      lastSingleUserSaveError = lastSingleUserSaveError || getLastSupabaseError() || 'تعذر حفظ التعديلات في قاعدة البيانات السحابية.';
+      return false;
     }
-    return Boolean(apiRes.ok);
-  } catch {
+
+    lastSingleUserSaveError = null;
+    return true;
+  } catch (err: any) {
+    lastSingleUserSaveError = err?.message || 'حدث خطأ غير متوقع أثناء الحفظ.';
     return false;
   }
 }
@@ -1467,22 +1467,23 @@ export function getSavedAccessCodes(): CourseAccessCode[] {
   return INITIAL_ACCESS_CODES;
 }
 
-export async function saveAccessCodes(codes: CourseAccessCode[]): Promise<boolean> {
+export function saveAccessCodes(codes: CourseAccessCode[]) {
   const activeUser = getCurrentUser();
   if (!activeUser || activeUser.role === 'admin' || activeUser.role === 'teacher') {
     setSecureCache(STORAGE_KEYS.ACCESS_CODES, codes);
   }
-  try {
-    const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-    const response = await fetch('/api/access-codes/save', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ codes }),
-    });
-    if (response.ok) return true;
-  } catch {}
-  // Retain a direct Supabase fallback for deployments without the API route.
-  return isSupabaseConfigured() ? saveToCloud('access_codes', codes) : false;
+  saveToCloud("accessCodes", codes);
+  saveToCloud("access_codes", codes);
+  (async () => {
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch('/api/access-codes/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ codes }),
+      });
+    } catch {}
+  })();
 }
 
 export async function fetchAccessCodesFromServer(): Promise<CourseAccessCode[]> {
@@ -2064,15 +2065,14 @@ export async function loadAllFromCloud() {
 
   try {
     const authHeaders = await getClientAuthHeaders();
-    // platform-data reads the authoritative platform_users table. Fetch it even
-    // when direct Supabase is configured so staff views do not rely only on the
-    // older platform_store users snapshot.
-    const serverFetchPromise = Promise.race([
-      fetch('/api/platform-data', { headers: authHeaders })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
-    ]);
+    const serverFetchPromise = supabaseActive
+      ? Promise.resolve(null)
+      : Promise.race([
+          fetch('/api/platform-data', { headers: authHeaders })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+        ]);
 
     const fbAllPromise = Promise.race([
       Promise.all([
@@ -2221,9 +2221,7 @@ export async function loadAllFromCloud() {
   try {
     const currentDeletedUserIds = getDeletedUserIds();
     if (supabaseActive && Array.isArray(fbUsers)) {
-      const legacyUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
-      const authoritativeUsers = serverUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
-      finalUsers = mergeUsers(legacyUsers, authoritativeUsers);
+      finalUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
     } else {
       const userMap = new Map<string, User>();
       if (serverUsers.length > 0) {

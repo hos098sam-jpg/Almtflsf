@@ -154,9 +154,17 @@ export async function checkStudentSubscriptionInDB(studentId?: string, lessonOrV
   const user = users.find((u: any) => u.id === studentId || u.phone === studentId || u.email === studentId);
   if (!user) return false;
 
-  // المشرف والمعلم لهما صلاحية الوصول المباشر
+  // المشرف والمعلم والمساعدون لهم صلاحية الوصول المباشر
   const uEmail = String(user.email || '').trim().toLowerCase();
-  if (user.role === 'admin' || user.role === 'teacher' || uEmail === 'hos098sam@gmail.com' || uEmail === 'ho1029ssam@gmail.com') {
+  if (
+    user.role === 'admin' ||
+    user.role === 'teacher' ||
+    user.role === 'assistant' ||
+    user.isAssistant === true ||
+    uEmail === 'hos098sam@gmail.com' ||
+    uEmail === 'ho1029ssam@gmail.com' ||
+    uEmail === 'almtflsft@gmail.com'
+  ) {
     return true;
   }
 
@@ -237,8 +245,21 @@ export const checkSubscriptionAndGetVideo = async (req: Request, res: Response):
       return;
     }
 
-    // 1. التحقق من قاعدة البيانات: هل الطالب مشترك ومفعل؟
-    const isSubscribed: boolean = await checkStudentSubscriptionInDB(studentId, lessonId);
+    const reqEmail = String(user?.email || '').trim().toLowerCase();
+    const isStaffReq = Boolean(
+      user &&
+        (user.admin === true ||
+          user.role === 'admin' ||
+          user.role === 'teacher' ||
+          user.role === 'assistant' ||
+          user.isAssistant === true ||
+          reqEmail === 'almtflsft@gmail.com' ||
+          reqEmail === 'hos098sam@gmail.com' ||
+          reqEmail === 'ho1029ssam@gmail.com')
+    );
+
+    // 1. التحقق من قاعدة البيانات: هل الطالب مشترك ومفعل؟ (المعلمة والإدارة لهم صلاحية مباشرة)
+    const isSubscribed: boolean = isStaffReq || (await checkStudentSubscriptionInDB(studentId, lessonId));
 
     if (!isSubscribed) {
       res.status(403).json({

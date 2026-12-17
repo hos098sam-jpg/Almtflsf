@@ -29,7 +29,7 @@ import { getSavedSubmissions, saveSubmissions } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { saveSubmissionsToSupabase } from '../lib/supabaseSync';
-import { compressImageFile } from '../utils/imageUtils';
+import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
 import { formatDetailedExamDuration, formatDetailedSubmissionDate } from '../utils/studentStats';
 import { CertificateModal } from './CertificateModal';
 
@@ -155,7 +155,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
         const headers = await getClientAuthHeaders();
         const res = await fetch(
           `/api/exams/${encodeURIComponent(exam.id)}/review-solutions?courseId=${encodeURIComponent(exam.courseId || '')}`,
-          { headers }
+          { headers, signal: AbortSignal.timeout(12000) }
         );
         if (res.ok && active) {
           const data = await res.json();
@@ -270,22 +270,18 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       setCompressingQuestions((prev) => ({ ...prev, [questionId]: true }));
-      // Resize to max 1100px and compress to ~120KB WebP/JPEG to save storage and prevent quota exhaustion
-      compressImageFile(file, 1100, 0.70)
-        .then((compressed) => {
+      getClientAuthHeaders()
+        .then((headers) => uploadOptimizedImage(file, 'exam_essays', 1100, 0.70, headers))
+        .then((uploaded) => {
+          if (uploaded) {
+            setEssayImages((prev) => ({ ...prev, [questionId]: uploaded }));
+          }
+        })
+        .catch(() => compressImageFile(file, 1100, 0.70).then((compressed) => {
           if (compressed) {
             setEssayImages((prev) => ({ ...prev, [questionId]: compressed }));
           }
-        })
-        .catch(() => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === 'string') {
-              setEssayImages((prev) => ({ ...prev, [questionId]: reader.result as string }));
-            }
-          };
-          reader.readAsDataURL(file);
-        })
+        }))
         .finally(() => {
           setCompressingQuestions((prev) => ({ ...prev, [questionId]: false }));
         });
@@ -602,6 +598,7 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify(pendingPayload),
+        signal: AbortSignal.timeout(12000),
       });
 
       if (res.ok) {

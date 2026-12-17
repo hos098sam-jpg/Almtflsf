@@ -217,10 +217,18 @@ export function getVcdnConfig(): VcdnConfig {
     ? ''
     : rawBase;
 
+  let domain = 'sozan.pages.dev';
+  const originRaw = (process.env.PLATFORM_ORIGIN || process.env.APP_URL || '').trim();
+  if (originRaw) {
+    try {
+      domain = new URL(originRaw.startsWith('http') ? originRaw : `https://${originRaw}`).host || domain;
+    } catch {}
+  }
+
   return {
     apiKey,
     baseUrl,
-    domain: 'motafalsifa.vercel.app',
+    domain,
     ladderProfile: 'standard',
     defaultVisibility: 'private',
   };

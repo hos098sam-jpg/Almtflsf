@@ -25,15 +25,21 @@ import {
   Check,
   CheckCircle,
   Clock,
-  X
+  Radio,
+  X,
+  Sun,
+  Moon,
+  Home
 } from 'lucide-react';
 import {
   AppView,
   User,
   Course,
-  PlatformSettings
+  PlatformSettings,
+  TEACHER_PERMISSIONS
 } from './types';
 import { Navbar } from './components/Navbar';
+import { TikTokIcon } from './components/TikTokIcon';
 import { AnimatedSidebar } from './components/AnimatedSidebar';
 import { LandingHome } from './components/LandingHome';
 import { CoursesView } from './components/CoursesView';
@@ -59,6 +65,13 @@ import { PrivacyTermsModal } from './components/PrivacyTermsModal';
 import { FloatingSupportChat } from './components/FloatingSupportChat';
 import { AssistantWorkspaceView } from './components/AssistantWorkspaceView';
 import { ThemeCustomizerModal } from './components/ThemeCustomizerModal';
+import { CourseLessonManagerModal } from './components/CourseLessonManagerModal';
+import {
+  AdminAddCoursePage,
+  AdminCourseDiscountPage,
+  AdminEditCoursePage,
+  AdminStandaloneHeader,
+} from './components/AdminCoursePages';
 import {
   applyPlatformThemeColors,
   resetPlatformThemeColors,
@@ -69,6 +82,7 @@ import {
 import { getDeviceInfoPayload, getStableBrowserFingerprint } from './utils/deviceFingerprint';
 import { clearServerAuthToken, getClientAuthHeaders, getClientAuthToken, getSavedServerAuthToken, getSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
 import { connectRealtimeSessionWatcher, installSessionFetchInterceptor } from './utils/sessionGuard';
+import { isPlaceholderPersonName, resolvePreferredPersonName } from './utils/nameUtils';
 import {
   getSavedPlatformSettings,
   savePlatformSettings,
@@ -94,10 +108,15 @@ import {
   deleteUserFromServer,
   syncDeletedIds,
   getDeletedNotificationIds,
+  getDeletedUserIds,
   saveNotifications,
   CloudSyncState
 } from './data/initialData';
-import { playNotificationSound } from './utils/notifications';
+import {
+  playNotificationSound,
+  showDeviceNotification,
+  notifyLiveLectureOnce,
+} from './utils/notifications';
 import { fetchUserProfile, logoutUser } from './auth';
 import { Lock, ArrowRight } from 'lucide-react';
 import {
@@ -143,17 +162,7 @@ export const ensureUserPrivileges = (u: User): User => {
     saveStudentEnrolledCourses(u.id, mergedEnrolled);
   }
 
-  const combinedPartsName = [u.firstName, u.secondName, u.thirdName, u.lastName]
-    .map((p) => (p || '').trim())
-    .filter(Boolean)
-    .join(' ');
-
-  const rawName = (u.name || '').trim();
-  const isPlaceholderName =
-    !rawName ||
-    rawName === 'مستخدم منصة المتفلسفة' ||
-    rawName === 'طالب منصة المتفلسفة' ||
-    rawName === 'مستخدم المنصة';
+  const resolvedPreferred = resolvePreferredPersonName(u);
 
   let resolvedPhone = (u.phone || '').trim();
   if (!resolvedPhone && u.email && u.email.endsWith('@al-motafalsifa.edu')) {
@@ -167,17 +176,13 @@ export const ensureUserPrivileges = (u: User): User => {
       ? 'إدارة المنصة'
       : u.role === 'parent'
       ? 'ولي أمر'
-      : combinedPartsName
-      ? combinedPartsName
-      : resolvedPhone
-      ? `طالب (${resolvedPhone})`
-      : 'مستخدم منصة المتفلسفة';
+      : 'طالب منصة المتفلسفة';
 
-  const resolvedName = !isPlaceholderName ? rawName : fallbackName;
+  const resolvedName = resolvedPreferred || fallbackName;
 
   const rawSchoolYear = (u.schoolYear || '').trim();
   const resolvedSchoolYear =
-    rawSchoolYear && rawSchoolYear !== 'طالب منصة المتفلسفة' && rawSchoolYear !== 'طالب منصة المتفلسفة'
+    rawSchoolYear && !isPlaceholderPersonName(rawSchoolYear)
       ? rawSchoolYear
       : u.role === 'admin' || u.email === 'hos098sam@gmail.com' || u.email === 'ho1029ssam@gmail.com'
       ? 'إدارة المنصة'
@@ -193,22 +198,37 @@ export const ensureUserPrivileges = (u: User): User => {
   };
 
   const lowerEmail = String(u.email || '').trim().toLowerCase();
+  const deletedUserIds = getDeletedUserIds();
+  const isUserDeleted =
+    (u.id && deletedUserIds.includes(u.id)) ||
+    (u.email && deletedUserIds.includes(lowerEmail)) ||
+    ((u as any).auth_uid && deletedUserIds.includes((u as any).auth_uid));
+  const isUserSuspended = ['rejected', 'suspended', 'inactive', 'disabled'].includes(String(u.status || '').toLowerCase());
+
+  if (isUserDeleted || isUserSuspended) {
+    return {
+      ...u,
+      status: isUserDeleted ? 'rejected' : (u.status || 'rejected'),
+    };
+  }
+
   if (lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com') {
     return {
       ...updatedUser,
       role: 'admin',
       status: 'active',
-      name: updatedUser.name && updatedUser.name !== 'مستخدم منصة المتفلسفة' ? updatedUser.name : 'إدارة المنصة',
+      name: !isPlaceholderPersonName(updatedUser.name) ? updatedUser.name : 'إدارة المنصة',
     };
   }
-  if (lowerEmail === 'almtflsft@gmail.com') {
+  if (lowerEmail === 'almtflsft@gmail.com' || u.role === 'teacher') {
     return {
       ...updatedUser,
       role: 'teacher',
       status: 'active',
+      teacherPermissions: TEACHER_PERMISSIONS,
       name:
         updatedUser.name &&
-        updatedUser.name !== 'مستخدم منصة المتفلسفة' &&
+        !isPlaceholderPersonName(updatedUser.name) &&
         !updatedUser.name.startsWith('طالب')
           ? updatedUser.name
           : 'أ/ سوزان كريم فهمي',
@@ -236,7 +256,9 @@ export default function App() {
   const [courses, setCourses] = useState<Course[]>(getSavedCourses());
   const [students, setStudents] = useState<User[]>(getSavedUsers());
   const initialParsedRoute =
-    typeof window !== 'undefined' ? parsePathnameToRoute(window.location.pathname) : { view: 'home' as AppView };
+    typeof window !== 'undefined'
+      ? parsePathnameToRoute(`${window.location.pathname}${window.location.search || ''}`)
+      : { view: 'home' as AppView };
 
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     const saved = getCurrentUser();
@@ -261,8 +283,9 @@ export default function App() {
   });
   const currentUserRef = useRef<User | null>(currentUser);
   currentUserRef.current = currentUser;
+  const coursesRef = useRef<Course[]>(courses);
+  coursesRef.current = courses;
   const [isCloudLoading, setIsCloudLoading] = useState(true);
-  const [hasCloudHydrated, setHasCloudHydrated] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<CloudSyncState>(getCloudSyncStatus());
 
   // Realtime notification banner when status transitions to 'active'
@@ -272,12 +295,27 @@ export default function App() {
     targetView: AppView;
   } | null>(null);
 
+  // Urgent live broadcast alert banner for students
+  const [activeLiveAlert, setActiveLiveAlert] = useState<{
+    id: string;
+    courseId: string;
+    lessonId?: string;
+    videoId?: string;
+    title: string;
+    message: string;
+  } | null>(null);
+
   // Single-device session conflict notification
   const [sessionConflictNotice, setSessionConflictNotice] = useState<string | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
 
   const [pendingCourseId, setPendingCourseId] = useState<string | null>(() => initialParsedRoute.courseId || null);
   const [pendingTeacherId, setPendingTeacherId] = useState<string | null>(() => initialParsedRoute.teacherId || null);
+  const [courseInitialTab, setCourseInitialTab] = useState<'lessons' | 'enroll' | 'about'>(() => {
+    if (initialParsedRoute.tab === 'enroll') return 'enroll';
+    if (initialParsedRoute.tab === 'about') return 'about';
+    return 'lessons';
+  });
   const [activeCourseMedia, setActiveCourseMedia] = useState<CourseMediaRouteParams | null>(() => {
     if (initialParsedRoute.lessonId || initialParsedRoute.videoId || initialParsedRoute.fileId || initialParsedRoute.examId) {
       return {
@@ -387,51 +425,42 @@ export default function App() {
         setIsPrivacyTermsModalOpen(true);
       } else if (viewParam === 'courses') {
         setCurrentView('courses');
+      } else if (viewParam === 'home') {
+        setCurrentView('home');
+        window.history.replaceState({}, '', '/');
       }
     } catch (e) {}
   }, [courses]);
 
   // === CLEAN URL ROUTER: RESOLVE PENDING DEEP LINKS & SYNC HISTORY STATE ===
   useEffect(() => {
-    if (!pendingCourseId) return;
-    const matched = courses.find((c) => matchesUrlId(c.id, pendingCourseId));
+    const targetId = pendingCourseId || selectedCourse?.id;
+    if (!targetId || courses.length === 0) return;
+    const matched = courses.find((c) => matchesUrlId(c.id, targetId));
     if (matched) {
       setSelectedCourse(matched);
-      setPendingCourseId(null);
-      return;
+      if (pendingCourseId) setPendingCourseId(null);
     }
-    if (!isCloudLoading && hasCloudHydrated) {
-      setSelectedCourse(null);
-      setPendingCourseId(null);
-    }
-  }, [courses, pendingCourseId, isCloudLoading, hasCloudHydrated]);
+  }, [courses, pendingCourseId]);
 
   useEffect(() => {
-    if (!selectedCourse?.id) return;
-    const fresh = courses.find(
-      (c) => c.id === selectedCourse.id || matchesUrlId(c.id, selectedCourse.id)
-    );
-    if (fresh && fresh !== selectedCourse) {
-      setSelectedCourse((prev) => {
-        if (!prev) return fresh;
-        return mergeCourses([prev], [fresh])[0] || fresh;
-      });
-    }
-  }, [courses, selectedCourse?.id]);
-
-  useEffect(() => {
-    if (pendingTeacherId && students.length > 0) {
+    if (!pendingTeacherId) return;
+    if (students.length > 0) {
       const matched = students.find((s) => s.role === 'teacher' && matchesUrlId(s.id, pendingTeacherId));
       if (matched) {
         setSelectedTeacherForView(matched);
         setPendingTeacherId(null);
+      } else if (!isCloudLoading) {
+        setPendingTeacherId(null);
       }
+    } else if (!isCloudLoading) {
+      setPendingTeacherId(null);
     }
-  }, [students, pendingTeacherId]);
+  }, [students, pendingTeacherId, isCloudLoading]);
 
   useEffect(() => {
     const handlePopState = () => {
-      const parsed = parsePathnameToRoute(window.location.pathname);
+      const parsed = parsePathnameToRoute(`${window.location.pathname}${window.location.search || ''}`);
       isPopStateNavRef.current = true;
 
       if (parsed.view === 'privacy' || parsed.view === 'terms') {
@@ -444,6 +473,13 @@ export default function App() {
         const matched = courses.find((c) => matchesUrlId(c.id, parsed.courseId));
         setSelectedCourse(matched || null);
         setPendingCourseId(matched ? null : parsed.courseId);
+        if (parsed.tab === 'enroll') {
+          setCourseInitialTab('enroll');
+        } else if (parsed.tab === 'about') {
+          setCourseInitialTab('about');
+        } else {
+          setCourseInitialTab('lessons');
+        }
         setActiveCourseMedia(
           parsed.lessonId || parsed.videoId || parsed.fileId || parsed.examId
             ? {
@@ -481,8 +517,15 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Keep deep-linked course/video/file URL intact while course list finishes hydrating
-    if (currentView === 'course_detail' && pendingCourseId && !selectedCourse) {
+    // Keep deep-linked course/video/file or admin course URL intact while course list finishes hydrating
+    if (
+      (currentView === 'course_detail' ||
+        currentView === 'admin_course_lessons' ||
+        currentView === 'admin_course_edit' ||
+        currentView === 'admin_course_discount') &&
+      pendingCourseId &&
+      !selectedCourse
+    ) {
       return;
     }
 
@@ -492,10 +535,13 @@ export default function App() {
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
       adminTab: currentView === 'admin' ? adminRequestedTab : null,
+      tab: currentView === 'course_detail' ? courseInitialTab : null,
     });
 
-    const currentPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-    const normalizedNext = nextPath.replace(/\/+$/, '') || '/';
+    const cleanPathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    const currentPath = `${cleanPathname}${window.location.search || ''}`;
+    const [nextPathname, nextSearch] = nextPath.split('?');
+    const normalizedNext = `${(nextPathname || '/').replace(/\/+$/, '') || '/'}${nextSearch ? `?${nextSearch}` : ''}`;
 
     if (
       currentView !== 'login' &&
@@ -531,6 +577,7 @@ export default function App() {
     selectedTeacherForView?.id,
     pendingTeacherId,
     adminRequestedTab,
+    courseInitialTab,
   ]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -657,31 +704,143 @@ export default function App() {
       triggerConcurrentLogoutRef.current(msg || 'تم تسجيل الدخول من جهاز آخر');
     });
 
-    const handleSessionExpired = (e: any) => {
+    const handleSessionExpired = () => {
       if (isLoggingOutRef.current || !currentUserRef.current) return;
-      const activeMe = currentUserRef.current;
-      const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
-      if (loginTs && Date.now() - loginTs < 2500) return;
-      const msg = String(e?.detail?.message || 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.');
-      if (activeMe.role === 'student') {
-        void (async () => {
-          const refreshed = await getClientAuthToken(true).catch(() => null);
-          if (!refreshed && !isLoggingOutRef.current && currentUserRef.current?.id === activeMe.id) {
-            setSessionConflictNotice('تم تسجيل الدخول من جهاز آخر أو انتهت الجلسة.');
-            await performLogout('login', { remoteCleanup: false });
-          } else {
-            setSessionExpiredNotice(msg);
-          }
-        })();
-        return;
-      }
-      setSessionExpiredNotice(msg);
+      // Silently attempt background token refresh without disrupting active browsing with an alarm banner.
+      // Single-device eviction is already enforced strictly via FORCE_LOGOUT.
+      void getClientAuthToken(true).catch(() => null);
+      setSessionExpiredNotice(null);
     };
     window.addEventListener('al_motafalsifa_session_expired', handleSessionExpired);
     return () => {
       window.removeEventListener('al_motafalsifa_session_expired', handleSessionExpired);
     };
   }, []);
+
+  // Background monitor: poll /api/notifications + live sessions & scheduled live broadcast arrivals -> send phone notifications
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    const seenNotifIds = new Set<string>(getSavedNotifications().map((n) => n.id));
+
+    const checkLiveBroadcastsAndNotifications = async () => {
+      if (cancelled) return;
+      const activeUser = currentUserRef.current;
+      if (!activeUser?.id) return;
+      const myIds = new Set([activeUser.id, activeUser.uid].filter(Boolean).map(String));
+      const enrolledIds = new Set(
+        Array.from(
+          new Set([
+            ...(activeUser.enrolledCourseIds || []),
+            ...getStudentEnrolledCourses(activeUser.id),
+          ])
+        ).map(String)
+      );
+      const isStaff = activeUser.role === 'admin' || activeUser.role === 'teacher' || activeUser.role === 'assistant';
+      const allCourses = coursesRef.current || [];
+
+      try {
+        const headers = await getClientAuthHeaders();
+        const notifRes = await fetch('/api/notifications', { headers }).catch(() => null);
+        if (notifRes && notifRes.ok) {
+          const notifJson = await notifRes.json().catch(() => null);
+          if (!cancelled && Array.isArray(notifJson?.notifications)) {
+            const delIds = getDeletedNotificationIds();
+            const incoming = notifJson.notifications.filter((n: any) => n && n.id && !delIds.includes(n.id));
+            const currentLocal = getSavedNotifications();
+            const currentMap = new Map(currentLocal.map((n) => [n.id, n]));
+            const merged = incoming.map((n: any) => {
+              const prev = currentMap.get(n.id);
+              return prev ? { ...n, read: prev.read, readByUserIds: n.readByUserIds || prev.readByUserIds } : n;
+            });
+            for (const old of currentLocal) {
+              if (!merged.some((m: any) => m.id === old.id)) merged.push(old);
+            }
+            saveNotifications(merged.slice(0, 500));
+
+            const freshForMe = incoming.find(
+              (n: any) =>
+                !seenNotifIds.has(n.id) &&
+                (!Array.isArray(n.recipientUserIds) ||
+                  n.recipientUserIds.length === 0 ||
+                  n.recipientUserIds.some((rid: any) => myIds.has(String(rid))))
+            );
+            incoming.forEach((n: any) => seenNotifIds.add(n.id));
+            if (freshForMe) {
+              await notifyLiveLectureOnce(`notif_${freshForMe.id}`, {
+                title: freshForMe.title,
+                body: freshForMe.message,
+                tag: freshForMe.id,
+                url: freshForMe.courseId ? `/course/${freshForMe.courseId}` : '/',
+                requireInteraction: true,
+              });
+              if (freshForMe.courseId) {
+                setActiveLiveAlert({
+                  id: freshForMe.id,
+                  courseId: String(freshForMe.courseId),
+                  title: freshForMe.title,
+                  message: freshForMe.message,
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+
+      try {
+        const liveCourses = allCourses.filter(
+          (c) =>
+            c &&
+            c.deliveryMode === 'live' &&
+            (isStaff || c.price === 0 || enrolledIds.has(String(c.id)))
+        );
+        const now = Date.now();
+
+        // Check server LiveClassSessions: ONLY notify students if the teacher explicitly started the broadcast (s.status === 'live')
+        if (liveCourses.length > 0) {
+          const headers = await getClientAuthHeaders();
+          const res = await fetch('/api/live/sessions', { headers }).catch(() => null);
+          if (res && res.ok) {
+            const payload = await res.json().catch(() => null);
+            const sessionsList = Array.isArray(payload?.sessions) ? payload.sessions : [];
+            for (const s of sessionsList) {
+              if (!s || s.status !== 'live') continue;
+              const isEnrolledCourse = isStaff || enrolledIds.has(String(s.courseId));
+              if (!isEnrolledCourse) continue;
+              const key = `session_live_${s.id}_started_${s.updatedAt || 'now'}`;
+              const triggered = await notifyLiveLectureOnce(key, {
+                title: `🔴 بدأت المعلمة المحاضرة المباشرة الآن: ${s.title}`,
+                body: `اضغط لفتح كورس ${s.courseTitle || ''} والانضمام إلى قاعة البث التفاعلية مع المعلمة الآن.`,
+                url: `/course/${s.courseId}`,
+                requireInteraction: true,
+              });
+              if (triggered) {
+                setActiveLiveAlert({
+                  id: key,
+                  courseId: String(s.courseId),
+                  title: `بدأت المعلمة المحاضرة المباشرة: ${s.title}`,
+                  message: `${s.courseTitle || 'كورس مباشر'} — اضغط للدخول الآن ومشاهدة السبورة والملفات المباشرة`,
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+    };
+
+    const initialTimer = setTimeout(() => {
+      void checkLiveBroadcastsAndNotifications();
+    }, 2500);
+    const interval = setInterval(() => {
+      void checkLiveBroadcastsAndNotifications();
+    }, 20000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [currentUser?.id, currentUser?.role, (currentUser?.enrolledCourseIds || []).join(',')]);
 
   useEffect(() => {
     if (!currentUser?.id || currentUser.role !== 'student') return;
@@ -744,6 +903,11 @@ export default function App() {
                 ...sbUser,
                 id: currentMe.id || sbUser.id,
                 uid: sbUser.uid || currentMe.uid || currentMe.id,
+                name: resolvePreferredPersonName(sbUser, currentMe) || currentMe.name || sbUser.name,
+                firstName: sbUser.firstName || currentMe.firstName,
+                secondName: sbUser.secondName || currentMe.secondName,
+                thirdName: sbUser.thirdName || currentMe.thirdName,
+                lastName: sbUser.lastName || currentMe.lastName,
                 current_session_token: localTok || sbUser.current_session_token,
                 activeSessionId: localTok || sbUser.activeSessionId,
                 device_fingerprint: currentMe.device_fingerprint || sbUser.device_fingerprint,
@@ -895,15 +1059,20 @@ export default function App() {
           );
           if (brandNew) {
             playNotificationSound();
-            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-              try {
-                new Notification(brandNew.title, {
-                  body: brandNew.message,
-                  icon: '/logo.png',
-                  dir: 'rtl',
-                  lang: 'ar',
-                });
-              } catch (err) {}
+            void showDeviceNotification({
+              title: brandNew.title,
+              body: brandNew.message,
+              tag: brandNew.id,
+              url: brandNew.courseId ? `/course/${brandNew.courseId}` : '/',
+              requireInteraction: true,
+            });
+            if (brandNew.courseId) {
+              setActiveLiveAlert({
+                id: brandNew.id,
+                courseId: String(brandNew.courseId),
+                title: brandNew.title,
+                message: brandNew.message,
+              });
             }
           }
           newNotifs.forEach((n) => knownNotifIds.add(n.id));
@@ -958,9 +1127,7 @@ export default function App() {
             console.log("✅ تم اعتماد الكورسات من السحابة:", data.courses.length);
           }
           if (Array.isArray(data.users)) {
-            if (isSb && data.users.length > 0) {
-              setStudents(data.users);
-            } else if (data.users.length > 0) {
+            if (data.users.length > 0) {
               setStudents((prev) => mergeUsers(prev, data.users));
             }
             console.log("✅ تم اعتماد المستخدمين من السحابة:", data.users.length);
@@ -972,10 +1139,7 @@ export default function App() {
       } catch (e) {
         console.error("Cloud sync error", e);
       } finally {
-        if (isMounted) {
-          setIsCloudLoading(false);
-          setHasCloudHydrated(true);
-        }
+        if (isMounted) setIsCloudLoading(false);
       }
 
       if (isMounted) {
@@ -985,11 +1149,8 @@ export default function App() {
 
     syncFromCloud();
     const safetyTimer = setTimeout(() => {
-      if (isMounted) {
-        setIsCloudLoading(false);
-        setHasCloudHydrated(true);
-      }
-    }, 6000);
+      if (isMounted) setIsCloudLoading(false);
+    }, 5000);
 
     const handleConfigured = () => {
       syncFromCloud();
@@ -1292,21 +1453,12 @@ export default function App() {
   const handleReSignupAfterRejection = () => { handleLogout(); handleOpenAuth('signup'); };
 
   const handleEnrollCourseClick = (course: Course) => {
-    if (!currentUser) {
-      sessionStorage.setItem('pending_enroll_course_id', course.id);
-      handleOpenAuth('login');
-      return;
-    }
-    // Already logged in: directly navigate to course detail and scroll to payment section
-    setSelectedCourse(course);
-    setCurrentView('course_detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    setTimeout(() => {
-      const el = document.getElementById('course-checkout') || document.getElementById('wallet-checkout') || document.getElementById('free-course-checkout');
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }, 250);
+    const targetPath = buildPathFromState({
+      view: 'course_detail',
+      courseId: course.id,
+      tab: 'enroll',
+    });
+    window.location.assign(targetPath);
   };
 
   // === SERVER HEARTBEAT FOR SINGLE-DEVICE STUDENT SESSION, FINGERPRINT & ROLE INTEGRITY ===
@@ -1671,7 +1823,15 @@ export default function App() {
     const isRouteAllowedForUser = (parsed: ReturnType<typeof parsePathnameToRoute>): boolean => {
       const v = parsed.view;
       if (!v || v === 'login' || v === 'signup' || v === 'privacy' || v === 'terms') return false;
-      if (v === 'admin') return isAdminLogin;
+      if (
+        v === 'admin' ||
+        v === 'admin_course_add' ||
+        v === 'admin_course_lessons' ||
+        v === 'admin_course_edit' ||
+        v === 'admin_course_discount'
+      ) {
+        return isAdminLogin;
+      }
       if (
         v === 'teacher_dashboard' ||
         v === 'teacher_add_course' ||
@@ -1707,6 +1867,13 @@ export default function App() {
           const targetCourse = courses.find((c) => matchesUrlId(c.id, parsedRedirect.courseId));
           setSelectedCourse(targetCourse || null);
           setPendingCourseId(targetCourse ? null : parsedRedirect.courseId);
+          setCourseInitialTab(
+            parsedRedirect.tab === 'enroll'
+              ? 'enroll'
+              : parsedRedirect.tab === 'about'
+              ? 'about'
+              : 'lessons'
+          );
           setActiveCourseMedia(
             parsedRedirect.lessonId || parsedRedirect.videoId || parsedRedirect.fileId || parsedRedirect.examId
               ? {
@@ -1843,6 +2010,7 @@ export default function App() {
           media: currentView === 'course_detail' ? activeCourseMedia : null,
           teacherId: selectedTeacherForView?.id || pendingTeacherId,
           adminTab: currentView === 'admin' ? adminRequestedTab : null,
+          tab: currentView === 'course_detail' ? courseInitialTab : null,
         });
         if (!sessionStorage.getItem('post_auth_redirect_path')) {
           sessionStorage.setItem('post_auth_redirect_path', currentPagePath);
@@ -1909,12 +2077,13 @@ export default function App() {
     saveSingleUserToServer(updatedUser);
   };
 
-  const handleSelectCourse = (course: Course) => {
-    setPendingCourseId(null);
-    setActiveCourseMedia(null);
-    setSelectedCourse(course);
-    setCurrentView('course_detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleSelectCourse = (course: Course, tab: 'lessons' | 'enroll' | 'about' = 'lessons') => {
+    const targetPath = buildPathFromState({
+      view: 'course_detail',
+      courseId: course.id,
+      tab,
+    });
+    window.location.assign(targetPath);
   };
 
   const themeModalNode = (
@@ -1964,6 +2133,366 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
       />
+    );
+  }
+
+  // Dedicated Standalone Full-Screen Course Page (/course/:courseId)
+  if (currentView === 'course_detail') {
+    const isRequestingProtectedMedia = Boolean(
+      activeCourseMedia?.videoId || activeCourseMedia?.fileId || activeCourseMedia?.examId
+    );
+
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-sans" dir="rtl">
+        {/* Clean Static Top Navigation Bar for Standalone Course Page */}
+        <header className="w-full border-b border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#141418]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <a
+                href={isAdminUser || isTeacherUser ? '/?view=home' : '/'}
+                className="flex items-center gap-2.5 cursor-pointer shrink-0"
+              >
+                <img
+                  src="/logo.png"
+                  alt="منصة المتفلسفة"
+                  className="h-10 w-auto rounded-lg object-contain"
+                />
+              </a>
+
+              <div className="hidden sm:flex items-center gap-1.5 text-xs font-bold text-slate-400 min-w-0">
+                <a
+                  href={isAdminUser || isTeacherUser ? '/?view=home' : '/'}
+                  className="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-700 dark:text-neutral-200 font-black transition-colors cursor-pointer flex items-center gap-1"
+                >
+                  <Home className="w-3.5 h-3.5 text-[#E31B23]" />
+                  <span>الرئيسية</span>
+                </a>
+                <span>/</span>
+                <a
+                  href="/courses"
+                  className="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-700 dark:text-neutral-200 font-black transition-colors cursor-pointer"
+                >
+                  الكورسات
+                </a>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="تبديل المظهر"
+                className="w-9 h-9 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-900 flex items-center justify-center text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              {currentUser ? (
+                <a
+                  href={buildPathFromState({ view: getMainDashboardView(currentUser) })}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-black cursor-pointer hover:opacity-90 transition-opacity"
+                >
+                  حسابي ({currentUser.name?.split(' ')[0] || 'المستخدم'})
+                </a>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('login');
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-slate-800 dark:text-neutral-200 text-xs font-black cursor-pointer hover:bg-slate-100 dark:hover:bg-neutral-800"
+                  >
+                    تسجيل الدخول
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('signup');
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black cursor-pointer"
+                  >
+                    حساب جديد
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Standalone Course Content */}
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {!currentUser && isRequestingProtectedMedia ? (
+            <div className="max-w-xl mx-auto py-14 px-4 text-center animate-fadeIn">
+              <div className="bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-700/60 rounded-[32px] p-7 sm:p-10 shadow-2xl space-y-6">
+                <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 flex items-center justify-center text-amber-600 dark:text-amber-400 mx-auto">
+                  <Lock className="w-8 h-8" />
+                </div>
+                <div className="space-y-2">
+                  <span className="inline-block text-xs font-black px-3.5 py-1 rounded-full bg-amber-500 text-slate-950">
+                    رابط محمي للمشتركين فقط 🔒
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+                    {activeCourseMedia?.fileId
+                      ? 'يجب تسجيل الدخول والاشتراك لفتح هذا الملف'
+                      : activeCourseMedia?.examId
+                      ? 'يجب تسجيل الدخول والاشتراك لدخول هذا الامتحان'
+                      : 'يجب تسجيل الدخول والاشتراك لمشاهدة هذا الفيديو'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    صفحة عرض الفيديوهات والمذكرات محمية بالكامل. يرجى تسجيل الدخول أو إنشاء حساب طالب جديد ثم الاشتراك في الكورس للوصول إلى المحتوى.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('login');
+                    }}
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#c8161d] text-white font-black text-xs transition-all shadow-md cursor-pointer"
+                  >
+                    تسجيل الدخول للمتابعة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                      } catch {}
+                      handleOpenAuth('signup');
+                    }}
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white font-black text-xs transition-all cursor-pointer"
+                  >
+                    إنشاء حساب طالب جديد
+                  </button>
+                </div>
+                {selectedCourse && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveCourseMedia(null)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>عرض تفاصيل الاشتراك في الكورس ({selectedCourse.title})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : selectedCourse ? (
+            <CourseDetailView
+              course={selectedCourse}
+              currentUser={currentUser}
+              initialLessonId={activeCourseMedia?.lessonId}
+              initialVideoId={activeCourseMedia?.videoId}
+              initialFileId={activeCourseMedia?.fileId}
+              initialExamId={activeCourseMedia?.examId}
+              initialTab={courseInitialTab}
+              onTabChange={(tab) => setCourseInitialTab(tab)}
+              onMediaRouteChange={(media) => setActiveCourseMedia(media)}
+              onBack={() => {
+                setActiveCourseMedia(null);
+                setPendingCourseId(null);
+                setSelectedCourse(null);
+                setCurrentView('courses');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
+              onOpenAuth={() => {
+                try {
+                  sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                } catch {}
+                handleOpenAuth('login');
+              }}
+              onUpdateUserResults={handleExamCompleted}
+              onUpdateUser={(updated) => {
+                handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));
+                setCurrentUser(updated);
+                saveCurrentUser(updated);
+              }}
+            />
+          ) : isCloudLoading ? (
+            <div className="max-w-md mx-auto py-20 text-center space-y-3">
+              <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
+              <p className="text-sm font-black text-slate-700 dark:text-slate-200">
+                جاري تحميل بيانات الكورس والتحقق من الصلاحيات...
+              </p>
+            </div>
+          ) : (
+            <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm">
+              <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">الكورس غير موجود</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                تعذر العثور على الكورس المطلوب، ربما تم حذفه أو تغيير رابطه.
+              </p>
+              <a
+                href="/courses"
+                className="inline-block px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black text-xs cursor-pointer"
+              >
+                العودة إلى الكورسات
+              </a>
+            </div>
+          )}
+        </main>
+
+        <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+        {isAdminUser && themeModalNode}
+      </div>
+    );
+  }
+
+  // Dedicated Standalone Full-Screen Admin Course Management Pages (/admin/courses/new, /admin/courses/:id/{lessons,edit,discount})
+  if (
+    currentView === 'admin_course_add' ||
+    currentView === 'admin_course_lessons' ||
+    currentView === 'admin_course_edit' ||
+    currentView === 'admin_course_discount'
+  ) {
+    if (!isAdminUser) {
+      return (
+        <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
+          <AdminStandaloneHeader
+            title="صلاحية الإدارة مطلوبة"
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+          <main className="flex-1 flex items-center justify-center p-4">
+            <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-4 shadow-sm">
+              <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-8 h-8" />
+              </div>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white">صلاحية الإدارة مطلوبة</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                هذه الصفحة مخصصة لإدارة المنصة فقط. يرجى تسجيل الدخول بحساب الإدارة للمتابعة.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                    } catch {}
+                    handleOpenAuth('login');
+                  }}
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+                >
+                  تسجيل الدخول للإدارة
+                </button>
+                <a
+                  href="/?view=home"
+                  className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black text-xs"
+                >
+                  الرئيسية
+                </a>
+              </div>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    if (currentView === 'admin_course_add') {
+      return (
+        <AdminAddCoursePage
+          courses={courses}
+          onUpdateCourses={handleUpdateCourses}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+      );
+    }
+
+    if (selectedCourse) {
+      if (currentView === 'admin_course_lessons') {
+        return (
+          <CourseLessonManagerModal
+            key={selectedCourse.id}
+            course={selectedCourse}
+            currentUser={currentUser}
+            isOpen={true}
+            standalonePage={true}
+            onClose={() => window.location.assign('/admin/courses')}
+            onSaveCourse={(updatedCourse) => {
+              const exists = courses.some((c) => c.id === updatedCourse.id);
+              const updated = exists
+                ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+                : [updatedCourse, ...courses];
+              handleUpdateCourses(updated);
+            }}
+          />
+        );
+      }
+
+      if (currentView === 'admin_course_edit') {
+        return (
+          <AdminEditCoursePage
+            key={selectedCourse.id}
+            course={selectedCourse}
+            courses={courses}
+            platformSettings={platformSettings}
+            onUpdateCourses={handleUpdateCourses}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        );
+      }
+
+      if (currentView === 'admin_course_discount') {
+        return (
+          <AdminCourseDiscountPage
+            key={selectedCourse.id}
+            course={selectedCourse}
+            courses={courses}
+            onUpdateCourses={handleUpdateCourses}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        );
+      }
+    }
+
+    if (isCloudLoading) {
+      return (
+        <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
+          <AdminStandaloneHeader title="جاري التحميل..." theme={theme} onToggleTheme={toggleTheme} />
+          <main className="flex-1 flex items-center justify-center p-4">
+            <div className="text-center space-y-3">
+              <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin mx-auto" />
+              <p className="text-sm font-black text-slate-700 dark:text-slate-200">
+                جاري تحميل بيانات الكورس...
+              </p>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
+        <AdminStandaloneHeader title="الكورس غير موجود" theme={theme} onToggleTheme={toggleTheme} />
+        <main className="flex-1 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-4 shadow-sm">
+            <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
+            <h3 className="text-lg font-black text-slate-900 dark:text-white">الكورس غير موجود</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              تعذر العثور على الكورس المطلوب، ربما تم حذفه أو تغيير رابطه.
+            </p>
+            <a
+              href="/admin/courses"
+              className="inline-block px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+            >
+              العودة إلى إدارة الكورسات
+            </a>
+          </div>
+        </main>
+      </div>
     );
   }
 
@@ -2149,6 +2678,57 @@ export default function App() {
           </div>
         )}
 
+        {activeLiveAlert && (
+          <div className="mb-5 p-4 rounded-3xl bg-gradient-to-l from-rose-600 via-rose-700 to-indigo-800 text-white shadow-xl border border-rose-400/40 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fadeIn">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                <Radio className="w-6 h-6 text-rose-200 animate-pulse" />
+              </div>
+              <div className="text-right space-y-0.5">
+                <div className="font-black text-sm sm:text-base">{activeLiveAlert.title}</div>
+                <div className="text-xs text-rose-100 font-bold">{activeLiveAlert.message}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = courses.find((c) => c.id === activeLiveAlert.courseId);
+                  const alertMedia =
+                    activeLiveAlert.lessonId || activeLiveAlert.videoId
+                      ? {
+                          lessonId: activeLiveAlert.lessonId,
+                          videoId: activeLiveAlert.videoId,
+                        }
+                      : null;
+                  setActiveLiveAlert(null);
+                  if (target) {
+                    const targetPath = buildPathFromState({
+                      view: 'course_detail',
+                      courseId: target.id,
+                      media: alertMedia,
+                    });
+                    window.location.assign(targetPath);
+                  } else {
+                    window.location.assign('/courses');
+                  }
+                }}
+                className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-white text-rose-700 hover:bg-rose-50 font-black text-xs shadow-md cursor-pointer transition-all"
+              >
+                دخول المحاضرة المباشرة الآن 🔴
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveLiveAlert(null)}
+                className="p-2 rounded-xl hover:bg-white/20 text-white/80 hover:text-white cursor-pointer"
+                title="إغلاق التنبيه"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {currentUser && currentUser.role === 'student' && (currentUser.status === 'pending' || currentUser.status === 'rejected') && currentView !== 'home' ? (
           <StudentReviewStatus
             currentUser={currentUser}
@@ -2284,152 +2864,6 @@ export default function App() {
                 onLogout={handleLogout}
               />
             )}
-            {currentView === 'course_detail' && (() => {
-              const isRequestingProtectedMedia = Boolean(
-                activeCourseMedia?.videoId || activeCourseMedia?.fileId || activeCourseMedia?.examId
-              );
-
-              if (!currentUser && isRequestingProtectedMedia) {
-                return (
-                  <div className="max-w-xl mx-auto py-14 px-4 text-center animate-fadeIn" dir="rtl">
-                    <div className="bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-700/60 rounded-[32px] p-7 sm:p-10 shadow-2xl space-y-6">
-                      <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 flex items-center justify-center text-amber-600 dark:text-amber-400 mx-auto">
-                        <Lock className="w-8 h-8" />
-                      </div>
-                      <div className="space-y-2">
-                        <span className="inline-block text-xs font-black px-3.5 py-1 rounded-full bg-amber-500 text-slate-950">
-                          رابط محمي للمشتركين فقط 🔒
-                        </span>
-                        <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-                          {activeCourseMedia?.fileId
-                            ? 'يجب تسجيل الدخول والاشتراك لفتح هذا الملف'
-                            : activeCourseMedia?.examId
-                            ? 'يجب تسجيل الدخول والاشتراك لدخول هذا الامتحان'
-                            : 'يجب تسجيل الدخول والاشتراك لمشاهدة هذا الفيديو'}
-                        </h2>
-                        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                          صفحة عرض الفيديوهات والمذكرات محمية بالكامل. يرجى تسجيل الدخول أو إنشاء حساب طالب جديد ثم الاشتراك في الكورس للوصول إلى المحتوى.
-                        </p>
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            try {
-                              sessionStorage.setItem('post_auth_redirect_path', window.location.pathname);
-                            } catch {}
-                            handleOpenAuth('login');
-                          }}
-                          className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#c8161d] text-white font-black text-xs transition-all shadow-md cursor-pointer"
-                        >
-                          تسجيل الدخول للمتابعة
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            try {
-                              sessionStorage.setItem('post_auth_redirect_path', window.location.pathname);
-                            } catch {}
-                            handleOpenAuth('signup');
-                          }}
-                          className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white font-black text-xs transition-all cursor-pointer"
-                        >
-                          إنشاء حساب طالب جديد
-                        </button>
-                      </div>
-                      {selectedCourse && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveCourseMedia(null)}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                        >
-                          <ArrowRight className="w-3.5 h-3.5" />
-                          <span>عرض تفاصيل الاشتراك في الكورس ({selectedCourse.title})</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (selectedCourse) {
-                return (
-                  <CourseDetailView
-                    course={selectedCourse}
-                    currentUser={currentUser}
-                    initialLessonId={activeCourseMedia?.lessonId}
-                    initialVideoId={activeCourseMedia?.videoId}
-                    initialFileId={activeCourseMedia?.fileId}
-                    initialExamId={activeCourseMedia?.examId}
-                    onMediaRouteChange={(media) => setActiveCourseMedia(media)}
-                    onBack={() => {
-                      setActiveCourseMedia(null);
-                      setPendingCourseId(null);
-                      setSelectedCourse(null);
-                      setCurrentView('courses');
-                    }}
-                    onOpenAuth={() => {
-                      try {
-                        sessionStorage.setItem('post_auth_redirect_path', window.location.pathname);
-                      } catch {}
-                      handleOpenAuth('login');
-                    }}
-                    onUpdateUserResults={handleExamCompleted}
-                    onUpdateUser={(updated) => {
-                      handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));
-                      setCurrentUser(updated);
-                      saveCurrentUser(updated);
-                    }}
-                  />
-                );
-              }
-
-              if (isCloudLoading || (pendingCourseId && !hasCloudHydrated)) {
-                return (
-                  <div className="max-w-md mx-auto py-20 text-center space-y-4" dir="rtl">
-                    <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
-                    <p className="text-sm font-black text-slate-700 dark:text-slate-200">
-                      جاري تحميل بيانات الكورس والتحقق من الصلاحيات...
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPendingCourseId(null);
-                        setActiveCourseMedia(null);
-                        setIsCloudLoading(false);
-                        setHasCloudHydrated(true);
-                        setCurrentView('courses');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer transition-colors"
-                    >
-                      <ArrowRight className="w-3.5 h-3.5" />
-                      <span>العودة إلى قائمة الكورسات</span>
-                    </button>
-                  </div>
-                );
-              }
-
-              return (
-                <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">
-                  <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
-                  <h3 className="text-lg font-black text-slate-900 dark:text-white">الكورس غير موجود</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    تعذر العثور على الكورس المطلوب، ربما تم حذفه أو تغيير رابطه.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingCourseId(null);
-                      setActiveCourseMedia(null);
-                      setCurrentView('courses');
-                    }}
-                    className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black text-xs cursor-pointer"
-                  >
-                    العودة إلى الكورسات
-                  </button>
-                </div>
-              );
-            })()}
             {currentView === 'student_dashboard' && (
               currentUser ? (
                 <StudentDashboard
@@ -2438,10 +2872,15 @@ export default function App() {
                   onSelectCourse={handleSelectCourse}
                   onNavigate={setCurrentView}
                   onTakeExam={(exam, course) => {
-                    setSelectedCourse(course);
-                    setActiveCourseMedia(null);
-                    setCurrentView('course_detail');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    const matchedLesson = (course.lessons || []).find((l) =>
+                      (l.exams || []).some((e) => e.id === exam.id)
+                    );
+                    const targetPath = buildPathFromState({
+                      view: 'course_detail',
+                      courseId: course.id,
+                      media: exam?.id ? { lessonId: matchedLesson?.id || 'general', examId: exam.id } : null,
+                    });
+                    window.location.assign(targetPath);
                   }}
                   onUpdateUser={(updated) => {
                     handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));
@@ -2511,7 +2950,13 @@ export default function App() {
                   setCurrentView('home');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                onActiveTabChange={(tab) => setAdminRequestedTab(tab)}
+                onActiveTabChange={(tab) => {
+                  setAdminRequestedTab(tab);
+                  if (tab !== 'manual_exam') {
+                    setSelectedCourse(null);
+                    setPendingCourseId(null);
+                  }
+                }}
               />
             )}
             {currentView === 'teacher_dashboard' && (
@@ -2709,20 +3154,119 @@ export default function App() {
                 >
                   كافة الكورسات والدروس
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenAuth('signup')}
-                  className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                >
-                  إنشاء حساب طالب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenAuth('login')}
-                  className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                >
-                  تسجيل الدخول
-                </button>
+                {currentUser ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentView(getMainDashboardView(currentUser));
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                    >
+                      {isAdminUser
+                        ? 'لوحة الإدارة والتحكم'
+                        : isTeacherUser
+                        ? 'لوحة تحكم المعلمة'
+                        : currentUser.role === 'parent'
+                        ? 'بوابة متابعة ولي الأمر'
+                        : currentUser.role === 'assistant' || currentUser.isAssistant
+                        ? 'مساحة عمل المساعد'
+                        : 'لوحة الطالب ومتابعة التقدم'}
+                    </button>
+                    {currentUser.role === 'student' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentView('my_courses');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                      >
+                        كورساتي المشترك بها
+                      </button>
+                    )}
+                    {isAdminUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminRequestedTab('courses');
+                          setAdminTabNonce((n) => n + 1);
+                          setCurrentView('admin');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                      >
+                        إدارة الكورسات
+                      </button>
+                    )}
+                    {isTeacherUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentView('teacher_progress');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                      >
+                        متابعة تقدم الطلاب
+                      </button>
+                    )}
+
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAuth('signup')}
+                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                    >
+                      إنشاء حساب طالب
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAuth('login')}
+                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                    >
+                      تسجيل الدخول
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Social Links: YouTube, Facebook, TikTok */}
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <p className="font-display font-bold text-[#151515] dark:text-white text-xs sm:text-sm">تابعنا على منصات التواصل</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="https://youtube.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ backgroundColor: '#870000', color: '#ffffff' }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <span style={{ color: '#ffffff' }}>📺 يوتيوب</span>
+                  </a>
+                  <a
+                    href="https://facebook.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ backgroundColor: '#3d8af4', color: '#ffffff' }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <span style={{ color: '#ffffff' }}>📘 فيسبوك</span>
+                  </a>
+                  <a
+                    href="https://tiktok.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ backgroundColor: '#000000', color: '#ffffff' }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <TikTokIcon className="w-3.5 h-3.5" style={{ color: '#ffffff' }} />
+                    <span style={{ color: '#ffffff' }}>تيك توك</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>

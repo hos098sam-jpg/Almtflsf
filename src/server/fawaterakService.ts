@@ -121,19 +121,41 @@ export const couponsStore: Map<string, Coupon> = new Map();
 const savedDiskCoupons = loadDiskCoupons();
 savedDiskCoupons.forEach((c) => couponsStore.set(c.code.toUpperCase(), c));
 
+export function replaceCouponsStoreFromCloud(cloudCoupons: any[], deletedCouponCodes: string[] = []) {
+  if (!Array.isArray(cloudCoupons)) return;
+  const deletedSet = new Set((deletedCouponCodes || []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean));
+  for (const c of cloudCoupons) {
+    if (!c || !c.code) continue;
+    const key = String(c.code).trim().toUpperCase();
+    if (deletedSet.has(key)) continue;
+    const prev = couponsStore.get(key);
+    if (!prev) {
+      couponsStore.set(key, c);
+    } else {
+      const mergedUsed = Math.max(Number(prev.usedCount) || 0, Number(c.usedCount) || 0);
+      couponsStore.set(key, { ...prev, ...c, usedCount: mergedUsed });
+    }
+  }
+  for (const delKey of deletedSet) {
+    couponsStore.delete(delKey);
+  }
+  saveDiskCoupons(Array.from(couponsStore.values()));
+}
+
 export const invoicesStore: Map<string, FawaterakInvoice> = new Map();
 
 // Helper to get platform base URL for redirect URLs
 export function getAppBaseUrl(req?: any): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
+  if (process.env.PLATFORM_ORIGIN) return process.env.PLATFORM_ORIGIN.replace(/\/$/, "");
   if (req) {
-    const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-    const host = req.headers["x-forwarded-host"] || req.headers.host;
-    if (host && !host.includes("localhost") && !host.includes("127.0.0.1")) {
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+    if (host) {
       return `${proto}://${host}`;
     }
   }
-  return "https://motafalsifa.vercel.app";
+  return "https://sozan.pages.dev";
 }
 
 export function updateFawaterakConfig(newHashKey?: string, newProviderKey?: string) {

@@ -27,9 +27,11 @@ import {
   Film,
   Link as LinkIcon,
   Radio,
+  Calendar,
 } from 'lucide-react';
 import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion, User } from '../types';
-import { saveExamToStore, deleteExamFromStore, saveCoursesAndAwait, getSavedCourses, addDeletedVideoId } from '../data/initialData';
+import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId, syncCoursesToServer, getLastServerCoursesSyncError } from '../data/initialData';
+import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile } from '../utils/imageUtils';
 import { SecureVideoPlayer } from './SecureVideoPlayer';
 import {
@@ -50,7 +52,7 @@ import {
 } from '../utils/oneDriveUploadClient';
 import { isOneDriveUrl, normalizeOneDriveUrl } from '../utils/mediaUtils';
 import { uploadVideoDirectlyToMux, deleteMuxVideoFromServer } from '../utils/muxUploadClient';
-import { getClientAuthHeaders } from '../utils/authToken';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface CourseLessonManagerModalProps {
   course: Course;
@@ -58,6 +60,7 @@ interface CourseLessonManagerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSaveCourse: (updatedCourse: Course) => void;
+  standalonePage?: boolean;
 }
 
 export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> = ({
@@ -66,6 +69,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   isOpen,
   onClose,
   onSaveCourse,
+  standalonePage = false,
 }) => {
   const effectiveStaffUser: User =
     currentUser ||
@@ -79,8 +83,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
     course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null
   );
-  const [lessonSaveState, setLessonSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [lessonSaveError, setLessonSaveError] = useState<string | null>(null);
+  const [pendingDeleteLesson, setPendingDeleteLesson] = useState<{ id: string; title: string } | null>(null);
 
   // New Lesson form state
   const [isAddingLesson, setIsAddingLesson] = useState(false);
@@ -107,7 +110,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   // Video Source Mode: 'mux' = Recorded Upload to Mux, 'agora' = Agora Interactive Live, 'url' = External Protected Link
   const [videoSourceMode, setVideoSourceMode] = useState<'mux' | 'agora' | 'url'>('mux');
   const [agoraChannelInput, setAgoraChannelInput] = useState<string>('');
-  const [agoraIsLiveNow, setAgoraIsLiveNow] = useState<boolean>(true);
+  const [agoraIsLiveNow, setAgoraIsLiveNow] = useState<boolean>(false);
+  const [agoraScheduledAt, setAgoraScheduledAt] = useState<string>(() => {
+    const d = new Date(Date.now() + 60 * 60 * 1000);
+    d.setMinutes(0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  });
   const [vcdnFile, setVcdnFile] = useState<File | null>(null);
   const [isUploadingVcdn, setIsUploadingVcdn] = useState(false);
   const [vcdnUploadProgress, setVcdnUploadProgress] = useState<VcdnUploadProgress | null>(null);
@@ -135,7 +144,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [oneDriveError, setOneDriveError] = useState<string | null>(null);
   const [oneDriveSuccessMsg, setOneDriveSuccessMsg] = useState<string | null>(null);
   const oneDriveAbortRef = useRef<AbortController | null>(null);
-  const [unifiedEmailInput, setUnifiedEmailInput] = useState<string>('471331550@fayoum3.moe.edu.eg');
+  const [unifiedEmailInput, setUnifiedEmailInput] = useState<string>('');
   const [copiedUnifiedEmail, setCopiedUnifiedEmail] = useState<boolean>(false);
 
   // Fixes reversed Egyptian MOE unified emails like "fayoum3.moe.edu.eg@471331550" -> "471331550@fayoum3.moe.edu.eg"
@@ -192,7 +201,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     try {
       const pulledToken = '';
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/onedrive/cloudshell-sync', { headers });
+      const res = await fetch('/api/onedrive/cloudshell-sync', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       const data = await res.json();
       if (data && data.hasToken && data.token) {
         if (data.token !== oneDriveToken) {
@@ -475,6 +487,18 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [ghHlsSuccessMsg, setGhHlsSuccessMsg] = useState<string | null>(null);
   const [ghHlsError, setGhHlsError] = useState<string | null>(null);
   const ghHlsFileInputRef = useRef<HTMLInputElement | null>(null);
+  const muxAbortRef = useRef<AbortController | null>(null);
+  const [courseSaveError, setCourseSaveError] = useState<string | null>(null);
+
+  const handleCancelMuxUpload = () => {
+    if (muxAbortRef.current) {
+      muxAbortRef.current.abort();
+      muxAbortRef.current = null;
+    }
+    setIsUploadingGhHls(false);
+    setGhHlsProgress(null);
+    setGhHlsError('تم إلغاء عملية الرفع.');
+  };
 
   const [ghHlsShards, setGhHlsShards] = useState<
     Array<{
@@ -495,7 +519,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const loadGitHubHlsStatus = async () => {
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/github-hls/status', { headers });
+      const res = await fetch('/api/github-hls/status', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         const data = await res.json();
         setGhHlsConnected(Boolean(data.connected));
@@ -634,6 +661,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     // IMPORTANT: Never overwrite videoTitle with file.name! Only use what the teacher explicitly typed.
     const manualTitle = videoTitle.trim();
 
+    if (muxAbortRef.current) {
+      muxAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    muxAbortRef.current = controller;
+
     setIsUploadingGhHls(true);
     const totalMB = (file.size / (1024 * 1024)).toFixed(1);
 
@@ -658,7 +691,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             speedMBps: prog.speedMBps,
             statusText: prog.statusText,
           });
-        }
+        },
+        controller.signal
       );
       const playlistUrl = muxResult.videoUrl;
       pendingMuxUploadRef.current = {
@@ -713,7 +747,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       setIsUploadingGhHls(false);
       setGhHlsProgress(null);
       const rawMsg = String(err?.message || '');
-      if (/could not be read|permission problems|NotReadableError/i.test(rawMsg)) {
+      if (controller.signal.aborted || err?.name === 'AbortError' || /تم إلغاء|aborted/i.test(rawMsg)) {
+        setGhHlsError('تم إلغاء عملية الرفع.');
+      } else if (/could not be read|permission problems|NotReadableError/i.test(rawMsg)) {
         setGhHlsError(
           'تعذر قراءة ملف الفيديو من الهاتف لأن النظام سحب صلاحية الملف المؤقتة. يرجى اختيار الفيديو من "مدير الملفات / التنزيلات" مباشرة وإبقاء الشاشة مفتوحة أثناء الرفع.'
         );
@@ -721,6 +757,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         setGhHlsError(rawMsg || 'حدث خطأ أثناء تقطيع وتشفير الفيديو.');
       }
     } finally {
+      if (muxAbortRef.current === controller) {
+        muxAbortRef.current = null;
+      }
       try {
         await streamReader?.cancel();
       } catch {}
@@ -790,7 +829,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     baseUrl: string;
   }>({
     isConfigured: true,
-    domain: 'motafalsifa.vercel.app',
+    domain: typeof window !== 'undefined' ? window.location.host : 'sozan.pages.dev',
     baseUrl: 'https://cdn.vcdn.me',
   });
   const [vcdnApiKeyInput, setVcdnApiKeyInput] = useState('');
@@ -875,6 +914,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [pdfUrl, setPdfUrl] = useState('');
   const [pdfPageCount, setPdfPageCount] = useState<number | ''>('');
   const [pdfDesc, setPdfDesc] = useState('');
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
+  const [pdfUploadError, setPdfUploadError] = useState<string | null>(null);
 
   // Add Exam state
   const [addingExamLessonId, setAddingExamLessonId] = useState<string | null>(null);
@@ -954,49 +995,58 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   if (!isOpen) return null;
 
   // Persist updated lessons
-  const commitLessons = (
-    updated: CourseLesson[],
-    updatedGlobalExams: CourseExam[] = course.exams || []
-  ): Promise<{ ok: boolean; error?: string }> => {
+  const commitLessons = (updated: CourseLesson[], updatedGlobalExams: CourseExam[] = course.exams || []) => {
     setLessons(updated);
+    setCourseSaveError(null);
+    const nextRevision = Number((course as any).revision || 1) + 1;
     const updatedCourse: Course = {
       ...course,
       lessons: updated,
       exams: updatedGlobalExams,
       courseType: course.courseType || 'integrated',
       updatedAt: new Date().toISOString(),
+      ...({ revision: nextRevision } as any),
     };
     onSaveCourse(updatedCourse);
 
-    setLessonSaveState('saving');
-    setLessonSaveError(null);
+    // Direct store, server disk & cloud persistence guarantee: saves immediately without relying solely on parent re-renders
     try {
       const allSaved = getSavedCourses();
       const exists = allSaved.some((c) => c.id === updatedCourse.id);
       const nextSaved = exists
         ? allSaved.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
         : [updatedCourse, ...allSaved];
-      return saveCoursesAndAwait(nextSaved).then((res) => {
-        if (res.ok) {
-          setLessonSaveState('saved');
-          setLessonSaveError(null);
-        } else {
-          setLessonSaveState('error');
-          setLessonSaveError(res.error || 'تعذر حفظ الدرس في قاعدة البيانات.');
-        }
-        return res;
-      });
+      saveCourses(nextSaved);
+      syncCoursesToServer(nextSaved)
+        .then((ok) => {
+          if (!ok) {
+            const errMsg = getLastServerCoursesSyncError() || 'خطأ غير متوقع';
+            console.warn("Direct course save from lesson modal failed:", errMsg);
+            setCourseSaveError(
+              `تعذر مزامنة التغييرات مع الخادم (${errMsg}). التعديلات محفوظة محلياً مؤقتاً، يرجى التحقق من تسجيل الدخول والاتصال.`
+            );
+          }
+        })
+        .catch((err: any) => {
+          console.warn("Direct course save from lesson modal failed:", err);
+          setCourseSaveError(
+            `تعذر مزامنة التغييرات مع الخادم (${err?.message || 'خطأ غير متوقع'}). التعديلات محفوظة محلياً مؤقتاً، يرجى التحقق من تسجيل الدخول والاتصال.`
+          );
+        });
     } catch (e: any) {
-      const msg = e?.message || 'تعذر حفظ الدرس في قاعدة البيانات.';
-      setLessonSaveState('error');
-      setLessonSaveError(msg);
-      return Promise.resolve({ ok: false, error: msg });
+      console.warn("Direct course save from lesson modal:", e);
+      setCourseSaveError(e?.message || 'حدث خطأ أثناء حفظ الكورس.');
     }
   };
 
   const handleSafeClose = async () => {
-    const res = await commitLessons(lessons);
-    if (!res.ok) return;
+    commitLessons(lessons);
+    if (standalonePage) {
+      await Promise.race([
+        syncCoursesToServer(getSavedCourses()).catch(() => false),
+        new Promise((resolve) => setTimeout(resolve, 800)),
+      ]);
+    }
     onClose();
   };
 
@@ -1025,9 +1075,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   // Delete Lesson
   const handleDeleteLesson = (lessonId: string, title: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف الدرس (${title}) وكل ما يحتويه من فيديوهات ومذكرات وامتحانات؟`)) {
-      return;
-    }
+    setPendingDeleteLesson({ id: lessonId, title });
+  };
+
+  const confirmDeleteLesson = () => {
+    if (!pendingDeleteLesson) return;
+    const { id: lessonId } = pendingDeleteLesson;
+    setPendingDeleteLesson(null);
     const targetLesson = lessons.find((l) => l.id === lessonId);
     for (const vid of targetLesson?.videos || []) {
       const isMux = vid.sourceType === 'mux' || Boolean(vid.muxAssetId) || Boolean(vid.muxPlaybackId) || (vid.url || '').includes('stream.mux.com');
@@ -1227,8 +1281,46 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         : null;
     const isMuxUrl = Boolean(extractedMuxPlaybackId || matchedPendingMux);
     const finalVideoUrl = isOneDrive ? normalizeOneDriveUrl(rawTargetUrl).url : rawTargetUrl;
+    const videoId = 'vid_' + Date.now();
+    const parsedLiveDate = isAgoraMode && agoraScheduledAt ? new Date(agoraScheduledAt) : null;
+    const liveScheduledIso =
+      isAgoraMode && parsedLiveDate && !Number.isNaN(parsedLiveDate.getTime())
+        ? parsedLiveDate.toISOString()
+        : isAgoraMode
+        ? new Date().toISOString()
+        : undefined;
+
+    let linkedLiveSessionId: string | undefined = undefined;
+    if (isAgoraMode && course.deliveryMode === 'live') {
+      try {
+        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        const durationMatch = videoDuration.match(/\d+/);
+        const parsedMinutes = durationMatch ? Math.max(15, Number(durationMatch[0])) : 60;
+        const sessionRes = await fetch('/api/live/sessions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            courseId: course.id,
+            courseTitle: course.title,
+            lessonVideoId: videoId,
+            title: effectiveVideoTitle,
+            description: videoDesc.trim(),
+            scheduledAt: liveScheduledIso || new Date().toISOString(),
+            durationMinutes: parsedMinutes,
+            agoraChannel,
+            status: agoraIsLiveNow ? 'live' : 'scheduled',
+          }),
+          signal: AbortSignal.timeout(4000),
+        }).catch(() => null);
+        if (sessionRes && sessionRes.ok) {
+          const sJson = await sessionRes.json().catch(() => null);
+          if (sJson?.session?.id) linkedLiveSessionId = String(sJson.session.id);
+        }
+      } catch {}
+    }
+
     const newVideo: LessonVideo = {
-      id: 'vid_' + Date.now(),
+      id: videoId,
       title: effectiveVideoTitle,
       url: finalVideoUrl,
       sourceType: isAgoraMode
@@ -1250,6 +1342,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         ? {
             agoraChannel,
             isLive: agoraIsLiveNow,
+            liveScheduledAt: liveScheduledIso,
+            ...(linkedLiveSessionId ? { liveSessionId: linkedLiveSessionId } : {}),
           }
         : {}),
       ...(isMuxUrl
@@ -1265,7 +1359,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             vcdnHlsUrl: `/api/vcdn/stream/${encodeURIComponent(extractedVcdnId)}`,
           }
         : {}),
-      duration: videoDuration.trim() || (isAgoraMode ? 'بث مباشر' : '30 دقيقة'),
+      duration: videoDuration.trim() || (isAgoraMode ? '60 دقيقة' : '30 دقيقة'),
       description: videoDesc.trim(),
       order: nextOrder,
       quiz: attachedQuiz,
@@ -1308,7 +1402,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     setVideoTitle('');
     setVideoUrl('');
     setAgoraChannelInput('');
-    setAgoraIsLiveNow(true);
+    setAgoraIsLiveNow(false);
     setVideoDuration('');
     setVideoDesc('');
     setAttachQuizToVideo(false);
@@ -1455,22 +1549,55 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     commitLessons(updated);
   };
 
-  // Handle PDF file upload from device
-  const handlePdfUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle PDF file upload from device (Uploads to server disk to prevent 20MB base64 bloating localStorage)
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 20 * 1024 * 1024) {
-        alert('حجم الملف كبير جداً، يفضل ألا يتجاوز 20 ميجابايت.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        setPdfUrl(typeof reader.result === 'string' ? reader.result : '');
-        if (!pdfTitle) {
+    if (!file) return;
+    setPdfUploadError(null);
+    if (file.size > 20 * 1024 * 1024) {
+      setPdfUploadError('حجم الملف كبير جداً، الحد الأقصى 20 ميجابايت.');
+      e.currentTarget.value = '';
+      return;
+    }
+
+    setIsUploadingPdf(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const headers = await getClientAuthHeaders();
+      const res = await fetch('/api/courses/upload-pdf', {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.fileUrl) {
+        setPdfUrl(data.fileUrl);
+        if (!pdfTitle.trim()) {
           setPdfTitle(file.name.replace(/\.[^/.]+$/, ''));
         }
-      };
-      reader.readAsDataURL(file);
+        return;
+      }
+      throw new Error(data?.error || `فشل رفع الملف (${res.status})`);
+    } catch (err: any) {
+      // Safe fallback ONLY for small PDFs (<= 1.5MB) to avoid overflowing localStorage
+      if (file.size <= 1.5 * 1024 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          setPdfUrl(typeof reader.result === 'string' ? reader.result : '');
+          if (!pdfTitle.trim()) {
+            setPdfTitle(file.name.replace(/\.[^/.]+$/, ''));
+          }
+        };
+        reader.readAsDataURL(file);
+      } else {
+        setPdfUploadError(
+          err?.message || 'تعذر رفع ملف الـ PDF للخادم. للملفات الأكبر من 1.5 ميجابايت يرجى التأكد من الاتصال أو وضع رابط مباشر للملف.'
+        );
+      }
+    } finally {
+      setIsUploadingPdf(false);
+      e.currentTarget.value = '';
     }
   };
 
@@ -1537,14 +1664,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     // Also update course.exams so it syncs with global course exams list (filtering out duplicates)
     const existingGlobal = (course.exams || []).filter((e) => e.id !== newExam.id);
     const updatedGlobalExams = [...existingGlobal, newExam];
-    setLessons(updated);
     saveExamToStore(newExam, course.id);
-    onSaveCourse({
-      ...course,
-      lessons: updated,
-      exams: updatedGlobalExams,
-      courseType: course.courseType || 'integrated',
-    });
+    commitLessons(updated, updatedGlobalExams);
 
     setAddingExamLessonId(null);
     setExamTitle('');
@@ -1568,10 +1689,17 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 overflow-y-auto animate-fadeIn" dir="rtl">
+    <div
+      className={
+        standalonePage
+          ? 'min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex flex-col animate-fadeIn'
+          : 'fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 overflow-y-auto animate-fadeIn'
+      }
+      dir="rtl"
+    >
       <div className="min-h-screen w-full flex flex-col">
         {/* Full Page Top Header */}
-        <div className="sticky top-0 z-30 p-4 sm:px-8 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xs shrink-0">
+        <div className={`${standalonePage ? '' : 'sticky top-0 z-30 '}p-4 sm:px-8 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-slate-900 shadow-xs shrink-0`}>
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black shadow-md shadow-indigo-200">
               <BookOpen className="w-5 h-5" />
@@ -1579,7 +1707,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-xl font-black text-slate-900 dark:text-white leading-tight">
-                  إدارة دروس ومحتوى الكورس المتكامل (صفحة كاملة)
+                  إدارة دروس ومحتوى الكورس المتكامل
                 </h2>
                 <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                   فيديوهات + PDF + امتحانات
@@ -1592,6 +1720,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           </div>
 
           <button
+            type="button"
             onClick={handleSafeClose}
             className="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center gap-2 transition-all cursor-pointer shadow-sm"
           >
@@ -1602,46 +1731,19 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
         {/* Full Page Body */}
         <div className="max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-6 flex-1 text-xs">
-          {lessonSaveState !== 'idle' && (
-            <div
-              className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 font-bold text-xs ${
-                lessonSaveState === 'saving'
-                  ? 'bg-amber-50 border-amber-200 text-amber-800'
-                  : lessonSaveState === 'saved'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
-              }`}
-            >
+          {courseSaveError && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 font-bold flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                {lessonSaveState === 'saving' && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
-                {lessonSaveState === 'saved' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-                {lessonSaveState === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
-                <span>
-                  {lessonSaveState === 'saving'
-                    ? 'جاري حفظ الدرس والتعديلات في قاعدة البيانات...'
-                    : lessonSaveState === 'saved'
-                    ? 'تم حفظ الدرس والتعديلات في قاعدة البيانات بنجاح'
-                    : lessonSaveError || 'تعذر حفظ الدرس في قاعدة البيانات.'}
-                </span>
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{courseSaveError}</span>
               </div>
-              {lessonSaveState === 'error' && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void commitLessons(lessons)}
-                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] cursor-pointer"
-                  >
-                    إعادة المحاولة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-black text-[11px] cursor-pointer"
-                  >
-                    إغلاق بدون انتظار
-                  </button>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => setCourseSaveError(null)}
+                className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-[11px] font-black cursor-pointer shrink-0"
+              >
+                إغلاق
+              </button>
             </div>
           )}
 
@@ -1688,7 +1790,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                 <input
                   type="text"
                   required
-                  placeholder="مثال: الدرس الأول: قانون أوم وتطبيقات توصيل المقاومات"
+                  placeholder="اكتب عنوان الدرس..."
                   value={newLessonTitle}
                   onChange={(e) => setNewLessonTitle(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
@@ -1969,8 +2071,18 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   </button>
                                   {ghHlsProgress && (
                                     <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
-                                      <div className="flex items-center justify-between text-[11px] font-black text-blue-950">
-                                        <span>{ghHlsProgress.statusText}</span><span>{ghHlsProgress.percentage}%</span>
+                                      <div className="flex items-center justify-between gap-2 text-[11px] font-black text-blue-950">
+                                        <span>{ghHlsProgress.statusText}</span>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <span>{ghHlsProgress.percentage}%</span>
+                                          <button
+                                            type="button"
+                                            onClick={handleCancelMuxUpload}
+                                            className="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-black cursor-pointer"
+                                          >
+                                            إلغاء الرفع ✕
+                                          </button>
+                                        </div>
                                       </div>
                                       <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
                                         <div className="h-full bg-blue-600 transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
@@ -2002,16 +2114,31 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       توليد اسم قناة جديد
                                     </button>
                                   </div>
-                                  <div className="space-y-1">
-                                    <label className="font-bold text-slate-700 block text-[11px]">معرف قناة البث (Agora Channel Name)</label>
-                                    <input
-                                      type="text"
-                                      dir="ltr"
-                                      value={agoraChannelInput}
-                                      onChange={(e) => setAgoraChannelInput(e.target.value)}
-                                      placeholder="live_chemistry_lesson_1"
-                                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
-                                    />
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                      <label className="font-bold text-slate-700 block text-[11px] flex items-center gap-1">
+                                        <Calendar className="w-3.5 h-3.5 text-rose-600" />
+                                        <span>تاريخ وموعد عرض البث المباشر للطلاب</span>
+                                      </label>
+                                      <input
+                                        type="datetime-local"
+                                        dir="ltr"
+                                        value={agoraScheduledAt}
+                                        onChange={(e) => setAgoraScheduledAt(e.target.value)}
+                                        className="w-full px-3 py-2 rounded-lg border border-rose-200 text-xs font-bold text-slate-900 bg-rose-50/40"
+                                      />
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label className="font-bold text-slate-700 block text-[11px]">معرف قناة البث (Agora Channel Name)</label>
+                                      <input
+                                        type="text"
+                                        dir="ltr"
+                                        value={agoraChannelInput}
+                                        onChange={(e) => setAgoraChannelInput(e.target.value)}
+                                        placeholder="live_chemistry_lesson_1"
+                                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 bg-slate-50"
+                                      />
+                                    </div>
                                   </div>
                                   <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                                     <input
@@ -2020,7 +2147,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       onChange={(e) => setAgoraIsLiveNow(e.target.checked)}
                                       className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
                                     />
-                                    <span>تعيين حالة الغرفة: مباشر الآن (يظهر للطلاب كبث حي عبر Agora)</span>
+                                    <span>بدء البث مباشر الآن فوراً (اتركه غير محدد ليظهر الموعد للطلاب قبل البث)</span>
                                   </label>
                                 </div>
                               )}
@@ -2402,6 +2529,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   onClick={() => {
                                     setAddingVideoLessonId(null);
                                     if (isUploadingVcdn) handleCancelVcdnUpload();
+                                    if (isUploadingGhHls) handleCancelMuxUpload();
                                   }}
                                   className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                                 >
@@ -2493,6 +2621,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                     تأكيد الجاهزية ⚡
                                                   </button>
                                                 )}
+                                              </span>
+                                            )}
+                                            {(vid.sourceType === 'agora' || safeVidUrl.startsWith('agora://')) && vid.liveScheduledAt && (
+                                              <span className="font-bold text-rose-700 flex items-center gap-1">
+                                                <span>• 📅 موعد البث:</span>
+                                                <span>
+                                                  {new Date(vid.liveScheduledAt).toLocaleString('ar-EG', {
+                                                    weekday: 'short',
+                                                    month: 'short',
+                                                    day: 'numeric',
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                  })}
+                                                </span>
                                               </span>
                                             )}
                                             {vid.description && <span className="truncate">• {vid.description}</span>}
@@ -2966,15 +3108,25 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       dir="ltr"
                                     />
                                     <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                                      <Upload className="w-3 h-3 text-rose-600" />
-                                      <span>أو ارفع ملف PDF من جهازك</span>
+                                      {isUploadingPdf ? (
+                                        <Loader2 className="w-3 h-3 text-rose-600 animate-spin" />
+                                      ) : (
+                                        <Upload className="w-3 h-3 text-rose-600" />
+                                      )}
+                                      <span>{isUploadingPdf ? 'جاري رفع ملف الـ PDF...' : 'أو ارفع ملف PDF من جهازك'}</span>
                                       <input
                                         type="file"
                                         accept="application/pdf"
+                                        disabled={isUploadingPdf}
                                         className="hidden"
                                         onChange={handlePdfUpload}
                                       />
                                     </label>
+                                    {pdfUploadError && (
+                                      <p className="text-[11px] font-bold text-rose-700 bg-rose-100/80 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                                        ⚠️ {pdfUploadError}
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -3007,16 +3159,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               <div className="flex items-center justify-end gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => setAddingPdfLessonId(null)}
+                                  onClick={() => {
+                                    setAddingPdfLessonId(null);
+                                    setPdfUploadError(null);
+                                  }}
                                   className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold"
                                 >
                                   إلغاء
                                 </button>
                                 <button
                                   type="submit"
-                                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black"
+                                  disabled={isUploadingPdf}
+                                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black"
                                 >
-                                  حفظ المذكرة ✅
+                                  {isUploadingPdf ? 'جاري الرفع...' : 'حفظ المذكرة ✅'}
                                 </button>
                               </div>
                             </form>
@@ -3417,6 +3573,14 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           </button>
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteLesson)}
+        title="حذف الدرس"
+        message={`هل أنت متأكد من حذف الدرس (${pendingDeleteLesson?.title || ''}) وكل ما يحتويه من فيديوهات ومذكرات وامتحانات؟`}
+        confirmLabel="حذف الدرس"
+        onConfirm={confirmDeleteLesson}
+        onCancel={() => setPendingDeleteLesson(null)}
+      />
     </div>
   );
 };

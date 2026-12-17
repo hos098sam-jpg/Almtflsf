@@ -67,14 +67,17 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
     return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
   }, []);
 
-  // Find enrolled students in this teacher's courses
+  // Find students on the platform (all non-staff students, or filtered by selected course if active)
   const enrolledStudents = useMemo(() => {
     return allStudents.filter((student) => {
-      if (student.role === 'teacher' || student.role === 'admin') return false;
-      const enrolled = student.enrolledCourseIds || [];
-      return enrolled.some((id) => myCourseIds.has(id));
+      if (student.role === 'teacher' || student.role === 'admin' || student.role === 'assistant' || student.isAssistant) return false;
+      if (selectedCourseId !== 'all') {
+        const enrolled = student.enrolledCourseIds || [];
+        return enrolled.includes(selectedCourseId) || myCourseIds.has(selectedCourseId);
+      }
+      return true;
     });
-  }, [allStudents, myCourseIds]);
+  }, [allStudents, myCourseIds, selectedCourseId]);
 
   // Filter students by selected course, gender, and search query
   const filteredStudents = useMemo(() => {

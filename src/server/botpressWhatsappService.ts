@@ -6,9 +6,9 @@ import axios from 'axios';
 
 export const BOTPRESS_CONFIG = {
   BOTPRESS_API_URL: process.env.BOTPRESS_API_URL || 'https://botpress.cloud',
-  BOT_ID: process.env.BOTPRESS_BOT_ID || '72f59145-c3c3-4c6b-9639-64946b690d60',
-  API_KEY: process.env.BOTPRESS_API_KEY || 'bp_bak_Hpw89kxL55AousdBXQsYcUGmUMskNDAVJw-Q',
-  WEBHOOK_URL: process.env.BOTPRESS_WEBHOOK_URL || 'https://webhook.botpress.cloud/9ab5aaa2-9086-47f0-96c3-2d964cb69a7d',
+  BOT_ID: (process.env.BOTPRESS_BOT_ID || '').trim(),
+  API_KEY: (process.env.BOTPRESS_API_KEY || '').trim(),
+  WEBHOOK_URL: (process.env.BOTPRESS_WEBHOOK_URL || '').trim(),
 };
 
 export interface SendOtpPayload {
@@ -51,6 +51,14 @@ export function formatWhatsAppPhone(phone: string): string {
  * تطبق الـ 15 ثانية لكتابة الرسالة وترسل عبر الـ Webhook و Chat API الرسمي
  */
 export async function sendOtpToWhatsApp(payload: SendOtpPayload): Promise<BotpressSendResult> {
+  if (!BOTPRESS_CONFIG.WEBHOOK_URL && !(BOTPRESS_CONFIG.BOT_ID && BOTPRESS_CONFIG.API_KEY)) {
+    return {
+      success: false,
+      method: 'failed',
+      error: 'إعدادات Botpress غير مضبوطة في متغيرات البيئة (BOTPRESS_WEBHOOK_URL أو BOTPRESS_BOT_ID و BOTPRESS_API_KEY).',
+    };
+  }
+
   const { studentPhone, otpCode, customMessage, skipDelay } = payload;
   const formattedPhone = formatWhatsAppPhone(studentPhone);
 

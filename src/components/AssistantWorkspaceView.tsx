@@ -75,7 +75,10 @@ export const AssistantWorkspaceView: React.FC<Props> = ({
     setQaLoading(true);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/lesson-qa', { headers });
+      const res = await fetch('/api/lesson-qa', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.items)) {

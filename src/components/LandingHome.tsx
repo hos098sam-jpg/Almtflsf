@@ -54,13 +54,15 @@ import {
   resetPlatformThemeColors,
 } from '../utils/themeEngine';
 
+import { toCleanUrlId } from '../utils/urlRouter';
+
 interface LandingHomeProps {
   platformSettings: PlatformSettings;
   courses: Course[];
   currentUser: User | null;
   teachers?: User[];
   onNavigate: (view: AppView) => void;
-  onSelectCourse: (course: Course) => void;
+  onSelectCourse: (course: Course, tab?: 'lessons' | 'enroll' | 'about') => void;
   onSelectTeacher?: (teacher: User) => void;
   onOpenAuth: (mode?: 'login' | 'signup' | 'parent') => void;
   onEnrollCourse?: (course: Course) => void;
@@ -1057,11 +1059,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   </div>
                 )}
 
-                <section className="relative overflow-hidden rounded-3xl border border-[#E31B23]/40 bg-[#0B0B0F] bg-gradient-to-br from-[#1A0D11] via-[#101014] to-[#050507] px-6 pt-8 pb-6 text-white shadow-xl transition-colors dark:border-neutral-200 dark:bg-[#FFFFFF] dark:bg-none dark:text-[#151515] sm:px-8 sm:pt-10 sm:pb-8 lg:px-10">
+                <section className="relative overflow-hidden rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-gradient-to-br from-[#121217] via-[#181820] to-[#0D0D11] px-6 pt-8 pb-6 text-white transition-colors sm:px-8 sm:pt-10 sm:pb-8 lg:px-10">
                   <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-[1fr_auto]">
                     <div className="min-w-0 space-y-4 text-center md:text-right">
                       <h1
-                        className="font-display font-black leading-[1.2] tracking-tight text-white dark:text-[#151515]"
+                        className="font-display font-black leading-[1.2] tracking-tight text-white"
                         style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.75rem)', textWrap: 'balance' }}
                       >
                         {activeSettings.heroTitle || (
@@ -1089,7 +1091,8 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               else if (currentUser.role === 'parent') onNavigate('parent_portal');
                               else onNavigate('student_dashboard');
                             }}
-                            className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-5 text-xs font-bold text-white transition-colors hover:bg-white/15 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] dark:hover:bg-neutral-200 sm:text-sm"
+                            className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#bcbcbc] bg-[#bcbcbc] px-5 text-xs font-bold text-slate-900 transition-colors hover:bg-[#a8a8a8] sm:text-sm"
+                            style={{ backgroundColor: '#bcbcbc' }}
                           >
                             <span>الانتقال إلى لوحة الحساب</span>
                           </button>
@@ -1098,7 +1101,8 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             <button
                               type="button"
                               onClick={() => !isVisualEditMode && onOpenAuth('signup')}
-                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-5 text-xs font-bold text-white transition-colors hover:bg-white/15 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] dark:hover:bg-neutral-200 sm:text-sm"
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#bcbcbc] bg-[#bcbcbc] px-5 text-xs font-bold text-slate-900 transition-colors hover:bg-[#a8a8a8] sm:text-sm"
+                              style={{ backgroundColor: '#bcbcbc' }}
                             >
                               <span>إنشاء حساب جديد</span>
                             </button>
@@ -1174,9 +1178,10 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     aria-label="السابق"
                     className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
                       !canScrollCarouselPrev
-                        ? 'border-neutral-200 dark:border-neutral-800 text-neutral-300 dark:text-neutral-700 opacity-40 cursor-not-allowed'
-                        : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 hover:border-[#E31B23] hover:bg-[#E31B23] hover:text-white cursor-pointer shadow-sm'
+                        ? 'border-[#ff0000]/40 bg-[#ff0000]/40 text-white/50 opacity-40 cursor-not-allowed'
+                        : 'border-[#ff0000] bg-[#ff0000] text-white hover:bg-[#e60000] cursor-pointer shadow-sm'
                     }`}
+                    style={{ backgroundColor: '#ff0000' }}
                   >
                     <ChevronRight className="h-5 w-5" />
                   </button>
@@ -1189,31 +1194,18 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     aria-label="التالي"
                     className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
                       !canScrollCarouselNext
-                        ? 'border-neutral-200 dark:border-neutral-800 text-neutral-300 dark:text-neutral-700 opacity-40 cursor-not-allowed'
-                        : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 hover:border-[#E31B23] hover:bg-[#E31B23] hover:text-white cursor-pointer shadow-sm'
+                        ? 'border-[#ea0000]/40 bg-[#ea0000]/40 text-white/50 opacity-40 cursor-not-allowed'
+                        : 'border-[#ea0000] bg-[#ea0000] text-white hover:bg-[#c90000] cursor-pointer shadow-sm'
                     }`}
+                    style={{ backgroundColor: '#ea0000' }}
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
                 </div>
               </div>
 
-              {/* Swiper Track Container with Edge Fade Masks */}
+              {/* Swiper Track Container */}
               <div className="relative">
-                {/* Right Edge Fade (shows when user scrolled left in RTL) */}
-                <div
-                  className={`pointer-events-none absolute right-0 top-0 bottom-4 w-12 sm:w-20 bg-gradient-to-l from-white dark:from-[#0D0D0F] to-transparent z-20 transition-opacity duration-300 ${
-                    canScrollCarouselPrev ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-
-                {/* Left Edge Fade (shows when more cards available to scroll) */}
-                <div
-                  className={`pointer-events-none absolute left-0 top-0 bottom-4 w-12 sm:w-20 bg-gradient-to-r from-white dark:from-[#0D0D0F] to-transparent z-20 transition-opacity duration-300 ${
-                    canScrollCarouselNext ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-
                 {/* Horizontal Scroll Track */}
                 <div
                   ref={coursesCarouselRef}
@@ -1240,17 +1232,26 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         : Math.round(((course.originalPrice! - course.price) / course.originalPrice!) * 100)
                       : 0;
 
+                    const cleanId = encodeURIComponent(toCleanUrlId(course.id));
+                    const courseStandaloneUrl = `/course/${cleanId}`;
+                    const courseEnrollUrl = `/course/${cleanId}?tab=enroll`;
+
                     return (
                       <div
                         key={course.id}
                         data-course-carousel-card
-                        className="w-[320px] sm:w-[410px] shrink-0 snap-start flex flex-col justify-between h-auto rounded-[28px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] overflow-hidden shadow-sm hover:shadow-2xl hover:border-[#E31B23]/70 transition-all duration-300"
+                        className="w-[320px] sm:w-[400px] shrink-0 snap-start flex flex-col justify-between h-auto rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] overflow-hidden shadow-xs hover:border-[#E31B23] transition-colors duration-200"
                       >
                         <div>
-                          {/* Course Cover with Floating Badges */}
-                          <div
-                            onClick={() => !isVisualEditMode && onSelectCourse(course)}
-                            className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer group"
+                          {/* Course Cover Link */}
+                          <a
+                            href={courseStandaloneUrl}
+                            onClick={(e) => {
+                              if (isVisualEditMode) {
+                                e.preventDefault();
+                              }
+                            }}
+                            className="block relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer group"
                           >
                             <img
                               src={course.coverImage || courseCoverFallback}
@@ -1267,7 +1268,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             />
                             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
 
-                            {/* Floating Top Badges */}
+                            {/* Top Status Badges */}
                             <div className="absolute inset-x-3.5 top-3.5 z-10 flex items-center justify-end gap-2">
                               <div className="flex items-center gap-1.5">
                                 {enrolled ? (
@@ -1300,18 +1301,22 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 <Play className="h-5 w-5 fill-white pr-0.5" />
                               </div>
                             </div>
-                          </div>
+                          </a>
 
                           {/* Body Information */}
                           <div className="p-5 space-y-3">
-
                             {/* Title */}
-                            <h3
-                              onClick={() => !isVisualEditMode && onSelectCourse(course)}
-                              className="font-display line-clamp-2 text-base font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white cursor-pointer"
+                            <a
+                              href={courseStandaloneUrl}
+                              onClick={(e) => {
+                                if (isVisualEditMode) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              className="block font-display line-clamp-2 text-base font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white cursor-pointer"
                             >
                               {course.title}
-                            </h3>
+                            </a>
 
                             {/* Academic Composition Badges Strip */}
                             <div className="grid grid-cols-3 gap-1.5 pt-1">
@@ -1337,46 +1342,53 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                           </div>
                         </div>
 
-                        {/* Footer Action Buttons (Khaled Sakr Style Dual Actions) */}
-                        <div className="border-t border-neutral-100 dark:border-neutral-800 p-4 space-y-2">
+                        {/* Footer Action Links (Dedicated Standalone Course Pages) */}
+                        <div className="border-t border-neutral-100 dark:border-neutral-800 p-4 space-y-2.5">
                           {enrolled ? (
-                            <button
-                              type="button"
-                              onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                            <a
+                              href={courseStandaloneUrl}
+                              onClick={(e) => {
+                                if (isVisualEditMode) {
+                                  e.preventDefault();
+                                }
+                              }}
                               className="w-full flex items-center justify-between rounded-xl bg-emerald-600/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 px-4 py-2.5 text-xs font-black cursor-pointer hover:bg-emerald-600/25 transition-colors"
                             >
                               <span className="flex items-center gap-1.5">
                                 <Check className="h-4 w-4" />
-                                <span>متابعة الحصص والمحاضرات</span>
+                                <span>فتح صفحة الحصص والمحاضرات</span>
                               </span>
                               <ArrowLeft className="h-4 w-4" />
-                            </button>
+                            </a>
                           ) : course.price === 0 ? (
                             <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                              <a
+                                href={courseStandaloneUrl}
+                                onClick={(e) => {
+                                  if (isVisualEditMode) {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                               >
                                 <Eye className="h-3.5 w-3.5" />
                                 <span>الدخول للكورس</span>
-                              </button>
-                              <button
-                                type="button"
+                              </a>
+                              <a
+                                href={courseEnrollUrl}
                                 onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (isVisualEditMode) return;
-                                  if (onEnrollCourse) onEnrollCourse(course);
-                                  else onSelectCourse(course);
+                                  if (isVisualEditMode) {
+                                    e.preventDefault();
+                                  }
                                 }}
                                 className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black shadow-sm transition-colors cursor-pointer"
                               >
                                 <Sparkles className="h-3.5 w-3.5" />
                                 <span>دخول مجاني !</span>
-                              </button>
+                              </a>
                             </div>
                           ) : (
-                            <div className="space-y-2">
+                            <div className="space-y-2.5">
                               <div className="flex items-center justify-between text-xs px-1">
                                 <span className="font-bold text-neutral-500 dark:text-neutral-400">سعر الاشتراك:</span>
                                 <div className="flex items-center gap-2">
@@ -1391,26 +1403,29 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 </div>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => !isVisualEditMode && onSelectCourse(course)}
+                                <a
+                                  href={courseStandaloneUrl}
+                                  onClick={(e) => {
+                                    if (isVisualEditMode) {
+                                      e.preventDefault();
+                                    }
+                                  }}
                                   className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                   <span>الدخول للكورس</span>
-                                </button>
-                                <button
-                                  type="button"
+                                </a>
+                                <a
+                                  href={courseEnrollUrl}
                                   onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (isVisualEditMode) return;
-                                    if (onEnrollCourse) onEnrollCourse(course);
-                                    else onSelectCourse(course);
+                                    if (isVisualEditMode) {
+                                      e.preventDefault();
+                                    }
                                   }}
-                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white py-2.5 text-xs font-black shadow-md shadow-[#E31B23]/25 transition-colors cursor-pointer"
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white py-2.5 text-xs font-black transition-colors cursor-pointer"
                                 >
                                   <span>الاشتراك في الكورس !</span>
-                                </button>
+                                </a>
                               </div>
                             </div>
                           )}
@@ -1446,26 +1461,46 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
                 {WHY_CHOOSE_FEATURES.map((feat, idx) => {
                   const IconComp = feat.icon;
+                  const pStyle: React.CSSProperties = {
+                    color: '#ffffff',
+                    fontWeight: 'bold',
+                    fontSize: idx === 3 ? '15px' : idx === 1 ? '14px' : '13px',
+                    ...(idx === 4
+                      ? {
+                          fontStyle: 'normal',
+                          textDecorationLine: 'none',
+                          textAlign: 'justify',
+                          lineHeight: '23.5px',
+                        }
+                      : {}),
+                  };
                   return (
                     <div
                       key={feat.number}
-                      className="group relative flex flex-col justify-between rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] p-5 shadow-xs transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl hover:-translate-y-1"
+                      className="group relative flex flex-col justify-between rounded-2xl border border-[#fc4040] bg-[#fc4040] p-5 shadow-xs transition-all duration-300 hover:shadow-xl hover:-translate-y-1 text-white"
+                      style={{ backgroundColor: '#fc4040' }}
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           {idx >= 3 && (
-                            <div className="h-10 w-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center transition-colors group-hover:bg-[#E31B23] group-hover:text-white">
+                            <div
+                              className="h-10 w-10 rounded-xl bg-white text-[#fc4040] flex items-center justify-center transition-colors shadow-xs"
+                              style={{ backgroundColor: '#ffffff' }}
+                            >
                               <IconComp className="h-5 w-5" />
                             </div>
                           )}
-                          <span className="font-mono text-xs font-black text-neutral-400 dark:text-neutral-500">
+                          <span className="font-mono text-xs font-black text-white/80">
                             {feat.number}
                           </span>
                         </div>
-                        <h3 className="font-display text-base font-bold text-[#151515] dark:text-white transition-colors group-hover:text-[#E31B23]">
+                        <h3 className="font-display text-base font-extrabold text-white transition-colors">
                           {feat.title}
                         </h3>
-                        <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+                        <p
+                          className="leading-relaxed"
+                          style={pStyle}
+                        >
                           {feat.description}
                         </p>
                       </div>

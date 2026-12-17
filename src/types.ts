@@ -8,12 +8,18 @@ export interface TeacherPermissions {
   viewEnrollmentCount: true;
   viewStudentExamScores: true;
   gradeEssayAnswers: true;
+  uploadVideos: true;
+  hostLiveStreams: true;
+  manageCourseMedia: true;
 }
 
 export const TEACHER_PERMISSIONS: TeacherPermissions = {
   viewEnrollmentCount: true,
   viewStudentExamScores: true,
   gradeEssayAnswers: true,
+  uploadVideos: true,
+  hostLiveStreams: true,
+  manageCourseMedia: true,
 };
 
 export type AssistantSpecialty = 'student_support' | 'essay_grading' | 'content_management';
@@ -283,6 +289,8 @@ export interface LessonVideo {
   vcdnThumbnailUrl?: string;
   fileSize?: number;
   isLive?: boolean;
+  liveScheduledAt?: string;
+  liveSessionId?: string;
   agoraChannel?: string;
   agoraAppId?: string;
 }
@@ -546,6 +554,10 @@ export type AppView =
   | 'login'
   | 'signup'
   | 'admin'
+  | 'admin_course_add'
+  | 'admin_course_lessons'
+  | 'admin_course_edit'
+  | 'admin_course_discount'
   | 'parent_portal'
   | 'student_dashboard'
   | 'teacher_dashboard'
@@ -625,7 +637,7 @@ export interface WalletOrder {
   studentName: string;
   studentPhone: string;
   senderPhone: string; // رقم المحفظة المحوّل منها
-  targetWallet: string; // "01040672314"
+  targetWallet: string; // "01030102744"
   courseId: string;
   courseTitle: string;
   bundleId?: string;
@@ -810,6 +822,7 @@ export interface LiveClassSession {
   id: string;
   courseId: string;
   courseTitle?: string;
+  lessonVideoId?: string;
   title: string;
   description?: string;
   teacherId: string;

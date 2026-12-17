@@ -26,6 +26,8 @@ import {
   Percent,
   Smartphone,
   Radio,
+  Video,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   AppView,
@@ -44,13 +46,17 @@ import {
   fetchAndMergeSubmissions,
   saveUsers,
   saveSingleUserToServer,
+  updateLocalUsersCacheOnly,
+  getLastSingleUserSaveError,
   saveStudentEnrolledCourses,
   saveCourses,
   deleteCourseFromServer,
   addDeletedCourseId,
 } from '../data/initialData';
+import { formatStudentDisplayName } from '../utils/nameUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
-import { compressImageFile } from '../utils/imageUtils';
+import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { TeacherAssistantsModal, getAssistantSpecialtyMeta } from './TeacherAssistantsModal';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
@@ -115,6 +121,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const [activeTab, setActiveTab] = useState<
     | 'scientific_support'
     | 'courses'
+    | 'live'
     | 'students'
     | 'grading'
     | 'parent_reports'
@@ -122,7 +129,6 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     | 'access_codes'
     | 'coupons'
     | 'vodafone_cash'
-    | 'live_studio'
   >(() => {
     if (lockedAssistantMode === 'essay_grading') return 'grading';
     if (lockedAssistantMode === 'content_management') return 'courses';
@@ -153,6 +159,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   // Course Management States
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [pendingDeleteCourse, setPendingDeleteCourse] = useState<{ id: string; title: string } | null>(null);
 
   const teacherDisplayName =
     currentTeacher.email?.toLowerCase() === 'almtflsft@gmail.com'
@@ -164,17 +171,106 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const [courseTitle, setCourseTitle] = useState('');
   const [deliveryMode, setDeliveryMode] = useState<CourseDeliveryMode>('recorded');
   const [courseYear, setCourseYear] = useState<SchoolYearGrade>('الصف الأول الثانوي');
-  const [courseDivision, setCourseDivision] = useState<string>(teacherSpecialty);
-  const [coursePrice, setCoursePrice] = useState<number>(0);
+  const [courseDivision, setCourseDivision] = useState<string>('');
+  const [coursePrice, setCoursePrice] = useState<number | ''>('');
   const [courseDescription, setCourseDescription] = useState('');
-  const [courseCoverImage, setCourseCoverImage] = useState(
-    'https://images.unsplash.com/photo-1532094349884-543bc11b234d?q=80&w=800&auto=format&fit=crop'
-  );
+  const [courseCoverImage, setCourseCoverImage] = useState('');
   const [managingLessonsCourse, setManagingLessonsCourse] = useState<Course | null>(null);
+
+  // Mux & Agora Video Upload / Live Streaming Infrastructure State for Teacher
+  const [muxStatus, setMuxStatus] = useState<any>(null);
+  const [agoraStatus, setAgoraStatus] = useState<any>(null);
+  const [isUpdatingMediaServer, setIsUpdatingMediaServer] = useState(false);
+  const [savingEnrollmentKey, setSavingEnrollmentKey] = useState<string | null>(null);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToastMsg({ text, type });
     setTimeout(() => setToastMsg(null), 3500);
+  };
+
+  const loadTeacherMediaInfra = async () => {
+    try {
+      const [muxRes, agoraRes] = await Promise.all([
+        fetch('/api/mux/dual-account/status', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
+        fetch('/api/live/agora/config', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
+      ]);
+      if (muxRes?.success) setMuxStatus(muxRes);
+      if (agoraRes?.success) setAgoraStatus(agoraRes);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (activeTab === 'live' || activeTab === 'courses') {
+      loadTeacherMediaInfra();
+    }
+  }, [activeTab]);
+
+  const handleTeacherSwitchMux = async (target: 1 | 2) => {
+    setIsUpdatingMediaServer(true);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/mux/dual-account/switch', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ target }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setMuxStatus(data);
+        showToast(data.message || `تم تفعيل حساب Mux رقم ${target} بنجاح ✅`);
+      } else {
+        showToast(data?.error || 'تعذر تبديل حساب Mux.', 'error');
+      }
+    } catch {
+      showToast('تعذر الاتصال بالخادم.', 'error');
+    } finally {
+      setIsUpdatingMediaServer(false);
+    }
+  };
+
+  const handleTeacherVerifyMuxSigningKey = async () => {
+    setIsUpdatingMediaServer(true);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/mux/signing-key/create', {
+        method: 'POST',
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        await loadTeacherMediaInfra();
+        showToast(data.message || 'تم التحقق من مفتاح توقيع Mux وتفعيله بنجاح 🔒');
+      } else {
+        showToast(data?.error || 'تعذر تفعيل مفتاح التوقيع.', 'error');
+      }
+    } catch {
+      showToast('تعذر الاتصال بالخادم.', 'error');
+    } finally {
+      setIsUpdatingMediaServer(false);
+    }
+  };
+
+  const handleTeacherSwitchAgora = async (target: 1 | 2) => {
+    setIsUpdatingMediaServer(true);
+    try {
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/live/agora/switch-account', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ target }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setAgoraStatus(data);
+        showToast(data.message || `تم تفعيل حساب Agora رقم ${target} بنجاح ✅`);
+      } else {
+        showToast(data?.error || 'تعذر تبديل حساب Agora.', 'error');
+      }
+    } catch {
+      showToast('تعذر الاتصال بالخادم.', 'error');
+    } finally {
+      setIsUpdatingMediaServer(false);
+    }
   };
 
   const courses = useMemo(
@@ -272,17 +368,15 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     }
   };
 
-  const handleOpenAddCourse = () => {
+  const handleOpenAddCourse = (defaultMode: CourseDeliveryMode = 'recorded') => {
     setEditingCourse(null);
     setCourseTitle('');
-    setDeliveryMode('recorded');
+    setDeliveryMode(defaultMode);
     setCourseYear('الصف الأول الثانوي');
-    setCourseDivision(teacherSpecialty);
-    setCoursePrice(0);
+    setCourseDivision(teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب' ? teacherSpecialty : '');
+    setCoursePrice('');
     setCourseDescription('');
-    setCourseCoverImage(
-      'https://images.unsplash.com/photo-1532094349884-543bc11b234d?q=80&w=800&auto=format&fit=crop'
-    );
+    setCourseCoverImage('');
     setIsAddCourseModalOpen(true);
   };
 
@@ -291,8 +385,8 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     setCourseTitle(course.title || '');
     setDeliveryMode(course.deliveryMode || 'recorded');
     setCourseYear((course.schoolYear || 'الصف الأول الثانوي') as SchoolYearGrade);
-    setCourseDivision(course.division || teacherSpecialty || 'عام لجميع الشعب');
-    setCoursePrice(course.price ?? 0);
+    setCourseDivision(course.division || '');
+    setCoursePrice(course.price ?? '');
     setCourseDescription(course.description || '');
     setCourseCoverImage(course.coverImage || '');
     setIsAddCourseModalOpen(true);
@@ -302,10 +396,6 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     e.preventDefault();
     if (!courseTitle.trim()) {
       showToast('يرجى إدخال اسم الكورس', 'error');
-      return;
-    }
-    if (deliveryMode === 'live' && editingCourse && ((editingCourse.lessons || []).length || (editingCourse.exams || []).length)) {
-      showToast('لا يمكن تحويل كورس يحتوي على دروس أو امتحانات إلى مباشر؛ أنشئي كورساً مباشراً مستقلاً حتى لا يختلط المحتوى.', 'error');
       return;
     }
 
@@ -362,21 +452,35 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const updated = [newCourse, ...allCourses];
       onUpdateCourses?.(updated);
       saveCourses(updated);
-      showToast(deliveryMode === 'live' ? 'تم إنشاء الكورس المباشر. أضيفي مواعيده من مركز البث المباشر.' : 'تم إنشاء الكورس المسجل وسيظهر للطلاب فوراً ✅');
+      showToast('تم إنشاء الكورس بنجاح وسيظهر للطلاب فوراً ✅');
     }
 
     setIsAddCourseModalOpen(false);
   };
 
   const handleDeleteCourse = (courseId: string, title: string) => {
-    if (window.confirm(`هل أنتِ متأكدة من حذف الكورس: "${title}"؟`)) {
-      addDeletedCourseId(courseId);
-      const updated = allCourses.filter((c) => c.id !== courseId);
-      onUpdateCourses?.(updated);
-      saveCourses(updated);
-      deleteCourseFromServer(courseId).catch(() => {});
-      showToast('تم حذف الكورس بنجاح', 'error');
-    }
+    setPendingDeleteCourse({ id: courseId, title });
+  };
+
+  const confirmDeleteCourse = () => {
+    if (!pendingDeleteCourse) return;
+    const { id: courseId } = pendingDeleteCourse;
+    setPendingDeleteCourse(null);
+    addDeletedCourseId(courseId);
+    const updated = allCourses.filter((c) => c.id !== courseId);
+    onUpdateCourses?.(updated);
+    saveCourses(updated);
+    deleteCourseFromServer(courseId)
+      .then((ok) => {
+        if (ok === false) {
+          showToast('تم الحذف محلياً، تعذر تأكيد الحذف من السحابة حالياً.', 'error');
+        } else {
+          showToast('تم حذف الكورس بنجاح', 'success');
+        }
+      })
+      .catch(() => {
+        showToast('تعذر الاتصال بالخادم لحذف الكورس نهائياً.', 'error');
+      });
   };
 
   const ownedExamIds = useMemo(() => {
@@ -409,9 +513,10 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   );
 
   const getStudentName = (submission: StudentExamSubmission) =>
-    submission.studentName ||
-    allStudents.find((student) => student.id === submission.studentId)?.name ||
-    'طالب منصة المتفلسفة';
+    formatStudentDisplayName(
+      submission.studentName ||
+      allStudents.find((student) => student.id === submission.studentId)
+    );
 
   const getCourse = (submission: StudentExamSubmission) =>
     courses.find((course) => course.id === submission.courseId);
@@ -433,7 +538,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const handleGradeImageUpload = (questionId: string, event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    compressImageFile(file, 1000, 0.75).then((compressed) => {
+    getClientAuthHeaders()
+      .then((headers) => uploadOptimizedImage(file, 'grading_models', 1000, 0.75, headers))
+      .then((compressed) => {
       if (compressed) {
         setDraftGrades((current) => ({
           ...current,
@@ -513,13 +620,19 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       onUpdateStudents?.(updatedStudents);
       saveUsers(updatedStudents);
       if (targetStudent) {
-        saveSingleUserToServer(targetStudent).catch(() => {});
+        saveSingleUserToServer(targetStudent).then((ok) => {
+          if (!ok) {
+            showToast(getLastSingleUserSaveError() || 'تم التصحيح محلياً، تعذر تحديث ملف الطالب في السحابة.', 'error');
+          }
+        }).catch(() => {
+          showToast('تعذر الاتصال بالخادم لحفظ درجة الطالب سحابياً.', 'error');
+        });
       }
     }
 
     try {
       const gradeHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      await fetch('/api/teacher/grade-essay', {
+      const gradeRes = await fetch('/api/teacher/grade-essay', {
         method: 'POST',
         headers: gradeHeaders,
         body: JSON.stringify({
@@ -527,9 +640,16 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           courseId: selectedSubmission.courseId,
           essayGrades: draftGrades,
         }),
+        signal: AbortSignal.timeout(12000),
       });
+      if (!gradeRes.ok) {
+        const errData = await gradeRes.json().catch(() => null);
+        showToast(errData?.error || 'تم الحفظ محلياً، تعذر تأكيد حفظ التصحيح على السيرفر.', 'error');
+        return;
+      }
     } catch {
-      // Local result already saved
+      showToast('تم الحفظ محلياً، تعذر الوصول للسيرفر لتوثيق التصحيح.', 'error');
+      return;
     }
 
     showToast(`تم اعتماد وتصحيح إجابات الطالب (${getStudentName(selectedSubmission)}) بنجاح!`);
@@ -713,6 +833,19 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('live')}
+              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                activeTab === 'live'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Radio className="w-4 h-4 shrink-0" />
+              <span>استوديو البث المباشر 🔴</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('students')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'students'
@@ -805,19 +938,6 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             >
               <Smartphone className="w-4 h-4 shrink-0" />
               <span>بوابة فودافون كاش (SMS) 📱</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('live_studio')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'live_studio'
-                  ? 'bg-rose-600 text-white shadow-sm'
-                  : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
-              }`}
-            >
-              <Radio className={`w-4 h-4 shrink-0 ${activeTab === 'live_studio' ? 'animate-pulse' : ''}`} />
-              <span>الحصص المباشرة (Live) 🔴</span>
             </button>
           </div>
         </>
@@ -1009,7 +1129,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={handleOpenAddCourse}
+                onClick={() => handleOpenAddCourse()}
                 className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -1026,11 +1146,17 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               >
                 <div>
                   <div className="relative h-44 bg-slate-100 overflow-hidden">
-                    <img
-                      src={course.coverImage}
-                      alt={course.title}
-                      className="w-full h-full object-cover"
-                    />
+                    {course.coverImage ? (
+                      <img
+                        src={course.coverImage}
+                        alt={course.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/40">
+                        <BookOpen className="w-10 h-10" />
+                      </div>
+                    )}
                     <div className="absolute top-3 right-3 flex items-center gap-1.5">
                       <span className="text-[11px] font-black px-3 py-1 rounded-full bg-slate-900/80 text-white backdrop-blur-md">
                         {course.schoolYear}
@@ -1111,7 +1237,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 <BookOpen className="w-12 h-12 text-slate-300 mx-auto" />
                 <h4 className="text-base font-black text-slate-800">لا توجد كورسات مضافة حتى الآن</h4>
                 <button
-                  onClick={handleOpenAddCourse}
+                  onClick={() => handleOpenAddCourse()}
                   className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all shadow-md cursor-pointer"
                 >
                   إضافة أول كورس الآن +
@@ -1205,7 +1331,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                   filteredStudents.map((st) => (
                     <tr key={st.id} className="hover:bg-slate-50/80">
                       <td className="py-3.5 px-4 font-black text-slate-900">
-                        {st.name || 'طالب منصة المتفلسفة'}
+                        {formatStudentDisplayName(st)}
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-600">{st.phone || '—'}</td>
                       <td className="py-3.5 px-4">
@@ -1220,10 +1346,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                         <div className="flex items-center justify-center flex-wrap gap-1.5">
                           {courses.map((c) => {
                             const isEnrolled = (st.enrolledCourseIds || []).includes(c.id);
+                            const enrollKey = `${st.id}_${c.id}`;
+                            const isSavingThis = savingEnrollmentKey === enrollKey;
                             return (
                               <button
                                 key={c.id}
+                                disabled={isSavingThis}
                                 onClick={async () => {
+                                  setSavingEnrollmentKey(enrollKey);
                                   const cur = st.enrolledCourseIds || [];
                                   const updatedCourses = isEnrolled
                                     ? cur.filter((id) => id !== c.id)
@@ -1238,26 +1368,47 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                                     s.id === st.id ? updatedUser : s
                                   );
                                   onUpdateStudents?.(nextStudents);
-                                  saveUsers(nextStudents);
+                                  updateLocalUsersCacheOnly(nextStudents);
                                   saveStudentEnrolledCourses(st.id, updatedCourses);
-                                  const savedOk = await saveSingleUserToServer(updatedUser);
-                                  if (!savedOk) {
-                                    showToast('تعذر حفظ اشتراك الطالب في قاعدة البيانات. يرجى المحاولة مرة أخرى.');
-                                    return;
+
+                                  try {
+                                    const ok = await saveSingleUserToServer(updatedUser);
+                                    if (ok) {
+                                      showToast(
+                                        isEnrolled
+                                          ? `تم إلغاء اشتراك ${c.title}`
+                                          : `تم تفعيل كورس ${c.title} للطالب بنجاح!`
+                                      );
+                                    } else {
+                                      // Rollback
+                                      onUpdateStudents?.(allStudents);
+                                      updateLocalUsersCacheOnly(allStudents);
+                                      saveStudentEnrolledCourses(st.id, cur);
+                                      const err = getLastSingleUserSaveError();
+                                      showToast(err || 'تعذر حفظ تعديل الاشتراك سحابياً.', 'error');
+                                    }
+                                  } catch {
+                                    onUpdateStudents?.(allStudents);
+                                    updateLocalUsersCacheOnly(allStudents);
+                                    saveStudentEnrolledCourses(st.id, cur);
+                                    showToast('فشل حفظ الاشتراك في السيرفر.', 'error');
+                                  } finally {
+                                    setSavingEnrollmentKey(null);
                                   }
-                                  showToast(
-                                    isEnrolled
-                                      ? `تم إلغاء اشتراك ${c.title}`
-                                      : `تم تفعيل كورس ${c.title} للطالب بنجاح!`
-                                  );
                                 }}
                                 className={`px-2.5 py-1 rounded-lg font-black text-[11px] transition-all cursor-pointer ${
+                                  isSavingThis ? 'opacity-50 cursor-wait' : ''
+                                } ${
                                   isEnrolled
                                     ? 'bg-emerald-500 text-slate-950 hover:bg-rose-500 hover:text-white'
                                     : 'bg-amber-400 hover:bg-amber-500 text-slate-950'
                                 }`}
                               >
-                                {isEnrolled ? `مشترك: ${c.title.slice(0, 14)} ✓` : `+ تفعيل: ${c.title.slice(0, 14)}`}
+                                {isSavingThis
+                                  ? 'جاري الحفظ...'
+                                  : isEnrolled
+                                  ? `مشترك: ${c.title.slice(0, 14)} ✓`
+                                  : `+ تفعيل: ${c.title.slice(0, 14)}`}
                               </button>
                             );
                           })}
@@ -1597,13 +1748,153 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         <WalletGatewayAdminTab courses={allCourses} students={allStudents} initialSubTab="orders" />
       )}
 
-      {activeTab === 'live_studio' && !lockedAssistantMode && (
-        <LiveSessionsHub
-          mode="teacher"
-          currentUser={currentTeacher}
-          courses={courses}
-          onRequireAuth={onRequireAuth || (() => onNavigate('login'))}
-        />
+      {/* Section 10: استوديو البث المباشر وإعدادات رفع وبث الفيديو */}
+      {activeTab === 'live' && !lockedAssistantMode && (
+        <div className="space-y-6 animate-fadeIn">
+          {/* Media Servers Readiness Card (Mux & Agora) */}
+          <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                  <span>صلاحيات وإعدادات رفع الفيديوهات (Mux) والبث المباشر (Agora)</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  التبديل بين الحسابات الاحتياطية لرفع الفيديوهات وبث الحصص المباشرة والتحقق من جاهزية التشفير.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenAddCourse('live')}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إنشاء كورس بث مباشر جديد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={loadTeacherMediaInfra}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>تحديث الحالة</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Mux Controls */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-xs">
+                      <Video className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">رفع الفيديوهات المسجلة (Mux)</h3>
+                      <p className="text-[11px] text-slate-500 font-bold">
+                        الحساب النشط حالياً: #{muxStatus?.activeAccount || 1}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isUpdatingMediaServer}
+                      onClick={() => handleTeacherSwitchMux(1)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
+                        (muxStatus?.activeAccount || 1) === 1
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      حساب 1 {muxStatus?.account1Configured ? '✅' : '⚪'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUpdatingMediaServer}
+                      onClick={() => handleTeacherSwitchMux(2)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
+                        muxStatus?.activeAccount === 2
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      حساب 2 {muxStatus?.account2Configured ? '✅' : '⚪'}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
+                  <span className="font-bold text-indigo-950">
+                    مفتاح توقيع الحماية: <b>{muxStatus?.signingKeyConfigured ? 'مُفعّل 🔒' : 'غير مُفعّل'}</b>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isUpdatingMediaServer}
+                    onClick={handleTeacherVerifyMuxSigningKey}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                  >
+                    تحقق / تفعيل 🔒
+                  </button>
+                </div>
+              </div>
+
+              {/* Agora Controls */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center">
+                      <Radio className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">البث المباشر التفاعلي (Agora)</h3>
+                      <p className="text-[11px] text-slate-500 font-bold">
+                        الحساب النشط حالياً: #{agoraStatus?.activeAccount || 1}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isUpdatingMediaServer}
+                      onClick={() => handleTeacherSwitchAgora(1)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
+                        (agoraStatus?.activeAccount || 1) === 1
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      حساب 1 {agoraStatus?.account1Configured ? '✅' : '⚪'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUpdatingMediaServer}
+                      onClick={() => handleTeacherSwitchAgora(2)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
+                        agoraStatus?.activeAccount === 2
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      حساب 2 {agoraStatus?.account2Configured ? '✅' : '⚪'}
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600 font-bold bg-white p-2.5 rounded-xl border border-slate-200">
+                  يمكنك جدولة حصص مباشرة من الاستوديو أدناه أو إضافة حصة بث مباشر (Agora) مباشرة داخل دروس أي كورس من قسم «إضافة الكورسات ← إدارة الدروس والمحتوى».
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <LiveSessionsHub
+            mode="teacher"
+            currentUser={currentTeacher}
+            courses={courses}
+            onRequireAuth={onRequireAuth}
+          />
+        </div>
       )}
 
       {/* Quick Coupons Modal */}
@@ -1864,7 +2155,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
                   >
                     <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                    <option value="live">كورس مباشر — جدول حصص وبث Agora</option>
+                    <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
                   </select>
                 </div>
 
@@ -1887,7 +2178,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     type="number"
                     min={0}
                     value={coursePrice}
-                    onChange={(e) => setCoursePrice(Number(e.target.value))}
+                    onChange={(e) => setCoursePrice(e.target.value === '' ? '' : Number(e.target.value))}
                     placeholder="0 = كورس مجاني"
                     className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -1900,6 +2191,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     type="text"
                     value={courseDivision}
                     onChange={(e) => setCourseDivision(e.target.value)}
+                    placeholder="مثال: عام لجميع الشعب / بكالوريا"
                     className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20"
                   />
                 </div>
@@ -1916,15 +2208,29 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 />
               </div>
 
-              <div>
+              <div className="space-y-2">
                 <label className="block mb-1">صورة غلاف الكورس:</label>
+                {courseCoverImage && (
+                  <div className="relative w-32 h-20 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                    <img src={courseCoverImage} alt="غلاف الكورس" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setCourseCoverImage('')}
+                      className="absolute top-1 left-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center cursor-pointer shadow"
+                      title="حذف الصورة"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="url"
-                    value={courseCoverImage}
+                    value={courseCoverImage.startsWith('data:') ? '' : courseCoverImage}
                     onChange={(e) => setCourseCoverImage(e.target.value)}
-                    placeholder="رابط الصورة (URL)"
+                    placeholder="رابط الصورة (URL) - اختياري"
                     className="flex-1 p-3 rounded-2xl border border-slate-200 text-xs font-mono"
+                    dir="ltr"
                   />
                   <label className="px-4 py-3 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs cursor-pointer flex items-center gap-1.5 shrink-0 transition-colors">
                     <Upload className="w-4 h-4" />
@@ -1936,9 +2242,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) {
-                          compressImageFile(file, 1000, 0.75).then((compressed) => {
-                            if (compressed) setCourseCoverImage(compressed);
-                          });
+                          getClientAuthHeaders()
+                            .then((headers) => uploadOptimizedImage(file, 'course_covers', 1000, 0.75, headers))
+                            .then((uploaded) => {
+                              if (uploaded) setCourseCoverImage(uploaded);
+                            })
+                            .catch(() => compressImageFile(file, 1000, 0.75).then((compressed) => {
+                              if (compressed) setCourseCoverImage(compressed);
+                            }));
                         }
                       }}
                     />
@@ -1987,6 +2298,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           onClose={() => setIsAssistantsModalOpen(false)}
         />
       )}
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteCourse)}
+        title="حذف الكورس"
+        message={`هل أنتِ متأكدة من حذف الكورس: "${pendingDeleteCourse?.title || ''}"؟`}
+        confirmLabel="حذف الكورس"
+        onConfirm={confirmDeleteCourse}
+        onCancel={() => setPendingDeleteCourse(null)}
+      />
     </div>
   );
 };

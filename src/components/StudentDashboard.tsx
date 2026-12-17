@@ -18,10 +18,10 @@ import {
   Percent,
   RefreshCw,
   ExternalLink,
-  Radio,
 } from 'lucide-react';
 import { Course, User, CourseExam, AppView } from '../types';
-import { LiveSessionsHub } from './LiveSessionsHub';
+import { getLessonProgressStats } from '../utils/lessonProgress';
+import { toCleanUrlId } from '../utils/urlRouter';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -38,9 +38,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   courses,
   onSelectCourse,
   onNavigate,
-  onRequireAuth,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'live' | 'exams' | 'certificates'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams' | 'certificates'>('overview');
   const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<Course | null>(null);
 
   // Student Enrolled Courses
@@ -74,20 +73,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     return courses.map((course) => {
       const lessons = course.lessons || [];
       const exams = course.exams || [];
-      let totalItems = lessons.length + exams.length;
-      if (totalItems === 0) totalItems = 1;
-
+      let totalItems = 0;
       let completedItems = 0;
       lessons.forEach((l) => {
-        if (completedVideosMap[l.id] || (l.videos && l.videos.some((v) => completedVideosMap[v.id]))) {
-          completedItems += 1;
-        }
+        const stats = getLessonProgressStats(course, l, currentUser);
+        totalItems += stats.totalSteps;
+        completedItems += stats.completedSteps;
       });
       exams.forEach((e) => {
+        totalItems += 1;
         if (examResults[e.id]?.passed || (examResults[e.id]?.percentage || 0) >= 60) {
           completedItems += 1;
         }
       });
+      if (totalItems === 0) totalItems = 1;
 
       const percentage = Math.min(100, Math.round((completedItems / totalItems) * 100));
       const isEnrolled = enrolledCourseIds.includes(course.id) || course.price === 0;
@@ -228,7 +227,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {[
           { id: 'overview', label: '📊 ملخص الأداء والرسوم البيانية' },
           { id: 'courses', label: `📚 كورساتي (${courses.length})` },
-          { id: 'live', label: '🔴 الحصص المباشرة' },
           { id: 'exams', label: `📝 نتائج الامتحانات (${examResultsList.length})` },
           { id: 'certificates', label: `🏆 الشهادات والتكريم (${certifiedCourses.length})` },
         ].map((tab) => (
@@ -245,18 +243,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </button>
         ))}
       </div>
-
-      {/* TAB: LIVE SESSIONS */}
-      {activeTab === 'live' && (
-        <div className="animate-fadeIn">
-          <LiveSessionsHub
-            mode="student"
-            currentUser={currentUser}
-            courses={courses}
-            onRequireAuth={onRequireAuth || (() => onNavigate('login'))}
-          />
-        </div>
-      )}
 
       {/* TAB 1: OVERVIEW & CHARTS */}
       {activeTab === 'overview' && (
@@ -436,11 +422,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 >
                   <div className="space-y-3">
                     <div className="relative h-40 rounded-2xl overflow-hidden bg-slate-100">
-                      <img
-                        src={course.coverImage}
-                        alt={course.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
+                      {course.coverImage ? (
+                        <img
+                          src={course.coverImage}
+                          alt={course.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/30">
+                          <BookOpen className="w-10 h-10" />
+                        </div>
+                      )}
                       <span className="absolute top-2.5 right-2.5 px-3 py-1 rounded-full text-[10px] font-black bg-slate-950/80 text-white backdrop-blur-xs">
                         {course.schoolYear}
                       </span>
@@ -475,13 +467,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => onSelectCourse(course)}
+                  <a
+                    href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}`}
                     className="w-full py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
                     <span>فتح الكورس والدروس</span>
                     <Play className="w-3.5 h-3.5" />
-                  </button>
+                  </a>
                 </div>
               );
             })}

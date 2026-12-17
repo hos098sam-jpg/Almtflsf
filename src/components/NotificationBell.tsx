@@ -19,6 +19,7 @@ import {
   deleteNotification,
   playNotificationSound,
   requestDeviceNotificationPermission,
+  showDeviceNotification,
 } from '../utils/notifications';
 
 interface NotificationBellProps {
@@ -145,15 +146,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     setPermissionStatus(result);
     if (result === 'granted') {
       playNotificationSound();
-      try {
-        new Notification('منصة المتفلسفة  التعليمية', {
-          body: 'تم تفعيل إشعارات الجهاز بنجاح! ستصلك التنبيهات الرسمية من المشرف العام فور صدورها.',
-          icon: '/logo.png',
-          dir: 'rtl',
-        });
-      } catch (e) {
-        console.warn(e);
-      }
+      await showDeviceNotification({
+        title: 'منصة المتفلسفة التعليمية',
+        body: 'تم تفعيل إشعارات الهاتف بنجاح! سيصلك تنبيه فوري فور بدء أي محاضرة بث مباشر.',
+        tag: 'test-device-notif',
+        requireInteraction: false,
+      });
     } else if (result === 'denied') {
       setPermissionFeedback('الإشعارات محظورة من إعدادات المتصفح — يمكنك السماح بها من أيقونة القفل بجانب الرابط.');
     }

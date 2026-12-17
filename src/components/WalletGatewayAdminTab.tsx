@@ -32,6 +32,8 @@ import {
 } from 'lucide-react';
 import { Coupon, Course, User, WalletOrder } from '../types';
 import { getClientAuthHeaders } from '../utils/authToken';
+import { formatStudentDisplayName } from '../utils/nameUtils';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface WalletGatewayAdminTabProps {
   courses: Course[];
@@ -62,6 +64,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
   // Orders State
   const [orders, setOrders] = useState<WalletOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<'all' | 'Pending' | 'Completed' | 'Rejected'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -69,14 +72,18 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
   const [unmatchedSms, setUnmatchedSms] = useState<any[]>([]);
   const [unmatchedCount, setUnmatchedCount] = useState<number>(0);
 
+  const defaultWebhookUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}/api/gateway/sms-webhook`
+    : '/api/gateway/sms-webhook';
+
   // Gateway Config State
   const [config, setConfig] = useState<GatewayConfig>({
-    receivingWalletNumber: '01040672314',
+    receivingWalletNumber: '01030102744',
     receivingWalletName: 'فودافون كاش - منصة المتفلسفة التعليمية',
-    webhookUrl: 'https://motafalsifa.vercel.app/api/gateway/sms-webhook',
+    webhookUrl: defaultWebhookUrl,
     webhookSecret: '',
   });
-  const [walletInput, setWalletInput] = useState('01040672314');
+  const [walletInput, setWalletInput] = useState('01030102744');
   const [secretInput, setSecretInput] = useState('');
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
@@ -86,12 +93,11 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
   // Toast feedback
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [pendingDeleteCoupon, setPendingDeleteCoupon] = useState<string | null>(null);
 
   // SMS Simulator State
-  const [simSender, setSimSender] = useState('VF-Cash');
-  const [simMessage, setSimMessage] = useState(
-    'تم استلام مبلغ 150.00 جنيها من رقم 01012345678 رقم العملية 987654321'
-  );
+  const [simSender, setSimSender] = useState('');
+  const [simMessage, setSimMessage] = useState('');
   const [simRunning, setSimRunning] = useState(false);
   const [simResult, setSimResult] = useState<any>(null);
 
@@ -101,16 +107,20 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
   const [showAddCoupon, setShowAddCoupon] = useState(false);
   const [newCouponCode, setNewCouponCode] = useState('');
   const [newDiscountType, setNewDiscountType] = useState<'percentage' | 'fixed'>('percentage');
-  const [newDiscountValue, setNewDiscountValue] = useState<number>(20);
-  const [newMaxUses, setNewMaxUses] = useState('200');
+  const [newDiscountValue, setNewDiscountValue] = useState<number | ''>('');
+  const [newMaxUses, setNewMaxUses] = useState('');
   const [newCouponNote, setNewCouponNote] = useState('');
 
   // Load orders & config
   const fetchGatewayData = async () => {
     setLoadingOrders(true);
+    setLoadError(null);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/gateway/orders', { headers });
+      const res = await fetch('/api/gateway/orders', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         const data = await res.json();
         setOrders(data.orders || []);
@@ -121,11 +131,15 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
             ...prev,
             ...data.config,
           }));
-          setWalletInput(data.config.receivingWalletNumber || '01040672314');
+          setWalletInput(data.config.receivingWalletNumber || '01030102744');
         }
+      } else {
+        const errData = await res.json().catch(() => null);
+        setLoadError(errData?.error || 'تعذر تحميل طلبات الدفع من السيرفر.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Failed to fetch gateway orders:', err);
+      setLoadError('انتهت مهلة الاتصال بالخادم أو تعذر جلب طلبات فودافون كاش.');
     } finally {
       setLoadingOrders(false);
     }
@@ -136,7 +150,10 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
     setLoadingCoupons(true);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch('/api/coupons', { headers });
+      const res = await fetch('/api/coupons', {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         const data = await res.json();
         setCoupons(data.coupons || []);
@@ -314,14 +331,26 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
   };
 
   // Delete Coupon
-  const handleDeleteCoupon = async (code: string) => {
-    if (!confirm(`هل أنت متأكد من حذف كود الخصم ${code}؟`)) return;
+  const handleDeleteCoupon = (code: string) => {
+    setPendingDeleteCoupon(code);
+  };
+
+  const confirmDeleteCoupon = async () => {
+    const code = pendingDeleteCoupon;
+    if (!code) return;
+    setPendingDeleteCoupon(null);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch(`/api/coupons/${code}`, { method: 'DELETE', headers });
+      const res = await fetch(`/api/coupons/${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
       if (res.ok) {
         setToast({ text: 'تم حذف كود الخصم بنجاح.', type: 'success' });
         fetchCoupons();
+      } else {
+        setToast({ text: 'تعذر حذف كود الخصم.', type: 'error' });
       }
     } catch {
       setToast({ text: 'فشل حذف كود الخصم.', type: 'error' });
@@ -405,6 +434,26 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Error Banner with Retry */}
+        {loadError && (
+          <div className="p-3.5 rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-200 flex items-center justify-between gap-3 text-xs font-bold">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-300" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                fetchGatewayData();
+                fetchCoupons();
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-black text-[11px] shrink-0 cursor-pointer"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        )}
 
         {/* Quick Stats Grid */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 pt-2">
@@ -632,7 +681,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                       </td>
 
                       <td className="p-3.5 space-y-1">
-                        <div className="font-bold text-slate-900">{order.studentName}</div>
+                        <div className="font-bold text-slate-900">{formatStudentDisplayName(order.studentName)}</div>
                         <div className="text-[10px] font-mono text-slate-500" dir="ltr">
                           {order.studentPhone || 'بدون هاتف'}
                         </div>
@@ -754,7 +803,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
                     <h4 className="font-black text-base text-slate-900">
-                      مراجعة إيصال الدفع - {previewReceiptOrder.studentName}
+                      مراجعة إيصال الدفع - {formatStudentDisplayName(previewReceiptOrder.studentName)}
                     </h4>
                     <p className="text-xs font-bold text-slate-500">
                       {previewReceiptOrder.courseTitle} • المطلوب: {previewReceiptOrder.finalAmount} ج.م
@@ -1001,7 +1050,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   type="text"
                   value={walletInput}
                   onChange={(e) => setWalletInput(e.target.value)}
-                  placeholder="01040672314"
+                  placeholder="01030102744"
                   dir="ltr"
                   className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-right bg-slate-50"
                 />
@@ -1074,12 +1123,12 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 </span>
                 <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
                   <span className="font-mono text-xs text-emerald-400 truncate select-all" dir="ltr">
-                    https://motafalsifa.vercel.app/api/gateway/sms-webhook
+                    {config.webhookUrl || defaultWebhookUrl}
                   </span>
                   <button
                     type="button"
                     onClick={() =>
-                      copyToClipboard('https://motafalsifa.vercel.app/api/gateway/sms-webhook', 'webhook')
+                      copyToClipboard(config.webhookUrl || defaultWebhookUrl, 'webhook')
                     }
                     className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shrink-0 transition-all flex items-center gap-1 cursor-pointer"
                   >
@@ -1210,7 +1259,8 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   <input
                     type="number"
                     value={newDiscountValue}
-                    onChange={(e) => setNewDiscountValue(Number(e.target.value))}
+                    onChange={(e) => setNewDiscountValue(e.target.value ? Number(e.target.value) : '')}
+                    placeholder="مثال: 20"
                     min="1"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-xs"
                     required
@@ -1369,6 +1419,14 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           )}
         </div>
       )}
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteCoupon)}
+        title="حذف كود الخصم"
+        message={`هل أنت متأكد من حذف كود الخصم (${pendingDeleteCoupon || ''})؟`}
+        confirmLabel="حذف الكود"
+        onConfirm={confirmDeleteCoupon}
+        onCancel={() => setPendingDeleteCoupon(null)}
+      />
     </div>
   );
 };
