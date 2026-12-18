@@ -29,6 +29,7 @@ interface Props {
   allUsers: User[];
   onUpdateUsers: (users: User[]) => void;
   onClose: () => void;
+  standalonePage?: boolean;
 }
 
 export const ASSISTANT_SPECIALTIES: {
@@ -77,6 +78,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
   allUsers,
   onUpdateUsers,
   onClose,
+  standalonePage = false,
 }) => {
   const [editingAssistantId, setEditingAssistantId] = useState<string | null>(null);
   const [assistantName, setAssistantName] = useState('');
@@ -233,12 +235,8 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
     showToast(`تم حذف حساب (${assistant.name}) نهائياً`, 'error');
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-xs animate-fadeIn overflow-y-auto"
-      dir="rtl"
-    >
-      <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-3xl shadow-2xl p-5 sm:p-8 space-y-6 max-h-[92vh] overflow-y-auto my-auto">
+  const contentCard = (
+      <div className={`bg-white border border-slate-200 rounded-[32px] w-full ${standalonePage ? 'p-5 sm:p-8 space-y-6 shadow-xs' : 'max-w-3xl shadow-2xl p-5 sm:p-8 space-y-6 max-h-[92vh] overflow-y-auto my-auto'}`}>
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
@@ -587,6 +585,22 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
           )}
         </div>
       </div>
+  );
+
+  if (standalonePage) {
+    return (
+      <div className="w-full animate-fadeIn" dir="rtl">
+        {contentCard}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-xs animate-fadeIn overflow-y-auto"
+      dir="rtl"
+    >
+      {contentCard}
     </div>
   );
 };

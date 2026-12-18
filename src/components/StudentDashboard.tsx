@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, lazy, Suspense } from 'react';
 import {
   GraduationCap,
   Award,
@@ -23,6 +23,7 @@ import { Course, User, CourseExam, AppView } from '../types';
 import { getLessonProgressStats } from '../utils/lessonProgress';
 import { toCleanUrlId } from '../utils/urlRouter';
 import { ExamSubmissionsHistorySection } from './ExamSubmissionsHistorySection';
+const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -39,6 +40,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   courses,
   onSelectCourse,
   onNavigate,
+  onRequireAuth,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams' | 'certificates'>('overview');
   const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<Course | null>(null);
@@ -248,6 +250,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* TAB 1: OVERVIEW & CHARTS */}
       {activeTab === 'overview' && (
         <div className="space-y-8 animate-fadeIn">
+          {/* Active & Scheduled Live Broadcasts */}
+          <Suspense fallback={null}>
+            <LiveSessionsHub
+              mode="student"
+              currentUser={currentUser}
+              courses={courses}
+              onRequireAuth={onRequireAuth}
+              compact
+            />
+          </Suspense>
+
           {/* Charts Row */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Chart 1: Academic Progress & Exam Scores Trend (SVG Bar/Line Chart) */}

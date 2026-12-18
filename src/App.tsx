@@ -333,6 +333,7 @@ export default function App() {
   const [activeLiveAlert, setActiveLiveAlert] = useState<{
     id: string;
     courseId: string;
+    sessionId?: string;
     lessonId?: string;
     videoId?: string;
     title: string;
@@ -382,8 +383,17 @@ export default function App() {
   const [activeLiveSessionId, setActiveLiveSessionId] = useState<string | null>(
     () => initialParsedRoute.sessionId || null
   );
-  const [activeLiveStudioSession, setActiveLiveStudioSession] = useState<LiveClassSession | null>(null);
+  const [activeLiveStudioSession, setActiveLiveStudioSession] = useState<LiveClassSession | null>(() => {
+    try {
+      const st = window.history.state?.liveSession;
+      if (st && st.id && (!initialParsedRoute.sessionId || st.id === initialParsedRoute.sessionId)) {
+        return st;
+      }
+    } catch {}
+    return null;
+  });
   const [isLoadingLiveStudioSession, setIsLoadingLiveStudioSession] = useState<boolean>(false);
+  const [liveStudioNotFound, setLiveStudioNotFound] = useState<boolean>(false);
   const [remoteExamState, setRemoteExamState] = useState<{
     examId: string;
     loading: boolean;
@@ -422,6 +432,16 @@ export default function App() {
   const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
   const [adminRequestedTab, setAdminRequestedTab] = useState<string | null>(() => initialParsedRoute.adminTab || null);
   const [adminTabNonce, setAdminTabNonce] = useState<number>(0);
+  const [teacherRequestedTab, setTeacherRequestedTab] = useState<string | null>(() => initialParsedRoute.teacherTab || null);
+  const [teacherRequestedCourseId, setTeacherRequestedCourseId] = useState<string | null>(() =>
+    initialParsedRoute.view === 'teacher_dashboard' ? initialParsedRoute.courseId || null : null
+  );
+  const [teacherRequestedSubmissionId, setTeacherRequestedSubmissionId] = useState<string | null>(() =>
+    initialParsedRoute.view === 'teacher_dashboard' ? initialParsedRoute.submissionId || null : null
+  );
+  const [teacherRequestedStudentId, setTeacherRequestedStudentId] = useState<string | null>(() =>
+    initialParsedRoute.view === 'teacher_dashboard' ? initialParsedRoute.studentId || null : null
+  );
   const isPopStateNavRef = useRef<boolean>(false);
 
   // === URL QUERY PARAM LISTENER (e.g. ?view=privacy or ?payment_status=success) ===
@@ -576,6 +596,13 @@ export default function App() {
         setAdminRequestedTab(parsed.adminTab);
       }
 
+      if (parsed.view === 'teacher_dashboard') {
+        setTeacherRequestedTab(parsed.teacherTab || 'scientific_support');
+        setTeacherRequestedCourseId(parsed.courseId || null);
+        setTeacherRequestedSubmissionId(parsed.submissionId || null);
+        setTeacherRequestedStudentId(parsed.studentId || null);
+      }
+
       if (parsed.view === 'exam_take' && parsed.examId) {
         setActiveExamRoute({
           courseId: parsed.courseId,
@@ -595,8 +622,14 @@ export default function App() {
 
       if (parsed.view === 'live_studio' && parsed.sessionId) {
         setActiveLiveSessionId(parsed.sessionId);
+        setLiveStudioNotFound(false);
+        const stateSession = (event as PopStateEvent)?.state?.liveSession;
+        if (stateSession && (stateSession.id === parsed.sessionId || stateSession.agoraChannel === parsed.sessionId)) {
+          setActiveLiveStudioSession(stateSession);
+        }
       } else if (parsed.view !== 'live_studio') {
         setActiveLiveSessionId(null);
+        setLiveStudioNotFound(false);
       }
 
       if (parsed.view === 'login') {
@@ -748,14 +781,23 @@ export default function App() {
       courseId:
         currentView === 'exam_take'
           ? activeExamRoute?.courseId || selectedCourse?.id || pendingCourseId
+          : currentView === 'teacher_dashboard'
+          ? teacherRequestedCourseId
           : selectedCourse?.id || pendingCourseId,
       examId: currentView === 'exam_take' ? activeExamRoute?.examId : null,
-      submissionId: currentView === 'exam_review' ? activeReviewSubmissionId : null,
+      submissionId:
+        currentView === 'exam_review'
+          ? activeReviewSubmissionId
+          : currentView === 'teacher_dashboard'
+          ? teacherRequestedSubmissionId
+          : null,
+      studentId: currentView === 'teacher_dashboard' ? teacherRequestedStudentId : null,
       sessionId: currentView === 'live_studio' ? activeLiveSessionId : null,
       reviewOnly: currentView === 'exam_take' ? Boolean(activeExamRoute?.reviewOnly) : false,
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
       adminTab: currentView === 'admin' ? adminRequestedTab : null,
+      teacherTab: currentView === 'teacher_dashboard' ? teacherRequestedTab || 'scientific_support' : null,
       tab:
         currentView === 'course_detail'
           ? courseInitialTab
@@ -810,110 +852,132 @@ export default function App() {
     selectedTeacherForView?.id,
     pendingTeacherId,
     adminRequestedTab,
+    teacherRequestedTab,
+    teacherRequestedCourseId,
+    teacherRequestedSubmissionId,
+    teacherRequestedStudentId,
     courseInitialTab,
     authInitialMode,
     isCloudLoading,
   ]);
 
-  // Load or construct live studio session when navigating directly to /live/:sessionId
+  // Load live studio session when navigating directly to /live/:sessionId
   useEffect(() => {
-    if (currentView === 'live_studio' && activeLiveSessionId) {
-      if (activeLiveStudioSession?.id === activeLiveSessionId) return;
-      let isMounted = true;
-      setIsLoadingLiveStudioSession(true);
-      (async () => {
-        try {
-          const headers = await getClientAuthHeaders();
-          const res = await fetch(`/api/live/sessions?id=${encodeURIComponent(activeLiveSessionId)}`, {
-            headers,
-            signal: AbortSignal.timeout(10000),
-          }).catch(() => null);
-          const data = await res?.json().catch(() => null);
-          const found =
-            (data?.sessions || []).find((s: any) => s.id === activeLiveSessionId || s.agoraChannel === activeLiveSessionId) ||
-            (data?.session && (data.session.id === activeLiveSessionId || data.session.agoraChannel === activeLiveSessionId) ? data.session : null);
-          if (isMounted) {
-            if (found) {
-              setActiveLiveStudioSession(found);
-            } else {
-              setActiveLiveStudioSession({
-                id: activeLiveSessionId,
-                title: 'قاعة البث التفاعلي المباشر',
-                courseId: '',
-                courseTitle: 'منصة المتفلسفة',
-                teacherId: 'teacher',
-                teacherName: 'إدارة المنصة',
-                agoraChannel: activeLiveSessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
-                status: 'live',
-                scheduledAt: new Date().toISOString(),
-                durationMinutes: 90,
-                materials: [],
-                bookings: [],
-                approvedSpeakerIds: [],
-                raiseHandRequests: [],
-                privateQuestions: [],
-                syncState: {
-                  activeMode: 'whiteboard',
-                  activeMaterialId: null,
-                  pdfPage: 1,
-                  pdfTotalPages: 1,
-                  zoom: 1,
-                  scrollX: 0,
-                  scrollY: 0,
-                  videoPlaying: false,
-                  videoCurrentTime: 0,
-                  videoUpdatedAt: Date.now(),
-                  teacherCamSize: 'corner',
-                },
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-              });
+    if (currentView !== 'live_studio' || !activeLiveSessionId) return;
+
+    // 1. Reuse session already matching this route
+    if (activeLiveStudioSession?.id === activeLiveSessionId || activeLiveStudioSession?.agoraChannel === activeLiveSessionId) {
+      setLiveStudioNotFound(false);
+      setIsLoadingLiveStudioSession(false);
+      return;
+    }
+
+    // 2. Reuse session passed through history.state (instant navigation from hub / course)
+    try {
+      const stateSession = window.history.state?.liveSession;
+      if (stateSession && (stateSession.id === activeLiveSessionId || stateSession.agoraChannel === activeLiveSessionId)) {
+        setActiveLiveStudioSession(stateSession);
+        setLiveStudioNotFound(false);
+        setIsLoadingLiveStudioSession(false);
+        return;
+      }
+    } catch {}
+
+    let isMounted = true;
+    setIsLoadingLiveStudioSession(true);
+    setLiveStudioNotFound(false);
+
+    (async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        const res = await fetch(`/api/live/sessions?id=${encodeURIComponent(activeLiveSessionId)}`, {
+          headers,
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+        const data = await res?.json().catch(() => null);
+        const found =
+          (data?.sessions || []).find(
+            (s: any) => s.id === activeLiveSessionId || s.agoraChannel === activeLiveSessionId
+          ) ||
+          (data?.session &&
+          (data.session.id === activeLiveSessionId || data.session.agoraChannel === activeLiveSessionId)
+            ? data.session
+            : null);
+
+        if (!isMounted) return;
+        if (found) {
+          setActiveLiveStudioSession(found);
+          setLiveStudioNotFound(false);
+          return;
+        }
+
+        // 3. Try resolving an inline Agora live video from loaded courses so courseId is real
+        for (const c of courses) {
+          for (const l of c.lessons || []) {
+            for (const v of l.videos || []) {
+              const rawUrl = String((v as any).originalUrl || v.url || '');
+              const ch = (
+                v.agoraChannel ||
+                (rawUrl.startsWith('agora://') ? rawUrl.replace(/^agora:\/\//, '') : '')
+              ).trim();
+              if (
+                v.liveSessionId === activeLiveSessionId ||
+                ch === activeLiveSessionId ||
+                `live_${c.id}_${v.id}` === activeLiveSessionId
+              ) {
+                setActiveLiveStudioSession({
+                  id: activeLiveSessionId,
+                  courseId: c.id,
+                  courseTitle: c.title,
+                  lessonVideoId: v.id,
+                  title: v.title || c.title,
+                  description: v.description || '',
+                  teacherId: c.instructorId || 'teacher',
+                  teacherName: c.teacherName || c.instructor || 'المعلمة',
+                  agoraChannel: (ch || activeLiveSessionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
+                  status: 'live',
+                  scheduledAt: v.liveScheduledAt || new Date().toISOString(),
+                  durationMinutes: 90,
+                  materials: [],
+                  bookings: [],
+                  approvedSpeakerIds: [],
+                  raiseHandRequests: [],
+                  privateQuestions: [],
+                  syncState: {
+                    activeMode: 'whiteboard',
+                    activeMaterialId: null,
+                    pdfPage: 1,
+                    pdfTotalPages: 1,
+                    zoom: 1,
+                    scrollX: 0,
+                    scrollY: 0,
+                    videoPlaying: false,
+                    videoCurrentTime: 0,
+                    videoUpdatedAt: Date.now(),
+                    teacherCamSize: 'corner',
+                  },
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+                setLiveStudioNotFound(false);
+                return;
+              }
             }
           }
-        } catch {
-          if (isMounted) {
-            setActiveLiveStudioSession({
-              id: activeLiveSessionId,
-              title: 'قاعة البث التفاعلي المباشر',
-              courseId: '',
-              courseTitle: 'منصة المتفلسفة',
-              teacherId: 'teacher',
-              teacherName: 'إدارة المنصة',
-              agoraChannel: activeLiveSessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
-              status: 'live',
-              scheduledAt: new Date().toISOString(),
-              durationMinutes: 90,
-              materials: [],
-              bookings: [],
-              approvedSpeakerIds: [],
-              raiseHandRequests: [],
-              privateQuestions: [],
-              syncState: {
-                activeMode: 'whiteboard',
-                activeMaterialId: null,
-                pdfPage: 1,
-                pdfTotalPages: 1,
-                zoom: 1,
-                scrollX: 0,
-                scrollY: 0,
-                videoPlaying: false,
-                videoCurrentTime: 0,
-                videoUpdatedAt: Date.now(),
-                teacherCamSize: 'corner',
-              },
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            });
-          }
-        } finally {
-          if (isMounted) setIsLoadingLiveStudioSession(false);
         }
-      })();
-      return () => {
-        isMounted = false;
-      };
-    }
-  }, [currentView, activeLiveSessionId, activeLiveStudioSession?.id]);
+
+        setLiveStudioNotFound(true);
+      } catch {
+        if (isMounted) setLiveStudioNotFound(true);
+      } finally {
+        if (isMounted) setIsLoadingLiveStudioSession(false);
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentView, activeLiveSessionId, activeLiveStudioSession?.id, activeLiveStudioSession?.agoraChannel, courses]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -1126,10 +1190,14 @@ export default function App() {
         const liveCourses = allCourses.filter(
           (c) =>
             c &&
-            c.deliveryMode === 'live' &&
+            (c.deliveryMode === 'live' ||
+              (c.lessons || []).some((l) =>
+                (l.videos || []).some(
+                  (v) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://')
+                )
+              )) &&
             (isStaff || c.price === 0 || enrolledIds.has(String(c.id)))
         );
-        const now = Date.now();
 
         // Check server LiveClassSessions: ONLY notify students if the teacher explicitly started the broadcast (s.status === 'live')
         if (liveCourses.length > 0) {
@@ -1140,19 +1208,24 @@ export default function App() {
             const sessionsList = Array.isArray(payload?.sessions) ? payload.sessions : [];
             for (const s of sessionsList) {
               if (!s || s.status !== 'live') continue;
-              const isEnrolledCourse = isStaff || enrolledIds.has(String(s.courseId));
+              const targetCourse = allCourses.find((c) => String(c.id) === String(s.courseId));
+              const isEnrolledCourse =
+                isStaff ||
+                enrolledIds.has(String(s.courseId)) ||
+                Number(targetCourse?.price || 0) === 0;
               if (!isEnrolledCourse) continue;
               const key = `session_live_${s.id}_started_${s.updatedAt || 'now'}`;
               const triggered = await notifyLiveLectureOnce(key, {
                 title: `🔴 بدأت المعلمة المحاضرة المباشرة الآن: ${s.title}`,
-                body: `اضغط لفتح كورس ${s.courseTitle || ''} والانضمام إلى قاعة البث التفاعلية مع المعلمة الآن.`,
-                url: `/course/${s.courseId}`,
+                body: `اضغط لفتح البث المباشر لكورس ${s.courseTitle || ''} والانضمام إلى القاعة التفاعلية الآن.`,
+                url: `/live/${encodeURIComponent(s.id)}`,
                 requireInteraction: true,
               });
               if (triggered) {
                 setActiveLiveAlert({
                   id: key,
                   courseId: String(s.courseId),
+                  sessionId: String(s.id),
                   title: `بدأت المعلمة المحاضرة المباشرة: ${s.title}`,
                   message: `${s.courseTitle || 'كورس مباشر'} — اضغط للدخول الآن ومشاهدة السبورة والملفات المباشرة`,
                 });
@@ -2708,6 +2781,45 @@ export default function App() {
       );
     }
 
+    if (liveStudioNotFound) {
+      return (
+        <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex flex-col items-center justify-center p-6 text-center font-sans gap-4" dir="rtl">
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/15 border border-[#E31B23]/30 flex items-center justify-center">
+            <Radio className="w-8 h-8 text-[#E31B23]" />
+          </div>
+          <h2 className="text-lg sm:text-xl font-black">تعذر العثور على قاعة البث المباشر</h2>
+          <p className="text-xs sm:text-sm text-neutral-400 max-w-md leading-relaxed">
+            قد تكون الحصة قد انتهت أو تم حذفها أو لا تملك صلاحية الوصول إلى الكورس المرتبط بها.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLiveStudioNotFound(false);
+                setActiveLiveStudioSession(null);
+                setCurrentView(isTeacherUser ? 'teacher_dashboard' : 'student_dashboard');
+                window.history.pushState({}, '', isTeacherUser ? '/teacher/dashboard' : '/userprofile/home');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black cursor-pointer"
+            >
+              العودة للوحة التحكم
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLiveStudioNotFound(false);
+                setCurrentView('courses');
+                window.history.pushState({}, '', '/courses');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold cursor-pointer"
+            >
+              تصفح الكورسات
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (isLoadingLiveStudioSession || !activeLiveStudioSession) {
       return (
         <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex flex-col items-center justify-center p-6 text-center font-sans" dir="rtl">
@@ -3536,6 +3648,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   const target = courses.find((c) => c.id === activeLiveAlert.courseId);
+                  const alertSessionId = activeLiveAlert.sessionId;
                   const alertMedia =
                     activeLiveAlert.lessonId || activeLiveAlert.videoId
                       ? {
@@ -3544,7 +3657,11 @@ export default function App() {
                         }
                       : null;
                   setActiveLiveAlert(null);
-                  if (target) {
+                  if (alertSessionId) {
+                    const livePath = `/live/${encodeURIComponent(alertSessionId)}`;
+                    window.history.pushState({}, '', livePath);
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  } else if (target) {
                     const targetPath = buildPathFromState({
                       view: 'course_detail',
                       courseId: target.id,
@@ -3842,9 +3959,29 @@ export default function App() {
                   allStudents={students}
                   onUpdateCourses={handleUpdateCourses}
                   onUpdateStudents={handleUpdateStudents}
-                  onNavigate={setCurrentView}
+                  onNavigate={(nextView) => {
+                    if (nextView === 'teacher_add_course') {
+                      setCurrentView('teacher_dashboard');
+                      setTeacherRequestedTab('courses/new');
+                      setTeacherRequestedCourseId(null);
+                      setTeacherRequestedSubmissionId(null);
+                      setTeacherRequestedStudentId(null);
+                      return;
+                    }
+                    setCurrentView(nextView);
+                  }}
                   onLogout={handleLogout}
                   onRequireAuth={() => handleOpenAuth('login')}
+                  requestedTeacherTab={teacherRequestedTab}
+                  requestedCourseId={teacherRequestedCourseId}
+                  requestedSubmissionId={teacherRequestedSubmissionId}
+                  requestedStudentId={teacherRequestedStudentId}
+                  onTeacherRouteChange={({ tab, courseId, submissionId, studentId }) => {
+                    setTeacherRequestedTab(tab);
+                    setTeacherRequestedCourseId(courseId || null);
+                    setTeacherRequestedSubmissionId(submissionId || null);
+                    setTeacherRequestedStudentId(studentId || null);
+                  }}
                 />
               ) : (
                 <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">

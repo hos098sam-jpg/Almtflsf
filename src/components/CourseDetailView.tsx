@@ -57,7 +57,6 @@ const loadSecureVideoPlayer = () => import('./SecureVideoPlayer');
 const SecureVideoPlayer = lazy(() => loadSecureVideoPlayer().then((m) => ({ default: m.SecureVideoPlayer })));
 const CertificateModal = lazy(() => import('./CertificateModal').then((m) => ({ default: m.CertificateModal })));
 const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
-const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
 import { uploadOptimizedImage, compressImageFile } from '../utils/imageUtils';
@@ -721,7 +720,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
   // Live Sessions & Interactive Room Linking for Live Courses / Agora Lesson Videos
   const [courseLiveSessions, setCourseLiveSessions] = useState<LiveClassSession[]>([]);
-  const [activeLiveStudioSession, setActiveLiveStudioSession] = useState<LiveClassSession | null>(null);
   const [isPreparingLiveStudio, setIsPreparingLiveStudio] = useState<boolean>(false);
   const [liveStudioMsg, setLiveStudioMsg] = useState<string | null>(null);
   const [liveNowTick, setLiveNowTick] = useState<number>(() => Date.now());
@@ -851,11 +849,17 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   };
 
   const navigateToDedicatedLiveStudio = (sessionToOpen: LiveClassSession) => {
-    setActiveLiveStudioSession(sessionToOpen);
+    const targetUrl = `/live/${encodeURIComponent(sessionToOpen.id)}`;
     try {
-      window.history.pushState({}, '', `/live/${encodeURIComponent(sessionToOpen.id)}`);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    } catch {}
+      window.history.pushState(
+        { liveSession: sessionToOpen },
+        '',
+        targetUrl
+      );
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { liveSession: sessionToOpen } }));
+    } catch {
+      window.location.assign(targetUrl);
+    }
   };
 
   const handleOpenInteractiveStudio = async (vid: LessonVideo, startLiveNow = false) => {
@@ -2638,28 +2642,32 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       </div>
 
                       {isLiveNow && inlineStudioSession && currentUser ? (
-                        activeLiveStudioSession?.id === inlineStudioSession.id ? (
-                          <div className="w-full h-44 rounded-2xl border-2 border-[#E31B23]/40 bg-slate-950 text-white flex flex-col items-center justify-center gap-2 p-6 text-center">
-                            <Radio className="w-6 h-6 text-[#E31B23] animate-pulse" />
-                            <p className="text-xs sm:text-sm font-black">القاعة التفاعلية مفتوحة الآن بوضع ملء الشاشة الكامل</p>
+                        <div className="rounded-3xl border-2 border-[#E31B23]/50 bg-gradient-to-br from-[#0D0D0F] via-[#151515] to-[#0D0D0F] text-white p-8 sm:p-10 shadow-2xl space-y-5 text-center">
+                          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/50 flex items-center justify-center text-[#E31B23] shadow-lg">
+                            <Radio className="w-8 h-8 animate-pulse" />
                           </div>
-                        ) : (
-                          <div className="w-full h-[580px] sm:h-[680px] rounded-2xl overflow-hidden border-2 border-[#E31B23]/60 shadow-2xl bg-slate-950 relative">
-                            <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل القاعة المباشرة...</div>}>
-                              <LiveStudioRoom
-                                key={inlineStudioSession.id}
-                                session={inlineStudioSession}
-                                currentUser={currentUser}
-                                onBack={handleCloseTopMedia}
-                                onSessionUpdated={(updated) => {
-                                  setCourseLiveSessions((prev) =>
-                                    prev.map((s) => (s.id === updated.id ? updated : s))
-                                  );
-                                }}
-                              />
-                            </Suspense>
+                          <div className="space-y-2 max-w-xl mx-auto">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E31B23]/20 text-[#E31B23] border border-[#E31B23]/40 text-xs font-black">
+                              البث المباشر شغال الآن
+                            </span>
+                            <h3 className="text-lg sm:text-2xl font-black text-white">
+                              {topVid.title}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                              افتحي قاعة البث المباشر المخصصة (مشاركة الشاشة والصوت فقط بدون كاميرا) عبر رابطها المستقل.
+                            </p>
                           </div>
-                        )
+                          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenInteractiveStudio(topVid, false)}
+                              className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-sm font-black flex items-center gap-2 cursor-pointer shadow-lg shadow-[#E31B23]/30 transition-all"
+                            >
+                              <Maximize2 className="w-4 h-4" />
+                              <span>{isAdminOrTeacher ? 'فتح استوديو البث المخصص' : 'دخول قاعة البث المباشر الآن'}</span>
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         /* Scheduled / Pre-Broadcast Date & Phone Notification Card (Instead of Agora Spinner) */
                         <div className="rounded-3xl border-2 border-[#E31B23]/20 dark:border-[#E31B23]/35 bg-gradient-to-br from-slate-900 via-[#151515] to-slate-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 text-center">
@@ -3080,18 +3088,23 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           </div>
 
           {/* LIVE COURSE SESSIONS STUDIO / SCHEDULE */}
-          {course.deliveryMode === 'live' && currentUser && (
-            <Suspense fallback={<div className="p-6 text-center text-xs font-bold text-slate-500">جاري تحميل جدول البث المباشر...</div>}>
-              <LiveSessionsHub
-                mode={isAdminOrTeacher ? 'teacher' : 'student'}
-                currentUser={currentUser}
-                courses={[course]}
-                filterCourseId={course.id}
-                onRequireAuth={onOpenAuth}
-                compact
-              />
-            </Suspense>
-          )}
+          {(course.deliveryMode === 'live' ||
+            courseLiveSessions.length > 0 ||
+            (course.lessons || []).some((l) =>
+              (l.videos || []).some((v) => isAgoraVideoItem(v))
+            )) &&
+            currentUser && (
+              <Suspense fallback={<div className="p-6 text-center text-xs font-bold text-slate-500">جاري تحميل جدول البث المباشر...</div>}>
+                <LiveSessionsHub
+                  mode={isAdminOrTeacher ? 'teacher' : 'student'}
+                  currentUser={currentUser}
+                  courses={[course]}
+                  filterCourseId={course.id}
+                  onRequireAuth={onOpenAuth}
+                  compact
+                />
+              </Suspense>
+            )}
 
           {/* INLINE SKELETON WHILE COURSE LESSONS HYDRATE FROM SUMMARY */}
           {course._isCatalogSummary && !hasLessons && (
@@ -4037,26 +4050,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Fullscreen Interactive Live Studio Room Overlay */}
-      {activeLiveStudioSession && currentUser && (
-        <div className="fixed inset-0 z-[9990] bg-slate-950 flex flex-col">
-          <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل القاعة المباشرة...</div>}>
-            <LiveStudioRoom
-              key={`fullscreen_${activeLiveStudioSession.id}`}
-              session={activeLiveStudioSession}
-              currentUser={currentUser}
-              onBack={() => setActiveLiveStudioSession(null)}
-              onSessionUpdated={(updated) => {
-                setActiveLiveStudioSession(updated);
-                setCourseLiveSessions((prev) =>
-                  prev.map((s) => (s.id === updated.id ? updated : s))
-                );
-              }}
-            />
-          </Suspense>
         </div>
       )}
 

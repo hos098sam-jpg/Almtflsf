@@ -22,7 +22,6 @@ import type { Course, LiveClassSession, LiveSessionMaterial, User } from '../typ
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImage } from '../utils/imageUtils';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
-const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 
 interface LiveSessionsHubProps {
   mode: 'teacher' | 'student';
@@ -54,7 +53,6 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   const [sessions, setSessions] = useState<LiveClassSession[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [agoraConfig, setAgoraConfig] = useState<any>(null);
-  const [activeStudioSession, setActiveStudioSession] = useState<LiveClassSession | null>(null);
   const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -62,7 +60,15 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const liveCourses = courses.filter((course) => course.deliveryMode === 'live');
+  const liveCourses = courses.filter(
+    (course) =>
+      course.deliveryMode === 'live' ||
+      (course.lessons || []).some((l) =>
+        (l.videos || []).some(
+          (v) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://')
+        )
+      )
+  );
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
     filterCourseId || liveCourses[0]?.id || ''
   );
@@ -145,6 +151,10 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
 
   useEffect(() => {
     loadSessions();
+    const poll = setInterval(() => {
+      void loadSessions();
+    }, 12000);
+    return () => clearInterval(poll);
   }, [loadSessions]);
 
   const handleCreateSession = async (e: React.FormEvent) => {
@@ -290,11 +300,17 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   };
 
   const navigateToLiveSession = (sess: LiveClassSession) => {
-    setActiveStudioSession(sess);
+    const targetUrl = `/live/${encodeURIComponent(sess.id)}`;
     try {
-      window.history.pushState({}, '', `/live/${encodeURIComponent(sess.id)}`);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    } catch {}
+      window.history.pushState(
+        { liveSession: sess },
+        '',
+        targetUrl
+      );
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { liveSession: sess } }));
+    } catch {
+      window.location.assign(targetUrl);
+    }
   };
 
   const handleStartBroadcast = async (session: LiveClassSession, openToStudents: boolean) => {
@@ -447,33 +463,13 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   };
 
   const visibleSessions = sessions.filter((s) => {
-    const course = liveCourses.find((c) => c.id === s.courseId);
-    if (!course) return false;
+    if (filterCourseId && String(s.courseId) !== String(filterCourseId)) return false;
     if (isStaff) return true;
-    // Students see sessions for courses they are enrolled in or free live courses (or if filtered inside course detail)
-    if (filterCourseId) return s.courseId === filterCourseId;
-    const isEnrolled = Boolean(currentUser?.enrolledCourseIds?.includes(s.courseId));
+    const course = courses.find((c) => String(c.id) === String(s.courseId));
+    if (!course) return true;
+    const isEnrolled = Boolean(currentUser?.enrolledCourseIds?.map(String).includes(String(s.courseId)));
     return isEnrolled || Number(course.price || 0) === 0;
   });
-
-  if (activeStudioSession && currentUser) {
-    return (
-      <Suspense fallback={<div className="min-h-[420px] w-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل استوديو البث...</div>}>
-        <LiveStudioRoom
-          session={activeStudioSession}
-          currentUser={currentUser}
-          onBack={() => {
-            setActiveStudioSession(null);
-            loadSessions();
-          }}
-          onUpdateSession={(updated) => {
-            setActiveStudioSession(updated);
-            setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-          }}
-        />
-      </Suspense>
-    );
-  }
 
   if (compact && !isStaff && visibleSessions.length === 0 && !loading) {
     return null;
@@ -559,6 +555,19 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
           )}
         </div>
       </div>
+
+      {/* Agora Missing Credentials Banner (Staff Only) */}
+      {isStaff && agoraConfig && !agoraConfig.account1Configured && !agoraConfig.account2Configured && (
+        <div className="p-4 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/30 text-[#151515] dark:text-white text-xs font-bold flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0 text-[#E31B23] mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-black text-[#E31B23]">حساب البث المباشر (Agora) غير مربوط بعد على هذا الخادم</p>
+            <p className="text-[11px] text-slate-700 dark:text-neutral-300 leading-relaxed">
+              لن يعمل بث الصوت ومشاركة الشاشة إلا بعد إضافة متغير البيئة <span className="font-mono font-black">AGORA_APP_ID_1</span> (و <span className="font-mono font-black">AGORA_APP_CERTIFICATE_1</span>) في إعدادات الخادم أو Cloudflare Pages.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Session Expired / Auth Banner */}
       {authError && (
@@ -885,7 +894,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                                 onRequireAuth?.();
                                 return;
                               }
-                              setActiveStudioSession(sess);
+                              navigateToLiveSession(sess);
                             }}
                             className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 shadow-lg shadow-[#E31B23]/30 cursor-pointer"
                           >

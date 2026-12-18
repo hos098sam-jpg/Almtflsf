@@ -14948,33 +14948,46 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
     }
 
     let matchedSession: any = null;
-    if (sessionId) {
-      const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
-      matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId);
-      if (!matchedSession || String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
-        return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
-      }
-      if (!isTeacher && matchedSession.status !== 'live') {
-        const isEnded = matchedSession.status === 'ended';
-        return res.status(403).json({
-          success: false,
-          ...(isEnded ? { sessionEnded: true } : {}),
-          error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
-        });
-      }
-      if (targetCourse.deliveryMode !== 'live') {
-        return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
-      }
-    } else {
-      // Inline lesson agora:// channel inside a recorded/integrated course
-      const hasInlineAgoraVideo = (targetCourse.lessons || []).some((lesson: any) =>
+    const hasMatchingInlineAgoraVideo = () =>
+      (targetCourse.lessons || []).some((lesson: any) =>
         (lesson?.videos || []).some((v: any) => {
           const ch = String(v?.agoraChannel || '').trim();
           const uStr = String(v?.url || '').trim();
           return ch === channel || uStr === `agora://${channel}`;
         })
       );
-      if (!hasInlineAgoraVideo) {
+
+    if (sessionId) {
+      const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
+      matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId) || null;
+      if (matchedSession) {
+        if (String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
+          return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+        }
+        if (!isTeacher && matchedSession.status !== 'live') {
+          const isEnded = matchedSession.status === 'ended';
+          return res.status(403).json({
+            success: false,
+            ...(isEnded ? { sessionEnded: true } : {}),
+            error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
+          });
+        }
+        const hasInlineAgoraVideoForSession = (targetCourse.lessons || []).some((lesson: any) =>
+          (lesson?.videos || []).some((v: any) => {
+            const ch = String(v?.agoraChannel || '').trim();
+            const uStr = String(v?.url || '').trim();
+            return v?.sourceType === 'agora' || ch === channel || uStr === `agora://${channel}` || uStr.startsWith('agora://');
+          })
+        );
+        if (targetCourse.deliveryMode !== 'live' && !hasInlineAgoraVideoForSession) {
+          return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
+        }
+      } else if (!hasMatchingInlineAgoraVideo()) {
+        return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+      }
+    } else {
+      // Inline lesson agora:// channel inside a recorded/integrated course
+      if (!hasMatchingInlineAgoraVideo()) {
         return res.status(403).json({ success: false, error: 'قناة البث المباشر غير مسجلة في دروس هذا الكورس.' });
       }
     }

@@ -519,19 +519,44 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
   app.get('/api/live/sessions', deps.verifyCloudAuthToken, async (req: any, res) => {
     try {
       const courseId = String(req.query.courseId || '').trim();
+      const sessionIdParam = String(req.query.id || '').trim();
       const u = req.user;
       const uid = String(u?.uid || u?.id || '').trim();
       const staff = isUserStaff(u);
 
       const [all, allCourses] = await Promise.all([loadAllLiveSessions(deps), resolveAllCourses()]);
-      const liveCourseIds = new Set(
-        allCourses.filter((c: any) => c?.deliveryMode === 'live').map((c: any) => String(c.id))
-      );
-      let filtered = courseId ? all.filter((s) => String(s.courseId) === courseId) : all;
-      filtered = filtered.filter((s) => liveCourseIds.has(String(s.courseId || '')));
+      const courseById = new Map<string, any>();
+      const liveEligibleCourseIds = new Set<string>();
+      for (const c of allCourses) {
+        if (!c?.id) continue;
+        const cid = String(c.id);
+        courseById.set(cid, c);
+        const hasAgora = (c.lessons || []).some((l: any) =>
+          (l?.videos || []).some((v: any) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://'))
+        );
+        if (c.deliveryMode === 'live' || hasAgora) {
+          liveEligibleCourseIds.add(cid);
+        }
+      }
+
+      let filtered = all;
+      if (sessionIdParam) {
+        filtered = filtered.filter(
+          (s) => s && (String(s.id) === sessionIdParam || String(s.agoraChannel || '') === sessionIdParam)
+        );
+      }
+      if (courseId) {
+        filtered = filtered.filter((s) => s && String(s.courseId) === courseId);
+      }
       if (!staff) {
+        filtered = filtered.filter((s) => s && liveEligibleCourseIds.has(String(s.courseId || '')));
         const enrolled = Array.isArray(u?.enrolledCourseIds) ? u.enrolledCourseIds.map(String) : [];
-        filtered = filtered.filter((s) => enrolled.includes(String(s.courseId || '')));
+        filtered = filtered.filter((s) => {
+          const cid = String(s.courseId || '');
+          const courseObj = courseById.get(cid);
+          const isFree = Number(courseObj?.price || 0) === 0;
+          return enrolled.includes(cid) || isFree;
+        });
       }
       const output = filtered.map((s) => sanitizeSessionForCaller(s, uid, staff));
 

@@ -1788,34 +1788,53 @@ export const onRequest = async (context) => {
       }
 
       let liveSession = null;
-      if (sessionId) {
-        const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
-        const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
-        liveSession = liveList.find((s) => s && String(s.id) === sessionId);
-        if (!liveSession || String(liveSession.courseId || '') !== courseId || String(liveSession.agoraChannel || '') !== channel) {
-          return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
-        }
-        if (!staff.isStaff && liveSession.status !== 'live') {
-          const isEnded = liveSession.status === 'ended';
-          return muxJson({
-            success: false,
-            ...(isEnded ? { sessionEnded: true } : {}),
-            error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
-          }, 403);
-        }
-        if (courseData.deliveryMode !== 'live') {
-          return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
-        }
-      } else {
-        // Inline lesson agora:// channel inside a recorded/integrated course
+      const checkInlineAgoraChannel = async () => {
         const mediaRes = await serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle();
         const protectedVideos = Object.values(mediaRes.data?.media_payload?.videos || {});
         const catalogVideos = (courseData.lessons || []).flatMap((l) => (Array.isArray(l?.videos) ? l.videos : []));
-        const hasInlineAgoraVideo = [...catalogVideos, ...protectedVideos].some((v) => {
+        return [...catalogVideos, ...protectedVideos].some((v) => {
           const ch = String(v?.agoraChannel || '').trim();
           const uStr = String(v?.url || '').trim();
           return ch === channel || uStr === `agora://${channel}`;
         });
+      };
+
+      if (sessionId) {
+        const liveRes = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
+        const liveList = Array.isArray(liveRes.data?.data) ? liveRes.data.data : [];
+        liveSession = liveList.find((s) => s && String(s.id) === sessionId) || null;
+        if (liveSession) {
+          if (String(liveSession.courseId || '') !== courseId || String(liveSession.agoraChannel || '') !== channel) {
+            return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
+          }
+          if (!staff.isStaff && liveSession.status !== 'live') {
+            const isEnded = liveSession.status === 'ended';
+            return muxJson({
+              success: false,
+              ...(isEnded ? { sessionEnded: true } : {}),
+              error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
+            }, 403);
+          }
+          const hasInlineAgoraVideoForSession = (courseData.lessons || []).some((lesson) =>
+            (lesson?.videos || []).some((v) => {
+              const ch = String(v?.agoraChannel || '').trim();
+              const uStr = String(v?.url || '').trim();
+              return v?.sourceType === 'agora' || ch === channel || uStr === `agora://${channel}` || uStr.startsWith('agora://');
+            })
+          );
+          if (courseData.deliveryMode !== 'live' && !hasInlineAgoraVideoForSession) {
+            return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
+          }
+        } else {
+          // If sessionId was constructed client-side for an inline Agora video lesson, validate against course videos
+          const hasInline = await checkInlineAgoraChannel();
+          if (!hasInline) {
+            return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
+          }
+        }
+      } else {
+        // Inline lesson agora:// channel inside a recorded/integrated course
+        const hasInlineAgoraVideo = await checkInlineAgoraChannel();
         if (!hasInlineAgoraVideo) {
           return muxJson({ success: false, error: 'قناة البث المباشر غير مسجلة في دروس هذا الكورس.' }, 403);
         }
@@ -1936,19 +1955,39 @@ export const onRequest = async (context) => {
     const { user, staff, sessionCheck } = authRes;
     try {
       const courseId = String(url.searchParams.get('courseId') || '').trim();
+      const sessionIdParam = String(url.searchParams.get('id') || '').trim();
       const normCaller = sessionCheck.normUser || normalizePlatformUserRow(
         await findPlatformUserRow(serverSupabase, { id: user.id, authUid: user.id, email: user.email })
       );
       const all = await loadLiveSessionsStore();
-      let filtered = courseId ? all.filter((s) => s && String(s.courseId) === courseId) : all;
+      let filtered = all;
+      if (sessionIdParam) {
+        filtered = filtered.filter((s) => s && (String(s.id) === sessionIdParam || String(s.agoraChannel || '') === sessionIdParam));
+      }
+      if (courseId) {
+        filtered = filtered.filter((s) => s && String(s.courseId) === courseId);
+      }
       if (!staff.isStaff) {
-        const enrolled = Array.isArray(normCaller?.enrolledCourseIds) ? normCaller.enrolledCourseIds.map(String) : [];
-        filtered = filtered.filter((s) => enrolled.includes(String(s.courseId || '')));
         if (!filtered.length) return muxJson({ success: true, sessions: [] });
-        const courseIds = Array.from(new Set(filtered.map((s) => String(s.courseId || ''))));
-        const courseRows = await serverSupabase.from('courses').select('id,catalog_data').in('id', courseIds);
-        const liveIds = new Set((courseRows.data || []).filter((row) => row.catalog_data?.deliveryMode === 'live').map((row) => String(row.id)));
-        filtered = filtered.filter((s) => liveIds.has(String(s.courseId || '')));
+        const courseIds = Array.from(new Set(filtered.map((s) => String(s.courseId || '')).filter(Boolean)));
+        const courseRows = courseIds.length
+          ? await serverSupabase.from('courses').select('id,catalog_data').in('id', courseIds)
+          : { data: [] };
+        const enrolled = Array.isArray(normCaller?.enrolledCourseIds) ? normCaller.enrolledCourseIds.map(String) : [];
+        const allowedCourseIds = new Set(
+          (courseRows.data || [])
+            .filter((row) => {
+              const cd = row.catalog_data || {};
+              const hasAgora = (cd.lessons || []).some((l) =>
+                (l?.videos || []).some((v) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://'))
+              );
+              const isEligible = cd.deliveryMode === 'live' || hasAgora;
+              const isFreeOrEnrolled = enrolled.includes(String(row.id)) || Number(cd.price || 0) === 0;
+              return isEligible && isFreeOrEnrolled;
+            })
+            .map((row) => String(row.id))
+        );
+        filtered = filtered.filter((s) => allowedCourseIds.has(String(s.courseId || '')));
       }
       const sessions = filtered.map((s) => sanitizeLiveSessionForCaller(s, user.id, normCaller?.id, staff.isStaff));
       return muxJson({ success: true, sessions });
@@ -2170,7 +2209,11 @@ export const onRequest = async (context) => {
         if (!['scheduled', 'live', 'ended'].includes(status)) return muxJson({ success: false, error: 'حالة غير صالحة.' }, 400);
         if (status === 'live') {
           const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
-          if (!courseRes.data || courseRes.data.catalog_data?.deliveryMode !== 'live') {
+          const cd = courseRes.data?.catalog_data || {};
+          const hasAgoraVideo = (cd.lessons || []).some((l) =>
+            (l?.videos || []).some((v) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://'))
+          );
+          if (!courseRes.data || (cd.deliveryMode !== 'live' && !hasAgoraVideo)) {
             return muxJson({ success: false, error: 'لا يمكن بدء بث لحصة غير مرتبطة بكورس مباشر.' }, 403);
           }
         }
@@ -2185,12 +2228,14 @@ export const onRequest = async (context) => {
           try {
             const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', session.courseId).maybeSingle();
             const courseData = courseRes.data?.catalog_data || {};
+            const isFreeCourse = Number(courseData.price || 0) === 0;
             const studentsRes = await serverSupabase.from('platform_users')
               .select('id,auth_uid,role,status,enrolled_course_ids,profile_data')
               .eq('role', 'student');
             const recipientUserIds = Array.from(new Set((studentsRes.data || [])
               .filter((row) => row.status !== 'rejected')
               .filter((row) => {
+                if (isFreeCourse) return true;
                 const enrolled = Array.isArray(row.enrolled_course_ids)
                   ? row.enrolled_course_ids
                   : (Array.isArray(row.profile_data?.enrolledCourseIds) ? row.profile_data.enrolledCourseIds : []);

@@ -57,6 +57,7 @@ import { formatStudentDisplayName } from '../utils/nameUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { matchesUrlId } from '../utils/urlRouter';
 const CourseLessonManagerModal = lazy(() => import('./CourseLessonManagerModal').then((m) => ({ default: m.CourseLessonManagerModal })));
 import { TeacherAssistantsModal, getAssistantSpecialtyMeta } from './TeacherAssistantsModal';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
@@ -74,6 +75,16 @@ interface Props {
   onLogout: () => void;
   onRequireAuth?: () => void;
   lockedAssistantMode?: AssistantSpecialty;
+  requestedTeacherTab?: string | null;
+  requestedCourseId?: string | null;
+  requestedSubmissionId?: string | null;
+  requestedStudentId?: string | null;
+  onTeacherRouteChange?: (next: {
+    tab: string;
+    courseId?: string | null;
+    submissionId?: string | null;
+    studentId?: string | null;
+  }) => void;
 }
 
 const TEACHER_OWNER_NAME = 'أ/ سوزان كريم فهمي';
@@ -106,6 +117,11 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   onLogout,
   onRequireAuth,
   lockedAssistantMode,
+  requestedTeacherTab,
+  requestedCourseId,
+  requestedSubmissionId,
+  requestedStudentId,
+  onTeacherRouteChange,
 }) => {
   const [submissions, setSubmissions] = useState<StudentExamSubmission[]>(() => getSavedSubmissions());
 
@@ -118,7 +134,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     return () => window.removeEventListener('al_motafalsifa_submissions_updated', handleSubUpdate);
   }, []);
 
-  const [activeTab, setActiveTab] = useState<
+  type TeacherMainTab =
     | 'scientific_support'
     | 'courses'
     | 'live'
@@ -128,15 +144,49 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     | 'assistants'
     | 'access_codes'
     | 'coupons'
-    | 'vodafone_cash'
-  >(() => {
+    | 'vodafone_cash';
+
+  const resolveMainTabFromRoute = (routeTab?: string | null): TeacherMainTab => {
     if (lockedAssistantMode === 'essay_grading') return 'grading';
     if (lockedAssistantMode === 'content_management') return 'courses';
+    if (!routeTab) return 'scientific_support';
+    if (routeTab === 'courses' || routeTab.startsWith('courses/') || routeTab === 'quick_coupons') return 'courses';
+    if (routeTab === 'live') return 'live';
+    if (routeTab === 'students') return 'students';
+    if (routeTab === 'grading' || routeTab.startsWith('grading/')) return 'grading';
+    if (routeTab === 'parent_reports' || routeTab.startsWith('parent_reports/')) return 'parent_reports';
+    if (routeTab === 'assistants' || routeTab.startsWith('assistants/')) return 'assistants';
+    if (routeTab === 'access_codes') return 'access_codes';
+    if (routeTab === 'coupons') return 'coupons';
+    if (routeTab === 'vodafone_cash') return 'vodafone_cash';
     return 'scientific_support';
-  });
+  };
+
+  const [activeTab, setActiveTabState] = useState<TeacherMainTab>(() => resolveMainTabFromRoute(requestedTeacherTab));
 
   const [gradingSubView, setGradingSubView] = useState<'essay' | 'scores'>('essay');
   const [showCouponsModal, setShowCouponsModal] = useState(false);
+
+  const navigateTeacherRoute = (
+    tab: string,
+    params?: { courseId?: string | null; submissionId?: string | null; studentId?: string | null }
+  ) => {
+    const main = resolveMainTabFromRoute(tab);
+    setActiveTabState(main);
+    if (onTeacherRouteChange) {
+      onTeacherRouteChange({
+        tab,
+        courseId: params?.courseId || null,
+        submissionId: params?.submissionId || null,
+        studentId: params?.studentId || null,
+      });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const setActiveTab = (tab: TeacherMainTab) => {
+    navigateTeacherRoute(tab);
+  };
 
   const [isAssistantsModalOpen, setIsAssistantsModalOpen] = useState(false);
   const [selectedSubmission, setSelectedSubmission] = useState<StudentExamSubmission | null>(null);
@@ -204,6 +254,88 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       loadTeacherMediaInfra();
     }
   }, [activeTab]);
+
+  // Synchronize URL-driven dedicated teacher sub-pages (supports direct links, refresh & browser back/forward)
+  useEffect(() => {
+    if (lockedAssistantMode) return;
+    const rt = requestedTeacherTab || 'scientific_support';
+    setActiveTabState(resolveMainTabFromRoute(rt));
+
+    setShowCouponsModal(rt === 'quick_coupons');
+    setIsAssistantsModalOpen(rt === 'assistants/manage');
+
+    if (rt === 'courses/new') {
+      setEditingCourse(null);
+      setCourseTitle('');
+      setDeliveryMode('recorded');
+      setCourseYear('الصف الأول الثانوي');
+      setCourseDivision(teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب' ? teacherSpecialty : '');
+      setCoursePrice('');
+      setCourseDescription('');
+      setCourseCoverImage('');
+      setIsAddCourseModalOpen(true);
+      setManagingLessonsCourse(null);
+    } else if (rt === 'courses/edit' && requestedCourseId) {
+      const target = allCourses.find((c) => matchesUrlId(c.id, requestedCourseId));
+      if (target) {
+        setEditingCourse(target);
+        setCourseTitle(target.title || '');
+        setDeliveryMode(target.deliveryMode || 'recorded');
+        setCourseYear((target.schoolYear || 'الصف الأول الثانوي') as SchoolYearGrade);
+        setCourseDivision(target.division || '');
+        setCoursePrice(target.price ?? '');
+        setCourseDescription(target.description || '');
+        setCourseCoverImage(target.coverImage || '');
+        setIsAddCourseModalOpen(true);
+      }
+      setManagingLessonsCourse(null);
+    } else if (rt === 'courses/lessons' && requestedCourseId) {
+      const target = allCourses.find((c) => matchesUrlId(c.id, requestedCourseId));
+      if (target) {
+        setManagingLessonsCourse(target);
+      }
+      setIsAddCourseModalOpen(false);
+    } else {
+      setIsAddCourseModalOpen(false);
+      setManagingLessonsCourse(null);
+    }
+
+    if (rt === 'grading/detail' && requestedSubmissionId) {
+      const targetSub = submissions.find((s) => s.submissionId === requestedSubmissionId);
+      if (targetSub) {
+        setSelectedSubmission((prev) => {
+          if (prev?.submissionId === targetSub.submissionId) return prev;
+          const grades = Object.fromEntries(
+            Object.entries(targetSub.essayGrades || {}).map(([questionId, grade]) => [
+              questionId,
+              { ...grade },
+            ])
+          );
+          setDraftGrades(grades);
+          return targetSub;
+        });
+      }
+    } else {
+      setSelectedSubmission(null);
+    }
+
+    if (rt === 'parent_reports/detail' && requestedStudentId) {
+      const targetSt = allStudents.find((s) => matchesUrlId(s.id, requestedStudentId));
+      setReportModalStudent(targetSt || null);
+    } else {
+      setReportModalStudent(null);
+    }
+  }, [
+    lockedAssistantMode,
+    requestedTeacherTab,
+    requestedCourseId,
+    requestedSubmissionId,
+    requestedStudentId,
+    allCourses,
+    allStudents,
+    submissions,
+    teacherSpecialty,
+  ]);
 
   const handleTeacherSwitchMux = async (target: 1 | 2) => {
     setIsUpdatingMediaServer(true);
@@ -378,6 +510,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     setCourseDescription('');
     setCourseCoverImage('');
     setIsAddCourseModalOpen(true);
+    if (!lockedAssistantMode) {
+      navigateTeacherRoute('courses/new');
+    }
   };
 
   const handleOpenEditCourse = (course: Course) => {
@@ -390,6 +525,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     setCourseDescription(course.description || '');
     setCourseCoverImage(course.coverImage || '');
     setIsAddCourseModalOpen(true);
+    if (!lockedAssistantMode) {
+      navigateTeacherRoute('courses/edit', { courseId: course.id });
+    }
   };
 
   const handleSaveCourse = (e: React.FormEvent) => {
@@ -456,6 +594,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     }
 
     setIsAddCourseModalOpen(false);
+    if (!lockedAssistantMode) {
+      navigateTeacherRoute('courses');
+    }
   };
 
   const handleDeleteCourse = (courseId: string, title: string) => {
@@ -533,6 +674,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     );
     setDraftGrades(grades);
     setSelectedSubmission(submission);
+    if (!lockedAssistantMode) {
+      navigateTeacherRoute('grading/detail', { submissionId: submission.submissionId });
+    }
   };
 
   const handleGradeImageUpload = (questionId: string, event: React.ChangeEvent<HTMLInputElement>) => {
@@ -654,6 +798,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
     showToast(`تم اعتماد وتصحيح إجابات الطالب (${getStudentName(selectedSubmission)}) بنجاح!`);
     setSelectedSubmission(null);
+    if (!lockedAssistantMode) {
+      navigateTeacherRoute('grading');
+    }
   };
 
   const filteredQaItems = useMemo(() => {
@@ -738,7 +885,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
                 <button
                   type="button"
-                  onClick={() => setIsAssistantsModalOpen(true)}
+                  onClick={() => navigateTeacherRoute('assistants/manage')}
                   className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -943,6 +1090,16 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         </>
       )}
 
+      {/* Dedicated Sub-Page Mode Flag (Hides parent tab list so every sub-page renders standalone without floating overlays) */}
+      {!(
+        showCouponsModal ||
+        selectedSubmission ||
+        managingLessonsCourse ||
+        isAddCourseModalOpen ||
+        reportModalStudent ||
+        isAssistantsModalOpen
+      ) && (
+      <>
       {/* Section 1: متابعة الطلاب (الدعم العلمي) */}
       {activeTab === 'scientific_support' && !lockedAssistantMode && (
         <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-xs space-y-5">
@@ -1114,7 +1271,13 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <button
                 type="button"
-                onClick={() => setShowCouponsModal(true)}
+                onClick={() => {
+                  if (!lockedAssistantMode) {
+                    navigateTeacherRoute('quick_coupons');
+                  } else {
+                    setShowCouponsModal(true);
+                  }
+                }}
                 className="px-4 py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-black flex items-center gap-1.5 cursor-pointer"
               >
                 <Key className="w-4 h-4" />
@@ -1204,7 +1367,12 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
                 <div className="p-5 pt-0 space-y-2">
                   <button
-                    onClick={() => setManagingLessonsCourse(course)}
+                    onClick={() => {
+                      setManagingLessonsCourse(course);
+                      if (!lockedAssistantMode) {
+                        navigateTeacherRoute('courses/lessons', { courseId: course.id });
+                      }
+                    }}
                     className="w-full py-2.5 px-3 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#E31B23]/60"
                   >
                     <Layers className="w-4 h-4" />
@@ -1634,7 +1802,12 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
                       <button
                         type="button"
-                        onClick={() => setReportModalStudent(st)}
+                        onClick={() => {
+                          setReportModalStudent(st);
+                          if (!lockedAssistantMode) {
+                            navigateTeacherRoute('parent_reports/detail', { studentId: st.id });
+                          }
+                        }}
                         className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition-all"
                       >
                         معاينة وإرسال التقرير 📋
@@ -1674,7 +1847,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             </div>
             <button
               type="button"
-              onClick={() => setIsAssistantsModalOpen(true)}
+              onClick={() => navigateTeacherRoute('assistants/manage')}
               className="px-5 py-2.5 rounded-2xl bg-[#151515] hover:bg-[#0D0D0F] text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-sm"
             >
               <UserPlus className="w-4 h-4" />
@@ -1687,7 +1860,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <p className="text-sm font-black text-slate-700">لا يوجد معلمون أو معلمات مساعدون حتى الآن</p>
               <button
                 type="button"
-                onClick={() => setIsAssistantsModalOpen(true)}
+                onClick={() => navigateTeacherRoute('assistants/manage')}
                 className="px-5 py-2.5 rounded-xl bg-[#151515] hover:bg-[#0D0D0F] text-white text-xs font-black cursor-pointer"
               >
                 إضافة أول معلم / معلمة مساعدة الآن
@@ -1899,64 +2072,75 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Quick Coupons Modal */}
-      {showCouponsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-3xl bg-white p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <Key className="w-5 h-5 text-amber-500" />
-                <span>أكواد التفعيل والاشتراك السريعة للكورسات</span>
-              </h3>
-              <button
-                onClick={() => setShowCouponsModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {courses.map((c) => (
-                <div key={c.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
-                  <h4 className="text-sm font-black text-slate-900 truncate">{c.title}</h4>
-                  <div className="text-xs font-mono bg-white p-2 rounded-xl border border-dashed border-amber-400 text-center font-bold text-amber-700">
-                    {c.accessCode || `SOZAN_${c.id.slice(-4).toUpperCase()}`}
-                  </div>
-                  <button
-                    onClick={() => {
-                      const code = c.accessCode || `SOZAN_${c.id.slice(-4).toUpperCase()}`;
-                      navigator.clipboard.writeText(code);
-                      showToast(`تم نسخ كود الكورس (${code})!`);
-                    }}
-                    className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer"
-                  >
-                    نسخ الكود 📋
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      </>
       )}
 
-      {/* Modal: Essay Grading */}
-      {selectedSubmission && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white p-6 sm:p-8 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="font-black text-lg text-slate-900">
-                  تصحيح إجابات: {getStudentName(selectedSubmission)}
-                </h2>
-                <p className="text-xs text-slate-500">{selectedSubmission.examTitle}</p>
+      {/* Dedicated Full-Page View: Quick Coupons (/teacher/quick-coupons) */}
+      {showCouponsModal && (
+        <section className="w-full rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 space-y-5 shadow-xs animate-fadeIn">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+              <Key className="w-5 h-5 text-amber-500" />
+              <span>أكواد التفعيل والاشتراك السريعة للكورسات</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setShowCouponsModal(false);
+                if (!lockedAssistantMode) navigateTeacherRoute('courses');
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center gap-1.5 text-xs font-black text-slate-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>العودة للكورسات</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {courses.map((c) => (
+              <div key={c.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
+                <h4 className="text-sm font-black text-slate-900 truncate">{c.title}</h4>
+                <div className="text-xs font-mono bg-white p-2 rounded-xl border border-dashed border-amber-400 text-center font-bold text-amber-700">
+                  {c.accessCode || `SOZAN_${c.id.slice(-4).toUpperCase()}`}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = c.accessCode || `SOZAN_${c.id.slice(-4).toUpperCase()}`;
+                    navigator.clipboard.writeText(code);
+                    showToast(`تم نسخ كود الكورس (${code})!`);
+                  }}
+                  className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer"
+                >
+                  نسخ الكود 📋
+                </button>
               </div>
-              <button
-                onClick={() => setSelectedSubmission(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Dedicated Full-Page View: Essay Grading (/teacher/grading/:submissionId) */}
+      {selectedSubmission && (
+        <section className="w-full max-w-4xl mx-auto rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 space-y-5 shadow-xs animate-fadeIn">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="font-black text-lg text-slate-900">
+                تصحيح إجابات: {getStudentName(selectedSubmission)}
+              </h2>
+              <p className="text-xs text-slate-500">{selectedSubmission.examTitle}</p>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSubmission(null);
+                if (!lockedAssistantMode) navigateTeacherRoute('grading');
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center gap-1.5 text-xs font-black text-slate-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>العودة للتصحيح</span>
+            </button>
+          </div>
 
             {Array.from(
               new Set([
@@ -2085,18 +2269,21 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <Save className="w-4 h-4" />
               <span>حفظ واعتماد التصحيح النهائي</span>
             </button>
-          </div>
-        </div>
+        </section>
       )}
 
-      {/* Course Lesson & Content Manager Modal */}
+      {/* Dedicated Full-Page View: Course Lesson & Content Manager (/teacher/courses/:courseId/lessons) */}
       {managingLessonsCourse && (
-        <Suspense fallback={<div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center text-white text-sm font-bold">جاري تحميل إدارة الدروس...</div>}>
+        <Suspense fallback={<div className="w-full py-20 rounded-3xl bg-white border border-slate-200 flex items-center justify-center text-slate-700 text-sm font-bold">جاري تحميل إدارة الدروس...</div>}>
           <CourseLessonManagerModal
+            standalonePage={true}
             isOpen={Boolean(managingLessonsCourse)}
             course={managingLessonsCourse}
             currentUser={currentTeacher}
-            onClose={() => setManagingLessonsCourse(null)}
+            onClose={() => {
+              setManagingLessonsCourse(null);
+              if (!lockedAssistantMode) navigateTeacherRoute('courses');
+            }}
             onSaveCourse={(updatedCourse) => {
               const exists = allCourses.some((c) => c.id === updatedCourse.id);
               const updated = exists
@@ -2111,31 +2298,35 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         </Suspense>
       )}
 
-      {/* Add / Edit Course Modal */}
+      {/* Dedicated Full-Page View: Add / Edit Course (/teacher/courses/new | /teacher/courses/:id/edit) */}
       {isAddCourseModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-xl shadow-2xl p-6 sm:p-8 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black">
-                  <BookOpen className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-black text-slate-900 text-base">
-                    {editingCourse ? 'تعديل بيانات الكورس' : 'إنشاء كورس تعليمي جديد'}
-                  </h3>
-                  <span className="text-[10px] text-slate-400">
-                    {TEACHER_OWNER_NAME} • {teacherSubject}
-                  </span>
-                </div>
+        <section className="w-full max-w-3xl mx-auto bg-white border border-slate-200 rounded-[32px] shadow-xs p-6 sm:p-8 space-y-5 animate-fadeIn">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black">
+                <BookOpen className="w-5 h-5" />
               </div>
-              <button
-                onClick={() => setIsAddCourseModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div>
+                <h3 className="font-black text-slate-900 text-base sm:text-lg">
+                  {editingCourse ? 'تعديل بيانات الكورس' : 'إنشاء كورس تعليمي جديد'}
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  {TEACHER_OWNER_NAME} • {teacherSubject}
+                </span>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsAddCourseModalOpen(false);
+                if (!lockedAssistantMode) navigateTeacherRoute('courses');
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>العودة للكورسات</span>
+            </button>
+          </div>
 
             <form onSubmit={handleSaveCourse} className="space-y-4 text-xs font-bold text-slate-700">
               <div>
@@ -2264,7 +2455,10 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsAddCourseModalOpen(false)}
+                  onClick={() => {
+                    setIsAddCourseModalOpen(false);
+                    if (!lockedAssistantMode) navigateTeacherRoute('courses');
+                  }}
                   className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
                 >
                   إلغاء
@@ -2277,29 +2471,36 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </section>
       )}
 
-      {/* Parent WhatsApp Report Modal */}
+      {/* Dedicated Full-Page View: Parent WhatsApp Report (/teacher/parent-reports/:studentId) */}
       {reportModalStudent && (
         <ParentWhatsappReportModal
+          standalonePage={true}
           isOpen={Boolean(reportModalStudent)}
           student={reportModalStudent}
           courses={courses}
           submissions={submissions}
-          onClose={() => setReportModalStudent(null)}
+          onClose={() => {
+            setReportModalStudent(null);
+            if (!lockedAssistantMode) navigateTeacherRoute('parent_reports');
+          }}
         />
       )}
 
-      {/* Teaching Assistants Management Modal */}
+      {/* Dedicated Full-Page View: Teaching Assistants Management (/teacher/assistants/manage) */}
       {isAssistantsModalOpen && (
         <TeacherAssistantsModal
+          standalonePage={true}
           isOpen={isAssistantsModalOpen}
           teacher={currentTeacher}
           allUsers={allStudents}
           onUpdateUsers={(updated) => onUpdateStudents?.(updated)}
-          onClose={() => setIsAssistantsModalOpen(false)}
+          onClose={() => {
+            setIsAssistantsModalOpen(false);
+            if (!lockedAssistantMode) navigateTeacherRoute('assistants');
+          }}
         />
       )}
       <ConfirmDialog

@@ -8,8 +8,10 @@ export interface ParsedAppRoute {
   fileId?: string;
   examId?: string;
   submissionId?: string;
+  studentId?: string;
   teacherId?: string;
   adminTab?: string;
+  teacherTab?: string;
   tab?: string;
   sessionId?: string;
   reviewOnly?: boolean;
@@ -271,19 +273,65 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   if (lowerFirst === 'teacher') {
     const sub = (second || '').toLowerCase();
     if (!sub || sub === 'dashboard') {
-      return { view: 'teacher_dashboard', isAuthRequiredRoute: true };
+      return { view: 'teacher_dashboard', teacherTab: 'scientific_support', isAuthRequiredRoute: true };
+    }
+    if (sub === 'support') {
+      return { view: 'teacher_dashboard', teacherTab: 'scientific_support', isAuthRequiredRoute: true };
+    }
+    if (sub === 'courses') {
+      if (!third) {
+        return { view: 'teacher_dashboard', teacherTab: 'courses', isAuthRequiredRoute: true };
+      }
+      if (third.toLowerCase() === 'new') {
+        return { view: 'teacher_dashboard', teacherTab: 'courses/new', isAuthRequiredRoute: true };
+      }
+      const action = (fourth || '').toLowerCase();
+      if (action === 'lessons') {
+        return { view: 'teacher_dashboard', teacherTab: 'courses/lessons', courseId: third, isAuthRequiredRoute: true };
+      }
+      return { view: 'teacher_dashboard', teacherTab: 'courses/edit', courseId: third, isAuthRequiredRoute: true };
     }
     if (sub === 'add-course') {
-      return { view: 'teacher_add_course', isAuthRequiredRoute: true };
+      return { view: 'teacher_dashboard', teacherTab: 'courses/new', isAuthRequiredRoute: true };
+    }
+    if (sub === 'live') {
+      return { view: 'teacher_dashboard', teacherTab: 'live', isAuthRequiredRoute: true };
     }
     if (sub === 'students') {
-      return { view: 'teacher_students', isAuthRequiredRoute: true };
+      return { view: 'teacher_dashboard', teacherTab: 'students', isAuthRequiredRoute: true };
     }
     if (sub === 'progress') {
-      return { view: 'teacher_progress', isAuthRequiredRoute: true };
+      return { view: 'teacher_dashboard', teacherTab: 'students', isAuthRequiredRoute: true };
     }
     if (sub === 'grading') {
-      return { view: 'teacher_grading', isAuthRequiredRoute: true };
+      if (third) {
+        return { view: 'teacher_dashboard', teacherTab: 'grading/detail', submissionId: third, isAuthRequiredRoute: true };
+      }
+      return { view: 'teacher_dashboard', teacherTab: 'grading', isAuthRequiredRoute: true };
+    }
+    if (sub === 'parent-reports') {
+      if (third) {
+        return { view: 'teacher_dashboard', teacherTab: 'parent_reports/detail', studentId: third, isAuthRequiredRoute: true };
+      }
+      return { view: 'teacher_dashboard', teacherTab: 'parent_reports', isAuthRequiredRoute: true };
+    }
+    if (sub === 'assistants') {
+      if ((third || '').toLowerCase() === 'manage') {
+        return { view: 'teacher_dashboard', teacherTab: 'assistants/manage', isAuthRequiredRoute: true };
+      }
+      return { view: 'teacher_dashboard', teacherTab: 'assistants', isAuthRequiredRoute: true };
+    }
+    if (sub === 'access-codes') {
+      return { view: 'teacher_dashboard', teacherTab: 'access_codes', isAuthRequiredRoute: true };
+    }
+    if (sub === 'coupons') {
+      return { view: 'teacher_dashboard', teacherTab: 'coupons', isAuthRequiredRoute: true };
+    }
+    if (sub === 'quick-coupons') {
+      return { view: 'teacher_dashboard', teacherTab: 'quick_coupons', isAuthRequiredRoute: true };
+    }
+    if (sub === 'wallet' || sub === 'vodafone-cash') {
+      return { view: 'teacher_dashboard', teacherTab: 'vodafone_cash', isAuthRequiredRoute: true };
     }
     return { view: 'teacher_profile', teacherId: second };
   }
@@ -372,14 +420,16 @@ export function buildPathFromState(params: {
   courseId?: string | null;
   examId?: string | null;
   submissionId?: string | null;
+  studentId?: string | null;
   sessionId?: string | null;
   reviewOnly?: boolean;
   media?: CourseMediaRouteParams | null;
   teacherId?: string | null;
   adminTab?: string | null;
+  teacherTab?: string | null;
   tab?: string | null;
 }): string {
-  const { view, courseId, examId, submissionId, sessionId, reviewOnly, media, teacherId, adminTab, tab } = params;
+  const { view, courseId, examId, submissionId, studentId, sessionId, reviewOnly, media, teacherId, adminTab, teacherTab, tab } = params;
 
   switch (view) {
     case 'home':
@@ -465,14 +515,52 @@ export function buildPathFromState(params: {
       const cleanCourse = toCleanUrlId(courseId);
       return cleanCourse ? `/admin/courses/${encodeURIComponent(cleanCourse)}/discount` : '/admin/courses';
     }
-    case 'teacher_dashboard':
-      return '/teacher/dashboard';
+    case 'teacher_dashboard': {
+      switch (teacherTab) {
+        case 'scientific_support':
+          return '/teacher/support';
+        case 'courses':
+          return '/teacher/courses';
+        case 'courses/new':
+          return '/teacher/courses/new';
+        case 'courses/edit':
+          return courseId ? `/teacher/courses/${encodeURIComponent(toCleanUrlId(courseId) || courseId)}/edit` : '/teacher/courses';
+        case 'courses/lessons':
+          return courseId ? `/teacher/courses/${encodeURIComponent(toCleanUrlId(courseId) || courseId)}/lessons` : '/teacher/courses';
+        case 'live':
+          return '/teacher/live';
+        case 'students':
+          return '/teacher/students';
+        case 'grading':
+          return '/teacher/grading';
+        case 'grading/detail':
+          return submissionId ? `/teacher/grading/${encodeURIComponent(submissionId)}` : '/teacher/grading';
+        case 'parent_reports':
+          return '/teacher/parent-reports';
+        case 'parent_reports/detail':
+          return studentId ? `/teacher/parent-reports/${encodeURIComponent(studentId)}` : '/teacher/parent-reports';
+        case 'assistants':
+          return '/teacher/assistants';
+        case 'assistants/manage':
+          return '/teacher/assistants/manage';
+        case 'access_codes':
+          return '/teacher/access-codes';
+        case 'coupons':
+          return '/teacher/coupons';
+        case 'quick_coupons':
+          return '/teacher/quick-coupons';
+        case 'vodafone_cash':
+          return '/teacher/wallet';
+        default:
+          return '/teacher/support';
+      }
+    }
     case 'teacher_add_course':
-      return '/teacher/add-course';
+      return '/teacher/courses/new';
     case 'teacher_students':
       return '/teacher/students';
     case 'teacher_progress':
-      return '/teacher/progress';
+      return '/teacher/students';
     case 'teacher_grading':
       return '/teacher/grading';
     case 'teacher_profile': {

@@ -1240,374 +1240,6 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     );
   };
 
-  const joinAgoraChannel = async (options?: { asHost?: boolean; audioOnly?: boolean; screenOnly?: boolean }) => {
-    const channel = (rawAgoraChannel || `course_${(video as any)?.courseId || 'main'}_live`).trim();
-    const asHost = Boolean(options?.asHost && isStaffViewer);
-
-    const AgoraRTC = await loadAgoraRTC();
-    // Suppress internal Agora SDK noise; handle failures cleanly in UI
-    AgoraRTC.setLogLevel(4);
-
-    // Synchronously clean previous local tracks so new getUserMedia/getDisplayMedia preserves click user gesture
-    stopAndCloseLocalTracks();
-    const prevClient = agoraClientRef.current;
-    agoraClientRef.current = null;
-    if (agoraVideoStageRef.current) {
-      agoraVideoStageRef.current.innerHTML = '';
-    }
-
-    setAgoraError(null);
-    setAgoraPermissionIssue(null);
-    setAgoraStatus('connecting');
-    setLoading(false);
-
-    // Acquire host tracks IMMEDIATELY inside the user click gesture BEFORE any fetch/await token exchange
-    let hostAudioTrack: any = null;
-    let hostVideoTrack: any = null;
-    let hostScreenTrack: any = null;
-    let detectedPermissionDenial = false;
-    let detectedNoDevice = false;
-
-    if (asHost) {
-      if (options?.screenOnly) {
-        try {
-          const screenResult = await AgoraRTC.createScreenVideoTrack({ encoderConfig: '1080p_1' }, 'auto');
-          if (Array.isArray(screenResult)) {
-            hostScreenTrack = screenResult[0];
-            hostAudioTrack = screenResult[1] || null;
-          } else {
-            hostScreenTrack = screenResult;
-          }
-        } catch (screenErr: any) {
-          if (isAgoraPermissionError(screenErr)) detectedPermissionDenial = true;
-        }
-        if (!hostAudioTrack) {
-          try {
-            hostAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
-          } catch (micErr: any) {
-            if (isAgoraPermissionError(micErr)) detectedPermissionDenial = true;
-          }
-        }
-      } else if (options?.audioOnly) {
-        try {
-          hostAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
-        } catch (micErr: any) {
-          if (isAgoraPermissionError(micErr)) detectedPermissionDenial = true;
-          else detectedNoDevice = true;
-        }
-      } else {
-        try {
-          const [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
-            undefined,
-            { encoderConfig: '720p_2' }
-          );
-          hostAudioTrack = micTrack;
-          hostVideoTrack = camTrack;
-        } catch {
-          // Try individually in case only mic OR only camera is connected/allowed
-          try {
-            hostAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
-          } catch (micErr: any) {
-            if (isAgoraPermissionError(micErr)) detectedPermissionDenial = true;
-            else detectedNoDevice = true;
-          }
-          try {
-            hostVideoTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '720p_2' });
-          } catch (camErr: any) {
-            if (isAgoraPermissionError(camErr)) detectedPermissionDenial = true;
-            else detectedNoDevice = true;
-          }
-        }
-      }
-    }
-
-    try {
-      if (prevClient) {
-        try { await prevClient.leave(); } catch {}
-      }
-
-      const headers = await getClientAuthHeaders();
-      const courseId = String((video as any)?.courseId || '').trim();
-      const agoraTokenTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
-      let res: Response;
-      try {
-        res = await fetch(
-          `/api/live/agora/token?channel=${encodeURIComponent(channel)}&courseId=${encodeURIComponent(courseId)}`,
-          { headers, ...(agoraTokenTimeout.signal ? { signal: agoraTokenTimeout.signal } : {}) }
-        );
-      } finally {
-        agoraTokenTimeout.clear();
-      }
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && data?.forceLogout) {
-        if (hostAudioTrack) { try { hostAudioTrack.stop(); hostAudioTrack.close(); } catch {} }
-        if (hostVideoTrack) { try { hostVideoTrack.stop(); hostVideoTrack.close(); } catch {} }
-        if (hostScreenTrack) { try { hostScreenTrack.stop(); hostScreenTrack.close(); } catch {} }
-        setAgoraStatus('error');
-        setError(data?.error || 'تم تسجيل الدخول من جهاز آخر');
-        return;
-      }
-      if (res.status === 403) {
-        if (hostAudioTrack) { try { hostAudioTrack.stop(); hostAudioTrack.close(); } catch {} }
-        if (hostVideoTrack) { try { hostVideoTrack.stop(); hostVideoTrack.close(); } catch {} }
-        if (hostScreenTrack) { try { hostScreenTrack.stop(); hostScreenTrack.close(); } catch {} }
-        setAgoraStatus('error');
-        setAuthBlockedMessage(data?.error || 'هذا البث المباشر متاح للمشتركين في الكورس فقط.');
-        return;
-      }
-      if (!res.ok || !data?.success || !data?.appId) {
-        throw new Error(data?.error || 'بيانات Agora غير مفعلة على الخادم بعد.');
-      }
-
-      const client = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
-      agoraClientRef.current = client;
-
-      await client.setClientRole(asHost ? 'host' : 'audience');
-
-      const playRemoteUserMedia = async (remoteUser: any, mediaType: 'video' | 'audio') => {
-        await client.subscribe(remoteUser, mediaType);
-        if (mediaType === 'video' && remoteUser.videoTrack && agoraVideoStageRef.current) {
-          agoraVideoStageRef.current.innerHTML = '';
-          remoteUser.videoTrack.play(agoraVideoStageRef.current);
-          setAgoraHasVideo(true);
-          setAgoraStatus('live');
-          setIsPlaying(true);
-        }
-        if (mediaType === 'audio' && remoteUser.audioTrack) {
-          remoteUser.audioTrack.play();
-          setAgoraStatus('live');
-        }
-      };
-
-      client.on('user-published', async (remoteUser: any, mediaType: 'video' | 'audio') => {
-        try {
-          await playRemoteUserMedia(remoteUser, mediaType);
-        } catch (err) {
-          console.warn('[Agora subscribe warning]', err);
-        }
-      });
-
-      client.on('user-unpublished', (_remoteUser: any, mediaType: 'video' | 'audio') => {
-        if (mediaType === 'video') {
-          setAgoraHasVideo(false);
-          if (!asHost) setAgoraStatus('waiting');
-        }
-      });
-
-      client.on('user-joined', () => {
-        setAgoraRemoteUsersCount(client.remoteUsers?.length || 0);
-      });
-      client.on('user-left', () => {
-        const remaining = client.remoteUsers?.length || 0;
-        setAgoraRemoteUsersCount(remaining);
-        if (!asHost && remaining === 0) {
-          setAgoraHasVideo(false);
-          setAgoraStatus('waiting');
-        }
-      });
-
-      await client.join(data.appId, data.channel, data.token || null, data.uid || null);
-
-      if (asHost) {
-        const publishedTracks: any[] = [];
-        if (hostAudioTrack) {
-          agoraLocalTracksRef.current.audio = hostAudioTrack;
-          publishedTracks.push(hostAudioTrack);
-          setAgoraMicEnabled(true);
-        } else {
-          setAgoraMicEnabled(false);
-        }
-
-        if (hostScreenTrack) {
-          agoraLocalTracksRef.current.screen = hostScreenTrack;
-          publishedTracks.push(hostScreenTrack);
-          setAgoraScreenSharing(true);
-          setAgoraCamEnabled(false);
-          setAgoraHasVideo(true);
-          if (agoraVideoStageRef.current) {
-            agoraVideoStageRef.current.innerHTML = '';
-            hostScreenTrack.play(agoraVideoStageRef.current);
-          }
-          hostScreenTrack.on('track-ended', () => {
-            toggleAgoraHostScreenShare().catch(() => {});
-          });
-        } else if (hostVideoTrack) {
-          agoraLocalTracksRef.current.video = hostVideoTrack;
-          publishedTracks.push(hostVideoTrack);
-          setAgoraCamEnabled(true);
-          setAgoraScreenSharing(false);
-          if (agoraVideoStageRef.current) {
-            agoraVideoStageRef.current.innerHTML = '';
-            hostVideoTrack.play(agoraVideoStageRef.current);
-            setAgoraHasVideo(true);
-          }
-        } else {
-          setAgoraCamEnabled(false);
-          setAgoraScreenSharing(false);
-          setAgoraHasVideo(false);
-        }
-
-        if (publishedTracks.length > 0) {
-          await client.publish(publishedTracks);
-          setAgoraPermissionIssue(null);
-        } else {
-          // Stay connected in the Agora room so host can launch outside iframe, retry mic/cam, or share screen
-          setAgoraPermissionIssue(
-            detectedPermissionDenial
-              ? isEmbeddedFrame
-                ? 'iframe_blocked'
-                : 'browser_denied'
-              : detectedNoDevice
-              ? 'no_device'
-              : 'browser_denied'
-          );
-        }
-        setAgoraStatus('live');
-        setIsPlaying(true);
-      } else {
-        // Subscribe to any publisher already in room
-        const remotes = client.remoteUsers || [];
-        setAgoraRemoteUsersCount(remotes.length);
-        let foundActiveStream = false;
-        for (const r of remotes) {
-          if (r.hasVideo) {
-            await playRemoteUserMedia(r, 'video');
-            foundActiveStream = true;
-          }
-          if (r.hasAudio) {
-            await playRemoteUserMedia(r, 'audio');
-            foundActiveStream = true;
-          }
-        }
-        setAgoraStatus(foundActiveStream ? 'live' : 'waiting');
-      }
-    } catch (err: any) {
-      if (hostAudioTrack) { try { hostAudioTrack.stop(); hostAudioTrack.close(); } catch {} }
-      if (hostVideoTrack) { try { hostVideoTrack.stop(); hostVideoTrack.close(); } catch {} }
-      if (hostScreenTrack) { try { hostScreenTrack.stop(); hostScreenTrack.close(); } catch {} }
-      await leaveAgoraLive();
-      setAgoraStatus('error');
-      setAgoraError(err?.message || 'تعذر الاتصال بخادم البث المباشر Agora.');
-    }
-  };
-
-  const toggleAgoraHostMic = async () => {
-    const client = agoraClientRef.current;
-    const track = agoraLocalTracksRef.current.audio;
-    if (!track) {
-      if (!client) return;
-      try {
-        const AgoraRTC = await loadAgoraRTC();
-        const newMic = await AgoraRTC.createMicrophoneAudioTrack();
-        agoraLocalTracksRef.current.audio = newMic;
-        await client.publish([newMic]);
-        setAgoraMicEnabled(true);
-        setAgoraPermissionIssue(null);
-      } catch (err: any) {
-        if (isAgoraPermissionError(err)) {
-          setAgoraPermissionIssue(isEmbeddedFrame ? 'iframe_blocked' : 'browser_denied');
-        }
-        showToastFeedback(
-          isEmbeddedFrame
-            ? 'المتصفح يمنع المايك داخل إطار المعاينة — افتح البث في نافذة مستقلة.'
-            : 'تعذر تشغيل الميكروفون: تأكد من السماح بصلاحية المايك في المتصفح.'
-        );
-      }
-      return;
-    }
-    const next = !agoraMicEnabled;
-    await track.setEnabled(next);
-    setAgoraMicEnabled(next);
-  };
-
-  const toggleAgoraHostCam = async () => {
-    const client = agoraClientRef.current;
-    const track = agoraLocalTracksRef.current.video;
-    if (!track) {
-      if (!client) return;
-      try {
-        const AgoraRTC = await loadAgoraRTC();
-        const newCam = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '720p_2' });
-        agoraLocalTracksRef.current.video = newCam;
-        await client.publish([newCam]);
-        setAgoraCamEnabled(true);
-        setAgoraPermissionIssue(null);
-        if (agoraVideoStageRef.current && !agoraScreenSharing) {
-          agoraVideoStageRef.current.innerHTML = '';
-          newCam.play(agoraVideoStageRef.current);
-          setAgoraHasVideo(true);
-        }
-      } catch (err: any) {
-        if (isAgoraPermissionError(err)) {
-          setAgoraPermissionIssue(isEmbeddedFrame ? 'iframe_blocked' : 'browser_denied');
-        }
-        showToastFeedback(
-          isEmbeddedFrame
-            ? 'المتصفح يمنع الكاميرا داخل إطار المعاينة — افتح البث في نافذة مستقلة.'
-            : 'تعذر تشغيل الكاميرا: تأكد من السماح بصلاحية الكاميرا في المتصفح.'
-        );
-      }
-      return;
-    }
-    const next = !agoraCamEnabled;
-    await track.setEnabled(next);
-    setAgoraCamEnabled(next);
-    setAgoraHasVideo(next || agoraScreenSharing);
-  };
-
-  const toggleAgoraHostScreenShare = async () => {
-    const client = agoraClientRef.current;
-    if (!client || !isStaffViewer) return;
-    try {
-      if (agoraScreenSharing && agoraLocalTracksRef.current.screen) {
-        await client.unpublish(agoraLocalTracksRef.current.screen);
-        agoraLocalTracksRef.current.screen.stop();
-        agoraLocalTracksRef.current.screen.close();
-        agoraLocalTracksRef.current.screen = undefined;
-        setAgoraScreenSharing(false);
-        if (agoraLocalTracksRef.current.video && agoraCamEnabled) {
-          await client.publish(agoraLocalTracksRef.current.video);
-          if (agoraVideoStageRef.current) {
-            agoraVideoStageRef.current.innerHTML = '';
-            agoraLocalTracksRef.current.video.play(agoraVideoStageRef.current);
-          }
-          setAgoraHasVideo(true);
-        } else {
-          setAgoraHasVideo(false);
-        }
-        return;
-      }
-
-      const AgoraRTC = await loadAgoraRTC();
-      const screenResult = await AgoraRTC.createScreenVideoTrack({ encoderConfig: '1080p_1' }, 'disable');
-      const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
-      if (agoraLocalTracksRef.current.video) {
-        try { await client.unpublish(agoraLocalTracksRef.current.video); } catch {}
-      }
-      agoraLocalTracksRef.current.screen = screenTrack;
-      await client.publish(screenTrack);
-      setAgoraScreenSharing(true);
-      setAgoraHasVideo(true);
-      setAgoraPermissionIssue(null);
-      if (agoraVideoStageRef.current) {
-        agoraVideoStageRef.current.innerHTML = '';
-        screenTrack.play(agoraVideoStageRef.current);
-      }
-      screenTrack.on('track-ended', () => {
-        toggleAgoraHostScreenShare().catch(() => {});
-      });
-    } catch (err: any) {
-      if (isAgoraPermissionError(err) && isEmbeddedFrame) {
-        setAgoraPermissionIssue('iframe_blocked');
-      }
-      showToastFeedback(
-        isEmbeddedFrame && isAgoraPermissionError(err)
-          ? 'مشاركة الشاشة محجوبة داخل الإطار المدمج — استخدم زر الفتح في نافذة مستقلة.'
-          : err?.message || 'تم إلغاء مشاركة الشاشة.'
-      );
-    }
-  };
-
   const isAgoraSource = Boolean(
     video?.sourceType === 'agora' ||
       String((video as any)?.originalUrl || video?.url || '').startsWith('agora://')
@@ -1619,18 +1251,45 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       !video?.isLive
   );
 
+  const openDedicatedLiveStudio = () => {
+    const courseId = String((video as any)?.courseId || '').trim();
+    const targetSessionId = String(
+      (video as any)?.liveSessionId ||
+        (courseId && video?.id ? `live_${courseId}_${video.id}` : '') ||
+        rawAgoraChannel ||
+        `course_${courseId || 'main'}_live`
+    ).trim();
+    const studioPath = `/live/${encodeURIComponent(targetSessionId)}`;
+    const livePayload = {
+      id: targetSessionId,
+      courseId,
+      courseTitle: '',
+      lessonVideoId: video?.id || '',
+      title: video?.title || 'البث المباشر التفاعلي',
+      description: (video as any)?.description || '',
+      teacherId: 'teacher',
+      teacherName: 'المعلمة',
+      scheduledAt: video?.liveScheduledAt || new Date().toISOString(),
+      durationMinutes: 60,
+      agoraChannel: rawAgoraChannel || targetSessionId,
+      status: video?.isLive ? 'live' : 'scheduled',
+    };
+    try {
+      window.history.pushState({ liveSession: livePayload }, '', studioPath);
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { liveSession: livePayload } }));
+    } catch {
+      window.location.assign(studioPath);
+    }
+  };
+
   useEffect(() => {
     if (!isAgoraLive) return;
     setLoading(false);
-    if (!isStaffViewer && rawAgoraChannel && !isWaitingForScheduledLive) {
-      joinAgoraChannel({ asHost: false }).catch(() => {});
-    } else {
-      setAgoraStatus('idle');
-    }
+    setAgoraStatus('idle');
     return () => {
       leaveAgoraLive();
     };
-  }, [isAgoraLive, rawAgoraChannel, isStaffViewer, isWaitingForScheduledLive]);
+  }, [isAgoraLive]);
 
   // Completely silent same-origin background stream fallback (Zero UI notifications or buttons)
   const activateSilentStreamFallback = () => {
@@ -4058,240 +3717,64 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       {/* 0. AGORA INTERACTIVE LIVE STREAMING ROOM (Host: Teacher | Audience: Student) */}
       {/* ========================================================================= */}
       {playerMode === 'agora' ? (
-        <div dir="rtl" className="relative w-full h-full aspect-video bg-slate-950 flex flex-col justify-between overflow-hidden">
-          <div ref={agoraVideoStageRef} className="absolute inset-0 w-full h-full bg-slate-950" />
-
-          {/* Top Bar */}
-          <div className="relative z-20 flex items-center justify-between gap-2 p-3 sm:p-4 bg-gradient-to-b from-black/80 to-transparent">
-            <div className="flex items-center gap-2 flex-wrap" />
-
-            <button
-              type="button"
-              onClick={toggleFullscreenLandscape}
-              className="p-2 rounded-xl bg-black/60 hover:bg-black/80 text-white border border-white/15 cursor-pointer"
-              title="ملء الشاشة"
-            >
-              {isMobileLandscapeMode ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
-            </button>
+        <div dir="rtl" className="relative w-full h-full aspect-video bg-gradient-to-br from-[#0D0D0F] via-[#151515] to-[#0D0D0F] flex flex-col items-center justify-center p-6 sm:p-10 text-center space-y-5 overflow-hidden border border-[#27272A]">
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/15 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23] shadow-lg shadow-[#E31B23]/15">
+            <Radio className="w-8 h-8 animate-pulse" />
           </div>
 
-          {/* Center State Prompt when video track isn't active */}
-          {!agoraHasVideo && (
-            <div className="relative z-20 flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
-              {agoraStatus === 'connecting' ? (
-                <>
-                  <Loader2 className="w-10 h-10 text-[#E31B23] animate-spin" />
-                  <p className="text-sm font-black text-white">جاري تجهيز غرفة البث المباشر عبر Agora...</p>
-                </>
-              ) : agoraError ? (
-                isStaffViewer ? (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer border border-white/15"
-                    >
-                      <MonitorUp className="w-4 h-4" />
-                      <span>بث بمشاركة الشاشة</span>
-                    </button>
-                  </div>
-                ) : null
-              ) : isStaffViewer ? (
-                agoraStatus === 'live' ? (
-                  agoraPermissionIssue ? (
-                    <div className="max-w-md w-full bg-slate-900/90 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xl">
-                      <div className="flex items-center justify-center gap-2 text-amber-300 font-black text-xs sm:text-sm">
-                        <ShieldAlert className="w-5 h-5 shrink-0" />
-                        <span>
-                          {agoraPermissionIssue === 'iframe_blocked'
-                            ? 'تم الاتصال بغرفة البث، لكن إطار المعاينة يمنع الكاميرا والمايك'
-                            : agoraPermissionIssue === 'no_device'
-                            ? 'تم الاتصال بغرفة البث — لم يتم العثور على كاميرا أو ميكروفون متصل'
-                            : 'تم الاتصال بغرفة البث، لكن إذن الكاميرا أو الميكروفون مرفوض في المتصفح'}
-                        </span>
-                      </div>
-                      <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
-                        {agoraPermissionIssue === 'iframe_blocked'
-                          ? 'المتصفح يحظر تشغيل الكاميرا والمايك داخل نافذة المعاينة المدمجة. افتح البث في تبويب مستقل بالضغط على الزر التالي لتعمل الكاميرا والمايك فوراً:'
-                          : agoraPermissionIssue === 'no_device'
-                          ? 'يمكنك توصيل المايك/الكاميرا وإعادة المحاولة، أو استخدام مشاركة الشاشة للشرح الآن.'
-                          : 'اضغط على أيقونة القفل بجانب عنوان الموقع واختر السماح للكاميرا والميكروفون، أو افتح البث في نافذة جديدة.'}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                        {isEmbeddedFrame && typeof window !== 'undefined' && (
-                          <a
-                            href={window.location.href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-[#E31B23]/30"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>فتح البث في نافذة مستقلة</span>
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={toggleAgoraHostScreenShare}
-                          className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <MonitorUp className="w-3.5 h-3.5" />
-                          <span>مشاركة الشاشة</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => joinAgoraChannel({ asHost: true, audioOnly: false })}
-                          className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-white/15"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>إعادة المحاولة</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="w-14 h-14 rounded-full bg-[#E31B23]/20 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23]">
-                        <Mic className="w-7 h-7 animate-pulse" />
-                      </div>
-                      <p className="text-sm font-black text-white">البث الصوتي المباشر نشط الآن — يمكنك فتح الكاميرا أو مشاركة الشاشة من الأسفل</p>
-                    </>
-                  )
-                ) : (
-                  <>
-                    <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23]">
-                      <Radio className="w-8 h-8" />
-                    </div>
-                    <p className="text-xs text-slate-300 max-w-md">
-                      اضغط لبدء البث بالكاميرا والميكروفون أو مشاركة شاشة الشرح مباشرة لجميع الطلاب المشتركين.
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => joinAgoraChannel({ asHost: true, audioOnly: false })}
-                        className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-lg shadow-[#E31B23]/30"
-                      >
-                        <VideoIcon className="w-4 h-4" />
-                        <span>بدء البث (كاميرا + مايك)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
-                        className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 cursor-pointer"
-                      >
-                        <MonitorUp className="w-4 h-4" />
-                        <span>بث بمشاركة الشاشة</span>
-                      </button>
-                    </div>
-                  </>
-                )
-              ) : isWaitingForScheduledLive ? (
-                <div className="max-w-md w-full bg-slate-900/95 border border-[#E31B23]/40 rounded-2xl p-5 space-y-3.5 shadow-2xl">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E4E4E7]">
-                    <Calendar className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-black text-amber-300 block">
-                      📅 موعد عرض البث المباشر
-                    </span>
-                    <h4 className="text-sm sm:text-base font-black text-white">
-                      {!Number.isNaN(liveScheduledMs)
-                        ? new Date(liveScheduledMs).toLocaleString('ar-EG', {
-                            weekday: 'long',
-                            year: 'numeric',
-                            month: 'long',
-                            day: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : 'لم يبدأ البث المباشر بعد — بانتظار دخول المعلمة'}
-                    </h4>
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
-                    ستصلك رسالة إشعار على هاتفك فور حلول الموعد وبدء المعلمة للبث لتدخل مباشرة إلى السبورة والمحتوى التفاعلي.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const perm = await requestDeviceNotificationPermission();
-                      if (perm === 'granted') {
-                        await showDeviceNotification({
-                          title: 'تم تفعيل إشعارات البث المباشر',
-                          body: `سيصلك تنبيه فوري على هاتفك عند بدء محاضرة: ${video?.title || 'البث المباشر'}`,
-                          tag: `sched_sub_${video?.id || 'live'}`,
-                        });
-                      }
-                    }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Bell className="w-4 h-4" />
-                    <span>تفعيل تنبيه الهاتف عند البدء</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="w-14 h-14 rounded-full bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E4E4E7]">
-                    <Radio className="w-7 h-7 animate-pulse" />
-                  </div>
-                  <h4 className="text-sm sm:text-base font-black text-white">
-                    {agoraStatus === 'live' ? 'البث الصوتي مباشر الآن' : 'في انتظار بدء المعلمة للبث المباشر...'}
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => joinAgoraChannel({ asHost: false })}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-white/15"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>تحديث الاتصال بالغرفة</span>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          <div className="space-y-2 max-w-lg">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E31B23]/15 border border-[#E31B23]/30 text-[#E31B23] text-xs font-black">
+              {video?.isLive ? 'البث المباشر التفاعلي متاح الآن' : 'قاعة البث المباشر التفاعلي'}
+            </span>
+            <h3 className="text-lg sm:text-2xl font-black text-white">
+              {video?.title || 'بث مباشر — مشاركة الشاشة والصوت'}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
+              {isStaffViewer
+                ? 'تم نقل البث المباشر إلى الاستوديو المخصص بمشاركة الشاشة والصوت فقط بدون كاميرا مع السبورة ورفع اليد والأسئلة التفاعلية.'
+                : isWaitingForScheduledLive && !Number.isNaN(liveScheduledMs)
+                ? `موعد الحصة المباشرة: ${new Date(liveScheduledMs).toLocaleString('ar-EG', {
+                    weekday: 'long',
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`
+                : 'اضغطي للدخول إلى قاعة البث المباشر الجديدة المخصصة (مشاركة الشاشة والصوت فقط بدون كاميرا).'}
+            </p>
+          </div>
 
-          {/* Bottom Role-Based Live Controls (Active host controls only) */}
-          {isStaffViewer && agoraStatus === 'live' && (
-            <div className="relative z-20 p-3 sm:p-4 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap w-full justify-center">
-                <button
-                  type="button"
-                  onClick={toggleAgoraHostMic}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    agoraMicEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-[#E31B23] text-white'
-                  }`}
-                >
-                  {agoraMicEnabled ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4" />}
-                  <span>{agoraMicEnabled ? 'كتم المايك' : 'تشغيل المايك'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleAgoraHostCam}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    agoraCamEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-amber-600 text-white'
-                  }`}
-                >
-                  {agoraCamEnabled ? <VideoIcon className="w-4 h-4 text-[#E31B23]" /> : <VideoOff className="w-4 h-4" />}
-                  <span>{agoraCamEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleAgoraHostScreenShare}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    agoraScreenSharing ? 'bg-[#E31B23] text-white' : 'bg-slate-800 text-white border border-white/15'
-                  }`}
-                >
-                  <MonitorUp className="w-4 h-4" />
-                  <span>{agoraScreenSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة السبورة / الشاشة'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => leaveAgoraLive()}
-                  className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-                >
-                  <PhoneOff className="w-4 h-4" />
-                  <span>إنهاء البث</span>
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={openDedicatedLiveStudio}
+              className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer shadow-lg shadow-[#E31B23]/30 transition-all"
+            >
+              <ExternalLink className="w-4 h-4" />
+              <span>{isStaffViewer ? 'الدخول إلى استوديو البث المخصص' : 'دخول قاعة البث المباشر'}</span>
+            </button>
+
+            {isWaitingForScheduledLive && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const perm = await requestDeviceNotificationPermission();
+                  if (perm === 'granted') {
+                    await showDeviceNotification({
+                      title: 'تم تفعيل إشعارات البث المباشر',
+                      body: `سيصلك تنبيه فوري عند بدء محاضرة: ${video?.title || 'البث المباشر'}`,
+                      tag: `sched_sub_${video?.id || 'live'}`,
+                    });
+                  }
+                }}
+                className="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-2 cursor-pointer border border-white/15"
+              >
+                <Bell className="w-4 h-4" />
+                <span>تفعيل تنبيه البدء</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (playerMode === 'youtube' && ytId) || (playerMode === 'avcaption' && isAvcaption) ? (
         <div className="relative w-full h-full aspect-video bg-black flex items-center justify-center overflow-hidden group/yt">
