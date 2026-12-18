@@ -597,7 +597,7 @@ export default function App() {
       }
 
       if (parsed.view === 'teacher_dashboard') {
-        setTeacherRequestedTab(parsed.teacherTab || 'scientific_support');
+        setTeacherRequestedTab(parsed.teacherTab || 'home');
         setTeacherRequestedCourseId(parsed.courseId || null);
         setTeacherRequestedSubmissionId(parsed.submissionId || null);
         setTeacherRequestedStudentId(parsed.studentId || null);
@@ -797,7 +797,7 @@ export default function App() {
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
       adminTab: currentView === 'admin' ? adminRequestedTab : null,
-      teacherTab: currentView === 'teacher_dashboard' ? teacherRequestedTab || 'scientific_support' : null,
+      teacherTab: currentView === 'teacher_dashboard' ? teacherRequestedTab || 'home' : null,
       tab:
         currentView === 'course_detail'
           ? courseInitialTab

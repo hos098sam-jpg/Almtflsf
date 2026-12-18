@@ -4167,19 +4167,31 @@ export const onRequest = async (context) => {
           exams: (course.exams || []).map(sanitizeExamAndCollectKeys),
         };
 
-        await serverSupabase.from('courses').upsert({
+        const courseUpsert = await serverSupabase.from('courses').upsert({
           id: String(course.id),
           title: course.title || 'كورس جديد',
           instructor_id: course.instructorId || user.id,
           catalog_data: catalogCourse,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'id' });
+        if (courseUpsert?.error) {
+          return new Response(JSON.stringify({ error: `تعذر حفظ الكورس في قاعدة البيانات: ${courseUpsert.error.message || 'خطأ غير معروف'}` }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
 
-        await serverSupabase.from('protected_course_media').upsert({
+        const mediaUpsert = await serverSupabase.from('protected_course_media').upsert({
           course_id: String(course.id),
           media_payload: nextMedia,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'course_id' });
+        if (mediaUpsert?.error) {
+          return new Response(JSON.stringify({ error: `تعذر حفظ ملفات ووسائط الكورس: ${mediaUpsert.error.message || 'خطأ غير معروف'}` }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
       }
 
       return new Response(JSON.stringify({ success: true, count: incomingCourses.length, courses: incomingCourses }), {

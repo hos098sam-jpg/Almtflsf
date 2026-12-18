@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState, lazy, Suspense } from 'react';
+import React, { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import {
+  ArrowRight,
   BarChart3,
   CheckCircle2,
   ClipboardCheck,
@@ -50,6 +51,8 @@ import {
   getLastSingleUserSaveError,
   saveStudentEnrolledCourses,
   saveCourses,
+  syncCoursesToServer,
+  getLastServerCoursesSyncError,
   deleteCourseFromServer,
   addDeletedCourseId,
 } from '../data/initialData';
@@ -135,6 +138,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   }, []);
 
   type TeacherMainTab =
+    | 'home'
     | 'scientific_support'
     | 'courses'
     | 'live'
@@ -149,7 +153,8 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const resolveMainTabFromRoute = (routeTab?: string | null): TeacherMainTab => {
     if (lockedAssistantMode === 'essay_grading') return 'grading';
     if (lockedAssistantMode === 'content_management') return 'courses';
-    if (!routeTab) return 'scientific_support';
+    if (!routeTab || routeTab === 'home') return 'home';
+    if (routeTab === 'scientific_support') return 'scientific_support';
     if (routeTab === 'courses' || routeTab.startsWith('courses/') || routeTab === 'quick_coupons') return 'courses';
     if (routeTab === 'live') return 'live';
     if (routeTab === 'students') return 'students';
@@ -159,7 +164,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     if (routeTab === 'access_codes') return 'access_codes';
     if (routeTab === 'coupons') return 'coupons';
     if (routeTab === 'vodafone_cash') return 'vodafone_cash';
-    return 'scientific_support';
+    return 'home';
   };
 
   const [activeTab, setActiveTabState] = useState<TeacherMainTab>(() => resolveMainTabFromRoute(requestedTeacherTab));
@@ -226,6 +231,8 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   const [courseDescription, setCourseDescription] = useState('');
   const [courseCoverImage, setCourseCoverImage] = useState('');
   const [managingLessonsCourse, setManagingLessonsCourse] = useState<Course | null>(null);
+  const [isSavingCourse, setIsSavingCourse] = useState(false);
+  const hydratedCourseRouteKeyRef = useRef<string>('');
 
   // Mux & Agora Video Upload / Live Streaming Infrastructure State for Teacher
   const [muxStatus, setMuxStatus] = useState<any>(null);
@@ -258,44 +265,57 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   // Synchronize URL-driven dedicated teacher sub-pages (supports direct links, refresh & browser back/forward)
   useEffect(() => {
     if (lockedAssistantMode) return;
-    const rt = requestedTeacherTab || 'scientific_support';
+    const rt = requestedTeacherTab || 'home';
     setActiveTabState(resolveMainTabFromRoute(rt));
 
     setShowCouponsModal(rt === 'quick_coupons');
     setIsAssistantsModalOpen(rt === 'assistants/manage');
 
+    const routeKey = `${rt}::${requestedCourseId || ''}`;
+
     if (rt === 'courses/new') {
-      setEditingCourse(null);
-      setCourseTitle('');
-      setDeliveryMode('recorded');
-      setCourseYear('الصف الأول الثانوي');
-      setCourseDivision(teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب' ? teacherSpecialty : '');
-      setCoursePrice('');
-      setCourseDescription('');
-      setCourseCoverImage('');
+      if (hydratedCourseRouteKeyRef.current !== routeKey) {
+        hydratedCourseRouteKeyRef.current = routeKey;
+        setEditingCourse(null);
+        setCourseTitle('');
+        setDeliveryMode('recorded');
+        setCourseYear('الصف الأول الثانوي');
+        setCourseDivision(teacherSpecialty && teacherSpecialty !== 'عام لجميع الشعب' ? teacherSpecialty : '');
+        setCoursePrice('');
+        setCourseDescription('');
+        setCourseCoverImage('');
+      }
       setIsAddCourseModalOpen(true);
       setManagingLessonsCourse(null);
     } else if (rt === 'courses/edit' && requestedCourseId) {
       const target = allCourses.find((c) => matchesUrlId(c.id, requestedCourseId));
       if (target) {
-        setEditingCourse(target);
-        setCourseTitle(target.title || '');
-        setDeliveryMode(target.deliveryMode || 'recorded');
-        setCourseYear((target.schoolYear || 'الصف الأول الثانوي') as SchoolYearGrade);
-        setCourseDivision(target.division || '');
-        setCoursePrice(target.price ?? '');
-        setCourseDescription(target.description || '');
-        setCourseCoverImage(target.coverImage || '');
+        if (hydratedCourseRouteKeyRef.current !== routeKey) {
+          hydratedCourseRouteKeyRef.current = routeKey;
+          setEditingCourse(target);
+          setCourseTitle(target.title || '');
+          setDeliveryMode(target.deliveryMode || 'recorded');
+          setCourseYear((target.schoolYear || 'الصف الأول الثانوي') as SchoolYearGrade);
+          setCourseDivision(target.division || '');
+          setCoursePrice(target.price ?? '');
+          setCourseDescription(target.description || '');
+          setCourseCoverImage(target.coverImage || '');
+        }
+        setIsAddCourseModalOpen(true);
+      } else {
+        setEditingCourse(null);
         setIsAddCourseModalOpen(true);
       }
       setManagingLessonsCourse(null);
     } else if (rt === 'courses/lessons' && requestedCourseId) {
       const target = allCourses.find((c) => matchesUrlId(c.id, requestedCourseId));
       if (target) {
-        setManagingLessonsCourse(target);
+        setManagingLessonsCourse((prev) => (prev?.id === target.id ? prev : target));
       }
+      hydratedCourseRouteKeyRef.current = '';
       setIsAddCourseModalOpen(false);
     } else {
+      hydratedCourseRouteKeyRef.current = '';
       setIsAddCourseModalOpen(false);
       setManagingLessonsCourse(null);
     }
@@ -516,6 +536,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   };
 
   const handleOpenEditCourse = (course: Course) => {
+    hydratedCourseRouteKeyRef.current = `courses/edit::${course.id}`;
     setEditingCourse(course);
     setCourseTitle(course.title || '');
     setDeliveryMode(course.deliveryMode || 'recorded');
@@ -530,8 +551,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
     }
   };
 
-  const handleSaveCourse = (e: React.FormEvent) => {
+  const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingCourse) return;
     if (!courseTitle.trim()) {
       showToast('يرجى إدخال اسم الكورس', 'error');
       return;
@@ -542,8 +564,10 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         ? teacherSpecialty
         : courseDivision;
 
+    const nowIso = new Date().toISOString();
+    let updated: Course[];
     if (editingCourse) {
-      const updated = allCourses.map((c) =>
+      updated = allCourses.map((c) =>
         c.id === editingCourse.id
           ? {
               ...c,
@@ -554,15 +578,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               price: Number(coursePrice) || 0,
               description: courseDescription.trim(),
               coverImage: courseCoverImage,
-              subject: teacherSubject,
-              instructor: TEACHER_OWNER_NAME,
-              teacherName: TEACHER_OWNER_NAME,
+              subject: c.subject || teacherSubject,
+              instructor: c.instructor || TEACHER_OWNER_NAME,
+              teacherName: c.teacherName || TEACHER_OWNER_NAME,
+              revision: Number((c as any).revision || 1) + 1,
+              updatedAt: nowIso,
             }
           : c
       );
-      onUpdateCourses?.(updated);
-      saveCourses(updated);
-      showToast('تم تحديث بيانات الكورس بنجاح ✅');
     } else {
       const newCourse: Course = {
         id: `course-teacher-${Date.now()}`,
@@ -584,18 +607,33 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         exams: [],
         isPublished: true,
         createdAt: new Date().toISOString().split('T')[0],
+        updatedAt: nowIso,
         coverImage: courseCoverImage,
       };
-
-      const updated = [newCourse, ...allCourses];
-      onUpdateCourses?.(updated);
-      saveCourses(updated);
-      showToast('تم إنشاء الكورس بنجاح وسيظهر للطلاب فوراً ✅');
+      updated = [newCourse, ...allCourses];
     }
 
-    setIsAddCourseModalOpen(false);
-    if (!lockedAssistantMode) {
-      navigateTeacherRoute('courses');
+    setIsSavingCourse(true);
+    try {
+      onUpdateCourses?.(updated);
+      const synced = await syncCoursesToServer(updated);
+      if (!synced) {
+        const errText = getLastServerCoursesSyncError() || 'تم الحفظ محلياً، تعذر حفظ التعديل على الخادم.';
+        showToast(errText, 'error');
+      } else {
+        showToast(
+          editingCourse
+            ? 'تم حفظ تعديلات الكورس على المنصة بنجاح ✅'
+            : 'تم إنشاء الكورس بنجاح وسيظهر للطلاب فوراً ✅'
+        );
+      }
+      hydratedCourseRouteKeyRef.current = '';
+      setIsAddCourseModalOpen(false);
+      if (!lockedAssistantMode) {
+        navigateTeacherRoute('courses');
+      }
+    } finally {
+      setIsSavingCourse(false);
     }
   };
 
@@ -861,8 +899,17 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Header Banner & 6 Dedicated Sections for أ/ سوزان كريم فهمي */}
-      {!lockedAssistantMode && (
+      {/* Main Teacher Hub (/teacher/dashboard ONLY) — standalone pages never repeat the banner/KPIs/buttons */}
+      {!lockedAssistantMode &&
+        activeTab === 'home' &&
+        !(
+          showCouponsModal ||
+          selectedSubmission ||
+          managingLessonsCourse ||
+          isAddCourseModalOpen ||
+          reportModalStudent ||
+          isAssistantsModalOpen
+        ) && (
         <>
           <section className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
@@ -878,19 +925,22 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black">أهلاً بكِ، {teacherDisplayName}</h1>
                   <p className="mt-1 text-xs sm:text-sm text-slate-300">
-                    المادة: <b>{teacherSubject}</b> • منصة خاصة متكاملة لمتابعة الطلاب والكورسات والمساعدين
+                    المادة: <b>{teacherSubject}</b> • كل قسم يفتح في صفحته المستقلة برابط مخصص
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
-                <button
-                  type="button"
-                  onClick={() => navigateTeacherRoute('assistants/manage')}
+                <a
+                  href="/teacher/assistants/manage"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateTeacherRoute('assistants/manage');
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>إضافة معلم / معلمة مساعدة ({teacherAssistants.length})</span>
-                </button>
+                </a>
                 <button
                   onClick={onLogout}
                   className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 font-black text-xs flex items-center gap-2 cursor-pointer transition-all"
@@ -945,149 +995,183 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Owner Teacher Sections Navigation */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 bg-white p-2 rounded-3xl border border-slate-200 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('scientific_support')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'scientific_support'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4 shrink-0" />
-              <span>متابعة الطلاب (الدعم العلمي)</span>
-              {unansweredQaCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px]">
-                  {unansweredQaCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('courses')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'courses'
-                  ? 'bg-[#E31B23] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <BookOpen className="w-4 h-4 shrink-0" />
-              <span>إضافة الكورسات ({courses.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('live')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'live'
-                  ? 'bg-[#E31B23] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Radio className="w-4 h-4 shrink-0" />
-              <span>استوديو البث المباشر 🔴</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('students')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'students'
-                  ? 'bg-[#151515] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>الطلاب والاشتراكات ({registeredStudents.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('grading')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'grading'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <ClipboardCheck className="w-4 h-4 shrink-0" />
-              <span>تصحيح الإجابات والمقالي</span>
-              {pendingGradingCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#E31B23] text-white text-[10px]">
-                  {pendingGradingCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('parent_reports')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'parent_reports'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <MessageCircle className="w-4 h-4 shrink-0" />
-              <span>تقرير ولي الأمر</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('assistants')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'assistants'
-                  ? 'bg-[#151515] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <UserPlus className="w-4 h-4 shrink-0" />
-              <span>المعلمون المساعدون ({teacherAssistants.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('access_codes')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'access_codes'
-                  ? 'bg-[#151515] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Key className="w-4 h-4 shrink-0" />
-              <span>أكواد الكورسات والشحن 🔑</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('coupons')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'coupons'
-                  ? 'bg-[#E31B23] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Percent className="w-4 h-4 shrink-0" />
-              <span>توليد كوبونات الخصم 🏷️</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('vodafone_cash')}
-              className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeTab === 'vodafone_cash'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Smartphone className="w-4 h-4 shrink-0" />
-              <span>بوابة فودافون كاش (SMS) 📱</span>
-            </button>
+          {/* Dedicated Standalone Section Links (Each opens on its own clean page & URL) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              {
+                href: '/teacher/support',
+                tab: 'scientific_support' as const,
+                title: 'متابعة الطلاب (الدعم العلمي)',
+                desc: 'الرد على أسئلة الطلاب العلمية داخل الدروس',
+                badge: unansweredQaCount > 0 ? `${unansweredQaCount} سؤال جديد` : undefined,
+                icon: MessageSquare,
+                accent: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+              },
+              {
+                href: '/teacher/courses',
+                tab: 'courses' as const,
+                title: `إدارة الكورسات (${courses.length})`,
+                desc: 'إنشاء وتعديل الكورسات وإدارة الدروس والفيديوهات',
+                icon: BookOpen,
+                accent: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/25',
+              },
+              {
+                href: '/teacher/live',
+                tab: 'live' as const,
+                title: 'استوديو البث المباشر',
+                desc: 'إنشاء وإدارة الحصص المباشرة بمشاركة الشاشة والصوت',
+                icon: Radio,
+                accent: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/25',
+              },
+              {
+                href: '/teacher/students',
+                tab: 'students' as const,
+                title: `الطلاب والاشتراكات (${registeredStudents.length})`,
+                desc: 'متابعة الطلاب وتفعيل أو إيقاف اشتراكات الكورسات',
+                icon: Users,
+                accent: 'bg-slate-100 text-[#151515] border-slate-200',
+              },
+              {
+                href: '/teacher/grading',
+                tab: 'grading' as const,
+                title: 'تصحيح الإجابات والمقالي',
+                desc: 'مراجعة إجابات الامتحانات المقالية ورصد الدرجات',
+                badge: pendingGradingCount > 0 ? `${pendingGradingCount} بانتظار التصحيح` : undefined,
+                icon: ClipboardCheck,
+                accent: 'bg-amber-50 text-amber-600 border-amber-200',
+              },
+              {
+                href: '/teacher/parent-reports',
+                tab: 'parent_reports' as const,
+                title: 'تقارير أولياء الأمور',
+                desc: 'إرسال تقارير المتابعة التفصيلية عبر واتساب',
+                icon: MessageCircle,
+                accent: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+              },
+              {
+                href: '/teacher/assistants',
+                tab: 'assistants' as const,
+                title: `المعلمون المساعدون (${teacherAssistants.length})`,
+                desc: 'إدارة حسابات المساعدين وتحديد صلاحياتهم',
+                icon: UserPlus,
+                accent: 'bg-slate-100 text-[#151515] border-slate-200',
+              },
+              {
+                href: '/teacher/access-codes',
+                tab: 'access_codes' as const,
+                title: 'أكواد الكورسات والشحن',
+                desc: 'توليد وإدارة أكواد تفعيل الكورسات وشحن الرصيد',
+                icon: Key,
+                accent: 'bg-slate-100 text-[#151515] border-slate-200',
+              },
+              {
+                href: '/teacher/coupons',
+                tab: 'coupons' as const,
+                title: 'كوبونات الخصم',
+                desc: 'إنشاء كوبونات خصم مخصصة للكورسات',
+                icon: Percent,
+                accent: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/25',
+              },
+              {
+                href: '/teacher/wallet',
+                tab: 'vodafone_cash' as const,
+                title: 'بوابة فودافون كاش (SMS)',
+                desc: 'مراجعة وتأكيد طلبات الدفع والتحويل الإلكتروني',
+                icon: Smartphone,
+                accent: 'bg-amber-50 text-amber-600 border-amber-200',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setActiveTab(item.tab);
+                  }}
+                  className="group rounded-3xl border border-slate-200 bg-white hover:border-[#E31B23]/50 hover:shadow-md p-5 transition-all flex items-start justify-between gap-3 cursor-pointer"
+                >
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${item.accent}`}>
+                      <Icon className="w-6 h-6" />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-black text-slate-900 group-hover:text-[#E31B23] transition-colors">
+                          {item.title}
+                        </h3>
+                        {item.badge && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 leading-relaxed">{item.desc}</p>
+                    </div>
+                  </div>
+                </a>
+              );
+            })}
           </div>
         </>
+      )}
+
+      {/* Minimal Standalone Top Back Bar for dedicated section pages (no hero banner / KPIs / button grid!) */}
+      {!lockedAssistantMode &&
+        activeTab !== 'home' &&
+        !managingLessonsCourse &&
+        !reportModalStudent &&
+        !isAssistantsModalOpen &&
+        !showCouponsModal &&
+        !selectedSubmission &&
+        !isAddCourseModalOpen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <a
+              href="/teacher/dashboard"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTeacherRoute('home');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>العودة للوحة المعلمة</span>
+            </a>
+            <span className="text-sm font-black text-slate-900">
+              {activeTab === 'scientific_support'
+                ? 'متابعة الطلاب (الدعم العلمي)'
+                : activeTab === 'courses'
+                ? 'إدارة الكورسات'
+                : activeTab === 'live'
+                ? 'استوديو البث المباشر'
+                : activeTab === 'students'
+                ? 'الطلاب والاشتراكات'
+                : activeTab === 'grading'
+                ? 'تصحيح الإجابات والمقالي'
+                : activeTab === 'parent_reports'
+                ? 'تقارير أولياء الأمور'
+                : activeTab === 'assistants'
+                ? 'المعلمون المساعدون'
+                : activeTab === 'access_codes'
+                ? 'أكواد الكورسات والشحن'
+                : activeTab === 'coupons'
+                ? 'كوبونات الخصم'
+                : activeTab === 'vodafone_cash'
+                ? 'بوابة فودافون كاش (SMS)'
+                : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3.5 py-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>خروج</span>
+          </button>
+        </div>
       )}
 
       {/* Dedicated Sub-Page Mode Flag (Hides parent tab list so every sub-page renders standalone without floating overlays) */}
@@ -1282,13 +1366,6 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               >
                 <Key className="w-4 h-4" />
                 <span>أكواد التفعيل السريعة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('teacher_add_course')}
-                className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"
-              >
-                صفحة إضافة متقدمة
               </button>
               <button
                 type="button"
@@ -2284,15 +2361,19 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               setManagingLessonsCourse(null);
               if (!lockedAssistantMode) navigateTeacherRoute('courses');
             }}
-            onSaveCourse={(updatedCourse) => {
+            onSaveCourse={async (updatedCourse) => {
               const exists = allCourses.some((c) => c.id === updatedCourse.id);
               const updated = exists
                 ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
                 : [updatedCourse, ...allCourses];
               onUpdateCourses?.(updated);
-              saveCourses(updated);
               setManagingLessonsCourse(updatedCourse);
-              showToast('تم حفظ وتحديث الدروس والمحتوى بنجاح ✅');
+              const synced = await syncCoursesToServer(updated);
+              if (!synced) {
+                showToast(getLastServerCoursesSyncError() || 'تم الحفظ محلياً، تعذر الحفظ على الخادم.', 'error');
+              } else {
+                showToast('تم حفظ وتحديث الدروس والمحتوى بنجاح ✅');
+              }
             }}
           />
         </Suspense>
@@ -2308,7 +2389,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               </div>
               <div>
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
-                  {editingCourse ? 'تعديل بيانات الكورس' : 'إنشاء كورس تعليمي جديد'}
+                  {requestedTeacherTab === 'courses/edit' ? 'تعديل بيانات الكورس' : editingCourse ? 'تعديل بيانات الكورس' : 'إنشاء كورس تعليمي جديد'}
                 </h3>
                 <span className="text-[11px] text-slate-400">
                   {TEACHER_OWNER_NAME} • {teacherSubject}
@@ -2318,16 +2399,23 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
+                hydratedCourseRouteKeyRef.current = '';
                 setIsAddCourseModalOpen(false);
                 if (!lockedAssistantMode) navigateTeacherRoute('courses');
               }}
               className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4" />
               <span>العودة للكورسات</span>
             </button>
           </div>
 
+          {requestedTeacherTab === 'courses/edit' && !editingCourse ? (
+            <div className="py-16 text-center space-y-3 text-slate-500">
+              <RefreshCw className="w-7 h-7 animate-spin mx-auto text-[#E31B23]" />
+              <p className="text-sm font-bold">جاري تحميل بيانات الكورس للتعديل...</p>
+            </div>
+          ) : (
             <form onSubmit={handleSaveCourse} className="space-y-4 text-xs font-bold text-slate-700">
               <div>
                 <label className="block mb-1">اسم الكورس *:</label>
@@ -2465,12 +2553,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs shadow-md shadow-[#E31B23]/20 cursor-pointer transition-all"
+                  disabled={isSavingCourse}
+                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-60 text-white font-black text-xs shadow-md shadow-[#E31B23]/20 cursor-pointer transition-all"
                 >
-                  {editingCourse ? 'حفظ التعديلات' : 'إنشاء الكورس'}
+                  {isSavingCourse ? 'جاري الحفظ...' : editingCourse ? 'حفظ التعديلات' : 'إنشاء الكورس'}
                 </button>
               </div>
             </form>
+          )}
         </section>
       )}
 

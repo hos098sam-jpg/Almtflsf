@@ -273,7 +273,7 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   if (lowerFirst === 'teacher') {
     const sub = (second || '').toLowerCase();
     if (!sub || sub === 'dashboard') {
-      return { view: 'teacher_dashboard', teacherTab: 'scientific_support', isAuthRequiredRoute: true };
+      return { view: 'teacher_dashboard', teacherTab: 'home', isAuthRequiredRoute: true };
     }
     if (sub === 'support') {
       return { view: 'teacher_dashboard', teacherTab: 'scientific_support', isAuthRequiredRoute: true };
@@ -517,6 +517,8 @@ export function buildPathFromState(params: {
     }
     case 'teacher_dashboard': {
       switch (teacherTab) {
+        case 'home':
+          return '/teacher/dashboard';
         case 'scientific_support':
           return '/teacher/support';
         case 'courses':
@@ -552,7 +554,7 @@ export function buildPathFromState(params: {
         case 'vodafone_cash':
           return '/teacher/wallet';
         default:
-          return '/teacher/support';
+          return '/teacher/dashboard';
       }
     }
     case 'teacher_add_course':
