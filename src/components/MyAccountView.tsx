@@ -1409,12 +1409,14 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <span className="font-black text-slate-900 dark:text-white">{currentUser.governorate || 'القاهرة'}</span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400 font-medium">المدرسة ونظام التعليم:</span>
-                <span className="font-black text-slate-900 dark:text-white">
-                  {currentUser.schoolName || 'مدرسة ثانوية'} ({currentUser.educationSystem || 'عام'})
-                </span>
-              </div>
+              {currentUser.role !== 'admin' && currentUser.role !== 'teacher' && (currentUser.schoolName || currentUser.educationSystem) && (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium">المدرسة ونظام التعليم:</span>
+                  <span className="font-black text-slate-900 dark:text-white">
+                    {[currentUser.schoolName, currentUser.educationSystem ? `(${currentUser.educationSystem})` : ''].filter(Boolean).join(' ')}
+                  </span>
+                </div>
+              )}
 
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400 font-medium">حالة الحساب في المنصة:</span>

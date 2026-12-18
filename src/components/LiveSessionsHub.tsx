@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { Course, LiveClassSession, LiveSessionMaterial, User } from '../types';
 import { getClientAuthHeaders } from '../utils/authToken';
+import { compressImage } from '../utils/imageUtils';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 
@@ -191,38 +192,45 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
 
   const handleUploadMaterial = async (sessionId: string, file: File) => {
     setUploadingForId(sessionId);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      try {
-        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch(`/api/live/sessions/${sessionId}/upload-material`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            fileName: file.name,
-            mimeType: file.type,
-            base64Data: reader.result as string,
-            title: file.name,
-          }),
+    try {
+      let base64Data = '';
+      if (file.type.startsWith('image/')) {
+        base64Data = await compressImage(file, { preset: 'general', maxWidth: 1000, quality: 0.75 });
+      } else {
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.success && data.material) {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId ? { ...s, materials: [...(s.materials || []), data.material] } : s
-            )
-          );
-          showToast('تمت إضافة الملف إلى حقيبة الحصة بنجاح ✅', 'success');
-        } else {
-          showToast(data?.error || 'فشل رفع الملف.', 'error');
-        }
-      } catch {
-        showToast('حدث خطأ أثناء رفع الملف.', 'error');
-      } finally {
-        setUploadingForId(null);
       }
-    };
-    reader.readAsDataURL(file);
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch(`/api/live/sessions/${sessionId}/upload-material`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type.startsWith('image/') ? 'image/webp' : file.type,
+          base64Data,
+          title: file.name,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.material) {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId ? { ...s, materials: [...(s.materials || []), data.material] } : s
+          )
+        );
+        showToast('تمت إضافة الملف إلى حقيبة الحصة بنجاح ✅', 'success');
+      } else {
+        showToast(data?.error || 'فشل رفع الملف.', 'error');
+      }
+    } catch {
+      showToast('حدث خطأ أثناء رفع الملف.', 'error');
+    } finally {
+      setUploadingForId(null);
+    }
   };
 
   const handleAddExternalLink = async (session: LiveClassSession) => {
@@ -281,6 +289,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     } catch {}
   };
 
+  const navigateToLiveSession = (sess: LiveClassSession) => {
+    setActiveStudioSession(sess);
+    try {
+      window.history.pushState({}, '', `/live/${encodeURIComponent(sess.id)}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch {}
+  };
+
   const handleStartBroadcast = async (session: LiveClassSession, openToStudents: boolean) => {
     if (openToStudents && session.status !== 'live') {
       try {
@@ -294,7 +310,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         if (res.ok && data.success) {
           const updated = { ...session, status: 'live' as const, ...(data.session || {}) };
           setSessions((prev) => prev.map((s) => (s.id === session.id ? updated : s)));
-          setActiveStudioSession(updated);
+          navigateToLiveSession(updated);
           return;
         }
         if (res.status === 401) {
@@ -307,7 +323,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         return;
       }
     }
-    setActiveStudioSession(session);
+    navigateToLiveSession(session);
   };
 
   const handleEndSession = async (session: LiveClassSession) => {

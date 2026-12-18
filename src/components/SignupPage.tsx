@@ -50,12 +50,9 @@ export const SignupPage: React.FC<SignupPageProps> = ({
   const schoolYear = 'الصف الأول الثانوي';
   const division = 'عام';
 
-  // Step 2: Parent & School Info
+  // Step 2: Parent & Governorate Info
   const [fatherPhone, setFatherPhone] = useState('');
-  const [motherPhone, setMotherPhone] = useState('');
-  const [schoolName, setSchoolName] = useState('');
   const [governorate, setGovernorate] = useState('السويس');
-  const [educationSystem, setEducationSystem] = useState('عربي');
 
   // Step 3: Credentials & Final Info
   const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
@@ -98,9 +95,8 @@ export const SignupPage: React.FC<SignupPageProps> = ({
   const handleNextStep2 = () => {
     setError(null);
     const cleanFather = fatherPhone.replace(/\D/g, '');
-    const cleanMother = motherPhone.replace(/\D/g, '');
-    if (!cleanFather && !cleanMother) {
-      setError('يرجى إدخال رقم هاتف ولي الأمر (الأب أو الأم) لمتابعة المستوى والتقارير.');
+    if (!cleanFather) {
+      setError('يرجى إدخال رقم هاتف ولي الأمر (الأب) لمتابعة المستوى والتقارير.');
       return;
     }
     setStep(3);
@@ -157,14 +153,11 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           lastName: lastName.trim(),
           role: 'student',
           phone: cleanPhone,
-          parentPhone: fatherPhone.trim() || motherPhone.trim(),
+          parentPhone: fatherPhone.trim(),
           fatherPhone: fatherPhone.trim(),
-          motherPhone: motherPhone.trim(),
           schoolYear,
           division: effectiveDivision,
-          schoolName: schoolName.trim(),
           governorate,
-          educationSystem,
           gender,
           religion,
           status: 'active',
@@ -216,14 +209,11 @@ export const SignupPage: React.FC<SignupPageProps> = ({
           thirdName: thirdName.trim(),
           lastName: lastName.trim(),
           phone: cleanPhone,
-          parentPhone: fatherPhone.trim() || motherPhone.trim(),
+          parentPhone: fatherPhone.trim(),
           fatherPhone: fatherPhone.trim(),
-          motherPhone: motherPhone.trim(),
           schoolYear,
           division: effectiveDivision,
-          schoolName: schoolName.trim(),
           governorate,
-          educationSystem,
           gender,
           religion,
           email: targetEmail,
@@ -425,103 +415,59 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       onClick={handleNextStep1}
                       className="w-full py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
                     >
-                      <span>متابعة لبيانات ولي الأمر والمدرسة ➔</span>
+                      <span>متابعة لبيانات ولي الأمر والمحافظة ➔</span>
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Step 2: Parent & School Info */}
+              {/* Step 2: Parent & Governorate Info */}
               {step === 2 && (
                 <div className="space-y-2.5 animate-fadeIn">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        رقم هاتف الأب (واتساب) *
-                      </label>
-                      <input
-                        type="tel"
-                        value={fatherPhone}
-                        onChange={(e) => setFatherPhone(e.target.value)}
-                        placeholder="01xxxxxxxxx"
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        رقم هاتف الأم (إضافي)
-                      </label>
-                      <input
-                        type="tel"
-                        value={motherPhone}
-                        onChange={(e) => setMotherPhone(e.target.value)}
-                        placeholder="01xxxxxxxxx"
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        المحافظة
-                      </label>
-                      <select
-                        value={governorate}
-                        onChange={(e) => setGovernorate(e.target.value)}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
-                      >
-                        <option value="السويس">السويس</option>
-                        <option value="القاهرة">القاهرة</option>
-                        <option value="الجيزة">الجيزة</option>
-                        <option value="الإسكندرية">الإسكندرية</option>
-                        <option value="الإسماعيلية">الإسماعيلية</option>
-                        <option value="بورسعيد">بورسعيد</option>
-                        <option value="الشرقية">الشرقية</option>
-                        <option value="الدقهلية">الدقهلية</option>
-                        <option value="المنوفية">المنوفية</option>
-                        <option value="الغربية">الغربية</option>
-                        <option value="كفر الشيخ">كفر الشيخ</option>
-                        <option value="البحيرة">البحيرة</option>
-                        <option value="دمياط">دمياط</option>
-                        <option value="بني سويف">بني سويف</option>
-                        <option value="الفيوم">الفيوم</option>
-                        <option value="المنيا">المنيا</option>
-                        <option value="أسيوط">أسيوط</option>
-                        <option value="سوهاج">سوهاج</option>
-                        <option value="قنا">قنا</option>
-                        <option value="الأقصر">الأقصر</option>
-                        <option value="أسوان">أسوان</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                        نظام التعليم
-                      </label>
-                      <select
-                        value={educationSystem}
-                        onChange={(e) => setEducationSystem(e.target.value)}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
-                      >
-                        <option value="عربي">عام / عربي</option>
-                        <option value="لغات">لغات</option>
-                        <option value="أزهر">أزهر شريف</option>
-                      </select>
-                    </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
+                      رقم هاتف الأب (واتساب) *
+                    </label>
+                    <input
+                      type="tel"
+                      value={fatherPhone}
+                      onChange={(e) => setFatherPhone(e.target.value)}
+                      placeholder="01xxxxxxxxx"
+                      className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
+                    />
                   </div>
 
                   <div className="space-y-1">
                     <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300 block">
-                      اسم المدرسة المقيد بها الطالب
+                      المحافظة
                     </label>
-                    <input
-                      type="text"
-                      value={schoolName}
-                      onChange={(e) => setSchoolName(e.target.value)}
-                      placeholder="مثال: مدرسة السويس الثانوية"
+                    <select
+                      value={governorate}
+                      onChange={(e) => setGovernorate(e.target.value)}
                       className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
-                    />
+                    >
+                      <option value="السويس">السويس</option>
+                      <option value="القاهرة">القاهرة</option>
+                      <option value="الجيزة">الجيزة</option>
+                      <option value="الإسكندرية">الإسكندرية</option>
+                      <option value="الإسماعيلية">الإسماعيلية</option>
+                      <option value="بورسعيد">بورسعيد</option>
+                      <option value="الشرقية">الشرقية</option>
+                      <option value="الدقهلية">الدقهلية</option>
+                      <option value="المنوفية">المنوفية</option>
+                      <option value="الغربية">الغربية</option>
+                      <option value="كفر الشيخ">كفر الشيخ</option>
+                      <option value="البحيرة">البحيرة</option>
+                      <option value="دمياط">دمياط</option>
+                      <option value="بني سويف">بني سويف</option>
+                      <option value="الفيوم">الفيوم</option>
+                      <option value="المنيا">المنيا</option>
+                      <option value="أسيوط">أسيوط</option>
+                      <option value="سوهاج">سوهاج</option>
+                      <option value="قنا">قنا</option>
+                      <option value="الأقصر">الأقصر</option>
+                      <option value="أسوان">أسوان</option>
+                    </select>
                   </div>
 
                   <div className="flex items-center gap-2 pt-1">

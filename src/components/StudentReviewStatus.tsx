@@ -255,7 +255,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
             <span className="text-slate-400 font-bold block">النظام الدراسي:</span>
             <span className="text-slate-900 font-bold text-sm">
-              {currentUser.educationSystem || 'عربي'}
+              {currentUser.educationSystem || '—'}
             </span>
           </div>
 

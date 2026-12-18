@@ -96,25 +96,46 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="sticky top-[5px] z-[9998] mx-auto w-[calc(100%-2rem)] max-w-[1400px] rounded-2xl border border-neutral-800 bg-[#0D0D0F]/95 text-white backdrop-blur-md transition-colors dark:border-neutral-200/90 dark:bg-[#FFFFFF]/95 dark:text-[#151515]">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8 lg:px-8">
-        {/* Zone 1: Menu Trigger / Pre-login Auth Menu Trigger */}
-        <button
-          type="button"
-          onClick={() => {
-            if (!currentUser) {
-              setMobileOpen((prev) => !prev);
-            } else {
-              window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
-            }
-          }}
-          aria-expanded={!currentUser ? mobileOpen : undefined}
-          aria-label={!currentUser ? 'خيارات تسجيل الدخول والحساب' : 'فتح القائمة'}
-          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#E31B23] text-white transition-colors hover:bg-[#B5121B] dark:border-neutral-200 dark:text-white ${
-            !currentUser ? 'lg:hidden' : 'md:hidden'
-          }`}
-        >
-          {mobileOpen && !currentUser ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
-        <div className="hidden lg:block" />
+        {/* Zone 1: Menu Trigger + Brand Wordmark Logo */}
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (!currentUser) {
+                setMobileOpen((prev) => !prev);
+              } else {
+                window.dispatchEvent(new Event('open-motafalsifa-sidebar'));
+              }
+            }}
+            aria-expanded={!currentUser ? mobileOpen : undefined}
+            aria-label={!currentUser ? 'خيارات تسجيل الدخول والحساب' : 'فتح القائمة'}
+            className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#E31B23] text-white transition-colors hover:bg-[#B5121B] dark:border-neutral-200 dark:text-white ${
+              !currentUser ? 'lg:hidden' : 'md:hidden'
+            }`}
+          >
+            {mobileOpen && !currentUser ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateAndClose('home');
+            }}
+            aria-label="العودة إلى الصفحة الرئيسية - منصة المتفلسفة"
+            className="flex shrink-0 cursor-pointer items-center rounded-lg transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E31B23]"
+          >
+            <img
+              src="/assets/aistudio/motafalsifa_wordmark.webp"
+              alt="منصة المتفلسفة"
+              width={900}
+              height={305}
+              fetchPriority="high"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="h-9 w-auto select-none object-contain sm:h-10"
+            />
+          </a>
+        </div>
 
         {/* Compact Search Bar */}
         <div className="hidden md:flex items-center">
@@ -135,11 +156,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="text"
               name="nav_search"
               placeholder="ابحث عن كورس..."
-              style={{ backgroundColor: '#ffffff', marginRight: '-250px' }}
               className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-300 bg-white px-3 pr-8 text-xs text-neutral-900 placeholder-neutral-500 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-white dark:text-[#151515] dark:placeholder-neutral-500"
             />
-            <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-white dark:text-neutral-500 dark:hover:text-[#151515]">
-              <Search className="h-3.5 w-3.5" style={{ marginRight: '-490px' }} />
+            <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-[#E31B23] dark:text-neutral-500 dark:hover:text-[#151515] transition-colors cursor-pointer">
+              <Search className="h-3.5 w-3.5" />
             </button>
           </form>
         </div>

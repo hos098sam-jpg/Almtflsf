@@ -19,16 +19,149 @@ interface PrivacyTermsModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialTab?: 'privacy' | 'terms';
+  standalonePage?: boolean;
 }
 
 export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
   isOpen,
   onClose,
   initialTab = 'privacy',
+  standalonePage = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'privacy' | 'terms'>(initialTab);
 
   if (!isOpen) return null;
+
+  if (standalonePage) {
+    return (
+      <div className="w-full max-w-4xl mx-auto py-6 sm:py-10 px-3 sm:px-6 animate-fadeIn">
+        <div className="relative w-full bg-white dark:bg-[#151515] border border-neutral-200 dark:border-neutral-800 rounded-3xl shadow-xl overflow-hidden flex flex-col">
+          {/* Header */}
+          <div className="flex items-center justify-between px-5 sm:px-8 py-5 border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#111113]">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 text-[#E31B23] flex items-center justify-center shadow-xs">
+                <Scale className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-base sm:text-lg font-black text-[#151515] dark:text-white">
+                  السياسات والأحكام القانونية
+                </h1>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+                  منصة المتفلسفة التعليمية • إشراف إدارة المنصة
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="px-3.5 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs font-bold text-neutral-600 dark:text-neutral-300 transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <ChevronRight className="w-4 h-4" />
+              <span>العودة</span>
+            </button>
+          </div>
+
+          {/* Tab switcher */}
+          <div className="px-5 sm:px-8 pt-4 pb-2 border-b border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#151515] flex gap-2">
+            <button
+              onClick={() => setActiveTab('privacy')}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                activeTab === 'privacy'
+                  ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+              }`}
+            >
+              <Lock className="w-4 h-4" />
+              <span>سياسة الخصوصية (Privacy Policy)</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('terms')}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                activeTab === 'terms'
+                  ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              <span>شروط الاستخدام (Terms of Service)</span>
+            </button>
+          </div>
+
+          {/* Body Content */}
+          <div className="p-5 sm:p-8 space-y-6 text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">
+            {activeTab === 'privacy' ? (
+              <div className="space-y-6">
+                <div className="p-4 rounded-2xl bg-[#E31B23]/5 border border-[#E31B23]/15 flex items-start gap-3">
+                  <ShieldCheck className="w-6 h-6 text-[#E31B23] shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="font-black text-[#151515] dark:text-white mb-1">
+                      حماية خصوصية وبيانات الطلاب والمعلمين
+                    </h3>
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                      تلتزم منصة المتفلسفة التعليمية بأعلى معايير الأمان وحماية البيانات الشخصية والأكاديمية لجميع منتسبيها، ولا يتم مشاركة أي بيانات مع أي جهة خارجية تحت أي ظرف.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-black text-[#151515] dark:text-white text-sm flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-[#E31B23]" />
+                    <span>1. البيانات التي نجمعها</span>
+                  </h4>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-normal">
+                    نقوم بجمع البيانات الضرورية لتقديم الخدمة التعليمية فقط: الاسم، رقم الهاتف لتأكيد الحساب ومتابعة ولي الأمر، الصف الدراسي، ومتابعة التقدم الأكاديمي والواجبات والامتحانات داخل المنصة.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-black text-[#151515] dark:text-white text-sm flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-[#E31B23]" />
+                    <span>2. سياسة الجلسة الواحدة وحماية الملكية الفكرية</span>
+                  </h4>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-normal">
+                    تطبق المنصة تقنية التحقق من بصمة المتصفح والجلسة النشطة الواحدة لمنع مشاركة الحسابات وحماية حقوق الملكية الفكرية للمحتوى التعليمي الخاص بالمعلمة. يتم تسجيل خروج أي جلسة قديمة تلقائياً عند فتح الحساب من جهاز جديد.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3">
+                  <AlertTriangle className="w-6 h-6 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="font-black text-[#151515] dark:text-white mb-1">
+                      شروط الاستخدام والضوابط الأكاديمية
+                    </h3>
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                      باستخدامك لمنصة المتفلسفة، فإنك توافق على الالتزام الكامل بهذه الشروط للحفاظ على بيئة تعليمية محترمة وآمنة للجميع.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-black text-[#151515] dark:text-white text-sm flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#E31B23]" />
+                    <span>1. الاستخدام الشخصي الملتزم</span>
+                  </h4>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-normal">
+                    الاشتراك في أي كورس أو محتوى تعليمي هو ترخيص شخصي للطالب المسجل فقط، ويحظر تصوير أو إعادة نشر أو تداول أي مادة علمية أو تسجيلات حصص خارج نطاق المنصة.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-black text-[#151515] dark:text-white text-sm flex items-center gap-2">
+                    <Scale className="w-4 h-4 text-[#E31B23]" />
+                    <span>2. نزاهة الامتحانات والتقييمات</span>
+                  </h4>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-normal">
+                    يتعهد الطالب بأداء الاختبارات والواجبات بنفسه بنزاهة أكاديمية تامة لضمان دقة التقارير المرسلة لولي الأمر وللمعلمة.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn overflow-y-auto">
@@ -47,7 +180,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
                 السياسات والأحكام القانونية
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                منصة المتفلسفة  التعليمية • إشراف إدارة المنصة
+                منصة المتفلسفة التعليمية • إشراف إدارة المنصة
               </p>
             </div>
           </div>

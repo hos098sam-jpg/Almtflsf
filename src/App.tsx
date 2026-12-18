@@ -35,7 +35,8 @@ import {
   Course,
   CourseExam,
   PlatformSettings,
-  TEACHER_PERMISSIONS
+  TEACHER_PERMISSIONS,
+  LiveClassSession
 } from './types';
 import { Navbar } from './components/Navbar';
 import { ThemeToggleSwitch } from './components/ThemeToggleSwitch';
@@ -84,6 +85,8 @@ const TeacherStudentsPage = lazy(() => loadTeacherStudentsPage().then((m) => ({ 
 const TeacherStudentProgressPage = lazy(() => loadTeacherStudentProgressPage().then((m) => ({ default: m.TeacherStudentProgressPage })));
 const TeacherEssayGradingPage = lazy(() => loadTeacherEssayGradingPage().then((m) => ({ default: m.TeacherEssayGradingPage })));
 const AssistantWorkspaceView = lazy(() => loadAssistantWorkspaceView().then((m) => ({ default: m.AssistantWorkspaceView })));
+const loadLiveStudioRoom = () => import('./components/LiveStudioRoom');
+const LiveStudioRoom = lazy(() => loadLiveStudioRoom().then((m) => ({ default: m.LiveStudioRoom })));
 import {
   applyPlatformThemeColors,
   resetPlatformThemeColors,
@@ -231,12 +234,15 @@ export const ensureUserPrivileges = (u: User): User => {
     };
   }
 
-  if (lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com') {
+  if (lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com' || u.role === 'admin') {
     return {
       ...updatedUser,
       role: 'admin',
       status: 'active',
       name: !isPlaceholderPersonName(updatedUser.name) ? updatedUser.name : 'إدارة المنصة',
+      motherPhone: '',
+      schoolName: '',
+      educationSystem: '',
     };
   }
   if (lowerEmail === 'almtflsft@gmail.com' || u.role === 'teacher') {
@@ -253,6 +259,9 @@ export const ensureUserPrivileges = (u: User): User => {
           : 'أ/ سوزان كريم فهمي',
       subject: updatedUser.subject || 'الفلسفة والمنطق',
       schoolYear: updatedUser.schoolYear || 'الصف الأول الثانوي',
+      motherPhone: '',
+      schoolName: '',
+      educationSystem: '',
     };
   }
   return updatedUser;
@@ -291,9 +300,6 @@ export default function App() {
     const isSavedTeacher = !isSavedAdmin && (priv?.role === 'teacher' || lower === 'almtflsft@gmail.com');
 
     if (initialParsedRoute.view && initialParsedRoute.view !== 'home') {
-      if (initialParsedRoute.view === 'privacy' || initialParsedRoute.view === 'terms') {
-        return isSavedAdmin ? 'admin' : isSavedTeacher ? 'teacher_dashboard' : 'home';
-      }
       return initialParsedRoute.view;
     }
     if (isSavedAdmin) return 'admin';
@@ -373,6 +379,11 @@ export default function App() {
   const [activeReviewSubmissionId, setActiveReviewSubmissionId] = useState<string | null>(
     () => initialParsedRoute.submissionId || null
   );
+  const [activeLiveSessionId, setActiveLiveSessionId] = useState<string | null>(
+    () => initialParsedRoute.sessionId || null
+  );
+  const [activeLiveStudioSession, setActiveLiveStudioSession] = useState<LiveClassSession | null>(null);
+  const [isLoadingLiveStudioSession, setIsLoadingLiveStudioSession] = useState<boolean>(false);
   const [remoteExamState, setRemoteExamState] = useState<{
     examId: string;
     loading: boolean;
@@ -395,7 +406,9 @@ export default function App() {
   });
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup' | 'parent'>('login');
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup' | 'parent'>(() =>
+    initialParsedRoute.view === 'login' && initialParsedRoute.tab === 'parent' ? 'parent' : 'login'
+  );
   const [isPrivacyTermsModalOpen, setIsPrivacyTermsModalOpen] = useState(
     initialParsedRoute.view === 'privacy' || initialParsedRoute.view === 'terms'
   );
@@ -520,7 +533,7 @@ export default function App() {
 
       if (parsed.view === 'privacy' || parsed.view === 'terms') {
         setPrivacyTermsInitialTab(parsed.view === 'terms' ? 'terms' : 'privacy');
-        setIsPrivacyTermsModalOpen(true);
+        setCurrentView(parsed.view);
         return;
       }
 
@@ -578,6 +591,16 @@ export default function App() {
         setActiveReviewSubmissionId(parsed.submissionId);
       } else if (parsed.view !== 'exam_review') {
         setActiveReviewSubmissionId(null);
+      }
+
+      if (parsed.view === 'live_studio' && parsed.sessionId) {
+        setActiveLiveSessionId(parsed.sessionId);
+      } else if (parsed.view !== 'live_studio') {
+        setActiveLiveSessionId(null);
+      }
+
+      if (parsed.view === 'login') {
+        setAuthInitialMode(parsed.tab === 'parent' ? 'parent' : 'login');
       }
 
       setCurrentView(parsed.view);
@@ -728,11 +751,19 @@ export default function App() {
           : selectedCourse?.id || pendingCourseId,
       examId: currentView === 'exam_take' ? activeExamRoute?.examId : null,
       submissionId: currentView === 'exam_review' ? activeReviewSubmissionId : null,
+      sessionId: currentView === 'live_studio' ? activeLiveSessionId : null,
       reviewOnly: currentView === 'exam_take' ? Boolean(activeExamRoute?.reviewOnly) : false,
       media: currentView === 'course_detail' ? activeCourseMedia : null,
       teacherId: selectedTeacherForView?.id || pendingTeacherId,
       adminTab: currentView === 'admin' ? adminRequestedTab : null,
-      tab: currentView === 'course_detail' ? courseInitialTab : null,
+      tab:
+        currentView === 'course_detail'
+          ? courseInitialTab
+          : currentView === 'login'
+          ? authInitialMode === 'parent'
+            ? 'parent'
+            : 'student'
+          : null,
     });
 
     const cleanPathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
@@ -775,12 +806,114 @@ export default function App() {
     activeExamRoute?.courseId,
     activeExamRoute?.reviewOnly,
     activeReviewSubmissionId,
+    activeLiveSessionId,
     selectedTeacherForView?.id,
     pendingTeacherId,
     adminRequestedTab,
     courseInitialTab,
+    authInitialMode,
     isCloudLoading,
   ]);
+
+  // Load or construct live studio session when navigating directly to /live/:sessionId
+  useEffect(() => {
+    if (currentView === 'live_studio' && activeLiveSessionId) {
+      if (activeLiveStudioSession?.id === activeLiveSessionId) return;
+      let isMounted = true;
+      setIsLoadingLiveStudioSession(true);
+      (async () => {
+        try {
+          const headers = await getClientAuthHeaders();
+          const res = await fetch(`/api/live/sessions?id=${encodeURIComponent(activeLiveSessionId)}`, {
+            headers,
+            signal: AbortSignal.timeout(10000),
+          }).catch(() => null);
+          const data = await res?.json().catch(() => null);
+          const found =
+            (data?.sessions || []).find((s: any) => s.id === activeLiveSessionId || s.agoraChannel === activeLiveSessionId) ||
+            (data?.session && (data.session.id === activeLiveSessionId || data.session.agoraChannel === activeLiveSessionId) ? data.session : null);
+          if (isMounted) {
+            if (found) {
+              setActiveLiveStudioSession(found);
+            } else {
+              setActiveLiveStudioSession({
+                id: activeLiveSessionId,
+                title: 'قاعة البث التفاعلي المباشر',
+                courseId: '',
+                courseTitle: 'منصة المتفلسفة',
+                teacherId: 'teacher',
+                teacherName: 'إدارة المنصة',
+                agoraChannel: activeLiveSessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
+                status: 'live',
+                scheduledAt: new Date().toISOString(),
+                durationMinutes: 90,
+                materials: [],
+                bookings: [],
+                approvedSpeakerIds: [],
+                raiseHandRequests: [],
+                privateQuestions: [],
+                syncState: {
+                  activeMode: 'whiteboard',
+                  activeMaterialId: null,
+                  pdfPage: 1,
+                  pdfTotalPages: 1,
+                  zoom: 1,
+                  scrollX: 0,
+                  scrollY: 0,
+                  videoPlaying: false,
+                  videoCurrentTime: 0,
+                  videoUpdatedAt: Date.now(),
+                  teacherCamSize: 'corner',
+                },
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        } catch {
+          if (isMounted) {
+            setActiveLiveStudioSession({
+              id: activeLiveSessionId,
+              title: 'قاعة البث التفاعلي المباشر',
+              courseId: '',
+              courseTitle: 'منصة المتفلسفة',
+              teacherId: 'teacher',
+              teacherName: 'إدارة المنصة',
+              agoraChannel: activeLiveSessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
+              status: 'live',
+              scheduledAt: new Date().toISOString(),
+              durationMinutes: 90,
+              materials: [],
+              bookings: [],
+              approvedSpeakerIds: [],
+              raiseHandRequests: [],
+              privateQuestions: [],
+              syncState: {
+                activeMode: 'whiteboard',
+                activeMaterialId: null,
+                pdfPage: 1,
+                pdfTotalPages: 1,
+                zoom: 1,
+                scrollX: 0,
+                scrollY: 0,
+                videoPlaying: false,
+                videoCurrentTime: 0,
+                videoUpdatedAt: Date.now(),
+                teacherCamSize: 'corner',
+              },
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        } finally {
+          if (isMounted) setIsLoadingLiveStudioSession(false);
+        }
+      })();
+      return () => {
+        isMounted = false;
+      };
+    }
+  }, [currentView, activeLiveSessionId, activeLiveStudioSession?.id]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -2370,12 +2503,21 @@ export default function App() {
     }
     setAuthInitialMode(mode);
     if (mode === 'login') {
+      if (window.location.pathname !== '/login') {
+        window.history.pushState({}, '', '/login');
+      }
       setCurrentView('login');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (mode === 'signup') {
+      if (window.location.pathname !== '/register') {
+        window.history.pushState({}, '', '/register');
+      }
       setCurrentView('signup');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (mode === 'parent') {
+      if (window.location.pathname !== '/login/parent') {
+        window.history.pushState({}, '', '/login/parent');
+      }
       setCurrentView('login');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
@@ -2500,6 +2642,7 @@ export default function App() {
       <Suspense fallback={viewLoadingFallback}>
         <LoginPage
           initialRole={authInitialMode === 'parent' ? 'parent' : 'student'}
+          onRoleChange={(role) => setAuthInitialMode(role === 'parent' ? 'parent' : 'login')}
           onNavigate={(view) => {
             setCurrentView(view);
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2528,6 +2671,78 @@ export default function App() {
           onToggleTheme={toggleTheme}
         />
       </Suspense>
+    );
+  }
+
+  // Dedicated Standalone Full-Screen Live Classroom Studio (/live/:roomId)
+  if (currentView === 'live_studio') {
+    if (!currentUser) {
+      return (
+        <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex flex-col items-center justify-center p-6 text-center font-sans" dir="rtl">
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/30 flex items-center justify-center text-[#E31B23] mb-4">
+            <Radio className="w-8 h-8 animate-pulse" />
+          </div>
+          <h2 className="text-xl sm:text-2xl font-black mb-2 text-white">قاعة البث المباشر التفاعلية</h2>
+          <p className="text-sm text-neutral-400 max-w-md mb-6 font-medium">يرجى تسجيل الدخول إلى حسابك في المنصة للتمكن من دخول غرفة البث التفاعلية ومتابعة الشرح المباشر مع المعلمة.</p>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => {
+                setAuthInitialMode('login');
+                setIsAuthModalOpen(true);
+              }}
+              className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-bold transition-all shadow-lg cursor-pointer"
+            >
+              تسجيل الدخول
+            </button>
+            <button
+              onClick={() => {
+                setCurrentView('courses');
+                window.history.pushState({}, '', '/courses');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold transition-all cursor-pointer"
+            >
+              العودة للكورسات
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (isLoadingLiveStudioSession || !activeLiveStudioSession) {
+      return (
+        <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex flex-col items-center justify-center p-6 text-center font-sans" dir="rtl">
+          <Radio className="w-10 h-10 text-[#E31B23] animate-pulse mb-4" />
+          <p className="text-base font-bold text-white">جاري تحضير قاعة البث المباشر...</p>
+          <p className="text-xs text-neutral-400 mt-2">مزامنة الغرفة وتجهيز أدوات الشرح</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex flex-col font-sans" dir="rtl">
+        <Suspense
+          fallback={
+            <div className="min-h-screen w-full bg-[#0D0D0F] text-white flex items-center justify-center">
+              <p className="text-sm font-bold animate-pulse">جاري تحميل استوديو البث...</p>
+            </div>
+          }
+        >
+          <LiveStudioRoom
+            session={activeLiveStudioSession}
+            currentUser={currentUser}
+            onBack={() => {
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                setCurrentView('courses');
+                window.history.pushState({}, '', '/courses');
+              }
+            }}
+            onUpdateSession={(updated) => setActiveLiveStudioSession(updated)}
+            onSessionUpdated={(updated) => setActiveLiveStudioSession(updated)}
+          />
+        </Suspense>
+      </div>
     );
   }
 
@@ -3765,6 +3980,21 @@ export default function App() {
               )
             )}
             {currentView === 'parent_portal' && <ParentPortalView parentPhone={currentUser?.phone || ''} linkedStudents={currentUser?.linkedStudents && currentUser.linkedStudents.length > 0 ? currentUser.linkedStudents : students.filter((s) => (s.parentPhone && currentUser?.phone && s.parentPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.fatherPhone && currentUser?.phone && s.fatherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.motherPhone && currentUser?.phone && s.motherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.phone && currentUser?.phone && s.phone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')))} allCourses={courses} platformSettings={platformSettings} onLogout={handleLogout} onBackToHome={() => setCurrentView(defaultFallbackView)} />}
+            {(currentView === 'privacy' || currentView === 'terms') && (
+              <PrivacyTermsModal
+                isOpen={true}
+                standalonePage={true}
+                initialTab={currentView === 'terms' ? 'terms' : 'privacy'}
+                onClose={() => {
+                  if (window.history.length > 1) {
+                    window.history.back();
+                  } else {
+                    setCurrentView(defaultFallbackView);
+                    window.history.pushState({}, '', '/');
+                  }
+                }}
+              />
+            )}
           </>
         )}
         </Suspense>
@@ -3783,8 +4013,12 @@ export default function App() {
               aria-label="العودة إلى الصفحة الرئيسية"
             >
               <img
-                src="/assets/aistudio/image_b882b595.png"
+                src="/assets/aistudio/motafalsifa_wordmark.webp"
                 alt="منصة المتفلسفة"
+                width={900}
+                height={305}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="h-14 w-auto max-w-full select-none object-contain sm:h-16"
               />
@@ -3990,7 +4224,9 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPrivacyTermsInitialTab('privacy');
-                  setIsPrivacyTermsModalOpen(true);
+                  setCurrentView('privacy');
+                  window.history.pushState({}, '', '/privacy');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className="cursor-pointer font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#151515] dark:hover:text-white"
               >
@@ -4001,7 +4237,9 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPrivacyTermsInitialTab('terms');
-                  setIsPrivacyTermsModalOpen(true);
+                  setCurrentView('terms');
+                  window.history.pushState({}, '', '/terms');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className="cursor-pointer font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#151515] dark:hover:text-white"
               >
@@ -4017,7 +4255,7 @@ export default function App() {
           <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
         </Suspense>
       )}
-      {isPrivacyTermsModalOpen && (
+      {isPrivacyTermsModalOpen && currentView !== 'privacy' && currentView !== 'terms' && (
         <Suspense fallback={null}>
           <PrivacyTermsModal isOpen={isPrivacyTermsModalOpen} initialTab={privacyTermsInitialTab} onClose={() => setIsPrivacyTermsModalOpen(false)} />
         </Suspense>

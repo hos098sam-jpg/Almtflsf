@@ -35,6 +35,7 @@ interface LoginPageProps {
   onNavigate: (view: AppView) => void;
   onAuthSuccess: (user: User) => void | Promise<void>;
   initialRole?: 'student' | 'teacher' | 'parent' | 'admin';
+  onRoleChange?: (role: 'student' | 'parent') => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   sessionConflictNotice?: string | null;
@@ -54,6 +55,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onNavigate,
   onAuthSuccess,
   initialRole = 'student',
+  onRoleChange,
   theme = 'light',
   onToggleTheme,
   sessionConflictNotice,
@@ -476,28 +478,46 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               {/* Quick Role Switcher */}
               <div className="grid grid-cols-2 gap-1 p-1 bg-[#F3F4F6] dark:bg-[#0D0D0F] rounded-xl border border-neutral-200 dark:border-neutral-800 mb-3 text-xs font-bold text-center">
-                <button
-                  type="button"
-                  onClick={() => setRoleTab('student')}
-                  className={`py-2 rounded-lg transition-all cursor-pointer ${
+                <a
+                  href="/login"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoleTab('student');
+                    setError(null);
+                    setSuccessMsg(null);
+                    if (window.location.pathname !== '/login') {
+                      window.history.pushState({}, '', '/login');
+                    }
+                    onRoleChange?.('student');
+                  }}
+                  className={`block py-2 rounded-lg transition-all cursor-pointer ${
                     roleTab !== 'parent'
                       ? 'bg-[#E31B23] text-white shadow-sm'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-[#151515] dark:hover:text-white'
                   }`}
                 >
                   طالب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoleTab('parent')}
-                  className={`py-2 rounded-lg transition-all cursor-pointer ${
+                </a>
+                <a
+                  href="/login/parent"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRoleTab('parent');
+                    setError(null);
+                    setSuccessMsg(null);
+                    if (window.location.pathname !== '/login/parent') {
+                      window.history.pushState({}, '', '/login/parent');
+                    }
+                    onRoleChange?.('parent');
+                  }}
+                  className={`block py-2 rounded-lg transition-all cursor-pointer ${
                     roleTab === 'parent'
                       ? 'bg-[#E31B23] text-white shadow-sm'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-[#151515] dark:hover:text-white'
                   }`}
                 >
                   ولي أمر
-                </button>
+                </a>
               </div>
 
               {/* Single-Device Eviction / Force Logout Alert */}
@@ -608,14 +628,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       <div className="flex-grow border-t border-[#E4E4E7] dark:border-[#27272A]"></div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setRoleTab('student')}
+                    <a
+                      href="/login"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setRoleTab('student');
+                        setError(null);
+                        setSuccessMsg(null);
+                        if (window.location.pathname !== '/login') {
+                          window.history.pushState({}, '', '/login');
+                        }
+                        onRoleChange?.('student');
+                      }}
                       className="w-full py-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#E31B23] font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <UserIcon className="w-4 h-4 text-[#E31B23]" />
                       <span>العودة لتسجيل دخول الطالب</span>
-                    </button>
+                    </a>
                   </form>
                 ) : (
                 <form onSubmit={handleLogin} className="space-y-3">

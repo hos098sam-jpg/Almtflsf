@@ -6619,6 +6619,8 @@ app.post("/api/auth/signup", rateLimiter(15, 60 * 1000), async (req, res) => {
     });
     const nowIso = new Date().toISOString();
 
+    const resolvedRole = existing?.role || 'student';
+    const isStaffRole = resolvedRole === 'admin' || resolvedRole === 'teacher' || resolvedRole === 'assistant';
     const newUser: any = {
       ...(existing || {}),
       id: newId,
@@ -6631,17 +6633,17 @@ app.post("/api/auth/signup", rateLimiter(15, 60 * 1000), async (req, res) => {
       phone: cleanPhone,
       parentPhone: primaryParent,
       fatherPhone: fatherPhone || existing?.fatherPhone || '',
-      motherPhone: motherPhone || existing?.motherPhone || '',
+      motherPhone: isStaffRole ? '' : (motherPhone || existing?.motherPhone || ''),
       parentJob: parentJob || existing?.parentJob || '',
       schoolYear: schoolYear || existing?.schoolYear || 'الصف الأول الثانوي',
       division: division !== undefined ? division : (existing?.division || ''),
       governorate: governorate || existing?.governorate || 'السويس',
-      schoolName: schoolName || existing?.schoolName || '',
-      educationSystem: educationSystem || existing?.educationSystem || 'عربي',
+      schoolName: isStaffRole ? '' : (schoolName || existing?.schoolName || ''),
+      educationSystem: isStaffRole ? '' : (educationSystem || existing?.educationSystem || ''),
       religion: religion || existing?.religion || 'التربية الدينية الإسلامية',
       gender: gender || existing?.gender || 'ذكر',
       email: generatedEmail,
-      role: existing?.role || 'student',
+      role: resolvedRole,
       platform: 'al_motafalsifa',
       status: 'active',
       current_session_token: deviceSessionId,

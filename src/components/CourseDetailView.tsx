@@ -60,7 +60,7 @@ const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ de
 const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
-import { uploadOptimizedImage } from '../utils/imageUtils';
+import { uploadOptimizedImage, compressImageFile } from '../utils/imageUtils';
 import { matchesUrlId } from '../utils/urlRouter';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -685,11 +685,16 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         setReceiptImageUrl(uploadedUrl);
       }
     } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') setReceiptImageUrl(reader.result);
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressed = await compressImageFile(file, 800, 0.75);
+        if (compressed) setReceiptImageUrl(compressed);
+      } catch {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') setReceiptImageUrl(reader.result);
+        };
+        reader.readAsDataURL(file);
+      }
     }
   };
 
@@ -845,6 +850,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     return { days, hours: pad(hours), mins: pad(mins), secs: pad(secs) };
   };
 
+  const navigateToDedicatedLiveStudio = (sessionToOpen: LiveClassSession) => {
+    setActiveLiveStudioSession(sessionToOpen);
+    try {
+      window.history.pushState({}, '', `/live/${encodeURIComponent(sessionToOpen.id)}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch {}
+  };
+
   const handleOpenInteractiveStudio = async (vid: LessonVideo, startLiveNow = false) => {
     if (!currentUser) {
       onOpenAuth();
@@ -865,14 +878,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           const json = await res.json().catch(() => null);
           if (res.ok && json?.session) {
             setCourseLiveSessions((prev) => prev.map((s) => (s.id === json.session.id ? json.session : s)));
-            setActiveLiveStudioSession(json.session);
+            navigateToDedicatedLiveStudio(json.session);
             setIsPreparingLiveStudio(false);
             return;
           }
         } catch {}
         setIsPreparingLiveStudio(false);
       }
-      setActiveLiveStudioSession(existing);
+      navigateToDedicatedLiveStudio(existing);
       return;
     }
 
@@ -917,7 +930,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             if (stJson?.session) targetSession = stJson.session;
           }
           setCourseLiveSessions((prev) => [targetSession, ...prev.filter((s) => s.id !== targetSession.id)]);
-          setActiveLiveStudioSession(targetSession);
+          navigateToDedicatedLiveStudio(targetSession);
           setIsPreparingLiveStudio(false);
           return;
         }
@@ -960,7 +973,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    setActiveLiveStudioSession(fallbackSession);
+    navigateToDedicatedLiveStudio(fallbackSession);
   };
 
   // Dedicated handler to play a video in the Top Stage (أعلى فهرس الدروس)

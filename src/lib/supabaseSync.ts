@@ -904,7 +904,7 @@ export async function supabaseSignupStudent(
       parentJob: (profileData.parentJob || '').trim(),
       schoolName: (profileData.schoolName || '').trim(),
       governorate: (profileData.governorate || 'السويس').trim(),
-      educationSystem: (profileData.educationSystem || 'عربي').trim(),
+      educationSystem: (profileData.educationSystem || '').trim(),
       division: (profileData.division || '').trim(),
       gender: (profileData.gender || 'ذكر').trim() as any,
       religion: (profileData.religion || 'التربية الدينية الإسلامية').trim(),

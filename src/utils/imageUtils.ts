@@ -1,136 +1,230 @@
 /**
  * High-performance browser image compression and safe storage utilities.
- * Prevents localStorage quota exceeded errors and large cloud payload limits.
+ * Automatically compresses course covers, exam questions, and logos to lightweight WebP
+ * (typically 40KB - 70KB) using client-side Canvas before saving or uploading,
+ * dramatically saving Supabase database storage and egress quota.
  */
 
-export async function compressImageFile(
-  file: File,
-  maxDimension: number = 1000,
-  quality: number = 0.75
-): Promise<string> {
-  // If not an image or SVG/GIF, fallback to direct FileReader
-  if (!file.type.startsWith('image/') || file.type.includes('svg') || file.type.includes('gif')) {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    });
-  }
+export type ImageTypePreset = 'course_cover' | 'exam_question' | 'logo' | 'general' | 'essay';
 
-  return new Promise((resolve) => {
+export interface ImageCompressionOptions {
+  preset?: ImageTypePreset;
+  maxWidth?: number;
+  maxHeight?: number;
+  quality?: number;
+  targetMaxBytes?: number;
+}
+
+const PRESET_CONFIGS: Record<ImageTypePreset, { maxWidth: number; maxHeight: number; quality: number; targetMaxBytes: number }> = {
+  course_cover: { maxWidth: 800, maxHeight: 800, quality: 0.75, targetMaxBytes: 70 * 1024 },
+  exam_question: { maxWidth: 1000, maxHeight: 1000, quality: 0.75, targetMaxBytes: 75 * 1024 },
+  logo: { maxWidth: 500, maxHeight: 500, quality: 0.8, targetMaxBytes: 50 * 1024 },
+  general: { maxWidth: 800, maxHeight: 800, quality: 0.75, targetMaxBytes: 70 * 1024 },
+  essay: { maxWidth: 1000, maxHeight: 1000, quality: 0.72, targetMaxBytes: 75 * 1024 },
+};
+
+/**
+ * Loads an image from a File, Blob, or Data URL.
+ */
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = src;
+  });
+}
+
+function readFileAsDataUrl(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const resultStr = typeof e.target?.result === 'string' ? e.target.result : '';
-      if (!resultStr) {
-        resolve('');
-        return;
-      }
-
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let { width, height } = img;
-
-          if (width > maxDimension || height > maxDimension) {
-            if (width > height) {
-              height = Math.round((height * maxDimension) / width);
-              width = maxDimension;
-            } else {
-              width = Math.round((width * maxDimension) / height);
-              height = maxDimension;
-            }
-          }
-
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, width);
-          canvas.height = Math.max(1, height);
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(resultStr);
-            return;
-          }
-
-          // Render with white background to prevent black background on transparent PNG conversion
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
-
-          // Convert to efficient WebP or JPEG with 0.70 quality for ~120KB handwriting images
-          let compressed = '';
-          try {
-            compressed = canvas.toDataURL('image/webp', quality);
-            if (!compressed.startsWith('data:image/webp')) {
-              compressed = canvas.toDataURL('image/jpeg', quality);
-            }
-          } catch {
-            compressed = canvas.toDataURL('image/jpeg', quality);
-          }
-          resolve(compressed || resultStr);
-        } catch (err) {
-          console.warn('Canvas compression fallback to raw data URL:', err);
-          resolve(resultStr);
-        }
-      };
-
-      img.onerror = () => {
-        resolve(resultStr);
-      };
-
-      img.src = resultStr;
-    };
-
-    reader.onerror = () => resolve('');
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Failed to read file'));
     reader.readAsDataURL(file);
   });
 }
 
-export async function compressBase64Image(
-  dataUrl: string,
-  maxDimension: number = 1000,
-  quality: number = 0.75
+/**
+ * Estimates byte size from a data URL string.
+ */
+export function estimateDataUrlByteSize(dataUrl: string): number {
+  if (!dataUrl || !dataUrl.includes(',')) return 0;
+  const base64Str = dataUrl.split(',')[1] || '';
+  return Math.round((base64Str.length * 3) / 4);
+}
+
+/**
+ * Core Canvas-based Image Compressor:
+ * Resizes proportionally to standard bounds and encodes as WebP (with JPEG fallback)
+ * at quality 0.75, iteratively optimizing if needed to reach ~40-70KB.
+ */
+export async function compressImage(
+  input: File | Blob | string,
+  options?: ImageCompressionOptions
 ): Promise<string> {
-  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image') || dataUrl.length < 80000) {
-    return dataUrl;
+  if (!input) return '';
+
+  const preset = options?.preset || 'general';
+  const cfg = PRESET_CONFIGS[preset] || PRESET_CONFIGS.general;
+  const maxWidth = options?.maxWidth || cfg.maxWidth;
+  const maxHeight = options?.maxHeight || cfg.maxHeight;
+  let quality = typeof options?.quality === 'number' ? options.quality : cfg.quality;
+  const targetMaxBytes = options?.targetMaxBytes || cfg.targetMaxBytes;
+
+  // If SVG or direct vector file, retain as Data URL or return as-is
+  if (input instanceof File && (input.type.includes('svg') || input.name.endsWith('.svg'))) {
+    return readFileAsDataUrl(input);
   }
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-
-        const compressed = canvas.toDataURL('image/jpeg', quality);
-        resolve(compressed);
-      } catch (e) {
-        resolve(dataUrl);
+  try {
+    let rawSrc = '';
+    if (typeof input === 'string') {
+      rawSrc = input;
+      // If it's already a tiny WebP data URL under 50KB, return as-is
+      if (rawSrc.startsWith('data:image/webp') && rawSrc.length < 70000) {
+        return rawSrc;
       }
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
+    } else {
+      rawSrc = await readFileAsDataUrl(input);
+    }
+
+    if (!rawSrc) return '';
+
+    const img = await loadImageElement(rawSrc);
+    let origWidth = img.naturalWidth || img.width;
+    let origHeight = img.naturalHeight || img.height;
+
+    if (!origWidth || !origHeight) return rawSrc;
+
+    // Proportional downscaling
+    let targetWidth = origWidth;
+    let targetHeight = origHeight;
+
+    if (targetWidth > maxWidth || targetHeight > maxHeight) {
+      const ratio = Math.min(maxWidth / targetWidth, maxHeight / targetHeight);
+      targetWidth = Math.max(1, Math.round(targetWidth * ratio));
+      targetHeight = Math.max(1, Math.round(targetHeight * ratio));
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return rawSrc;
+
+    // Fill white background to prevent dark transparent conversion artifacts
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    // Primary compression: WebP with standard quality
+    let result = '';
+    try {
+      result = canvas.toDataURL('image/webp', quality);
+      if (!result.startsWith('data:image/webp')) {
+        result = canvas.toDataURL('image/jpeg', quality);
+      }
+    } catch {
+      result = canvas.toDataURL('image/jpeg', quality);
+    }
+
+    // Iterative pass if image is still above targetMaxBytes (ensures 40KB - 70KB target range)
+    let currentBytes = estimateDataUrlByteSize(result);
+    if (currentBytes > targetMaxBytes && quality > 0.5) {
+      const scaleDownRatio = 0.82;
+      const secondWidth = Math.max(1, Math.round(targetWidth * scaleDownRatio));
+      const secondHeight = Math.max(1, Math.round(targetHeight * scaleDownRatio));
+
+      const secondCanvas = document.createElement('canvas');
+      secondCanvas.width = secondWidth;
+      secondCanvas.height = secondHeight;
+      const secondCtx = secondCanvas.getContext('2d');
+      if (secondCtx) {
+        secondCtx.fillStyle = '#FFFFFF';
+        secondCtx.fillRect(0, 0, secondWidth, secondHeight);
+        secondCtx.drawImage(canvas, 0, 0, secondWidth, secondHeight);
+        const secondQuality = Math.max(0.55, quality - 0.12);
+        try {
+          const secondResult = secondCanvas.toDataURL('image/webp', secondQuality);
+          if (secondResult.startsWith('data:image/webp')) {
+            result = secondResult;
+          }
+        } catch {}
+      }
+    }
+
+    return result || rawSrc;
+  } catch (err) {
+    console.warn('[ImageCompressor] Fallback to raw data:', err);
+    if (typeof input === 'string') return input;
+    try {
+      return await readFileAsDataUrl(input);
+    } catch {
+      return '';
+    }
+  }
+}
+
+/**
+ * Backward-compatible helper for File objects.
+ * Automatically compresses to WebP with maxDimension constraint and ~40-70KB target size.
+ */
+export async function compressImageFile(
+  file: File,
+  maxDimension: number = 800,
+  quality: number = 0.75
+): Promise<string> {
+  const preset: ImageTypePreset = maxDimension <= 500 ? 'logo' : maxDimension <= 800 ? 'course_cover' : 'exam_question';
+  return compressImage(file, {
+    maxWidth: maxDimension,
+    maxHeight: maxDimension,
+    quality,
+    preset,
   });
+}
+
+/**
+ * Backward-compatible helper for Base64 Data URL strings.
+ */
+export async function compressBase64Image(
+  dataUrl: string,
+  maxDimension: number = 800,
+  quality: number = 0.75
+): Promise<string> {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) {
+    return dataUrl;
+  }
+  // If already WebP and lightweight, no recompression needed
+  if (dataUrl.startsWith('data:image/webp') && dataUrl.length < 75000) {
+    return dataUrl;
+  }
+  return compressImage(dataUrl, {
+    maxWidth: maxDimension,
+    maxHeight: maxDimension,
+    quality,
+  });
+}
+
+/**
+ * Specialized compressor for Course Covers (max 800px, WebP, ~40-60KB).
+ */
+export async function compressCourseCover(input: File | Blob | string): Promise<string> {
+  return compressImage(input, { preset: 'course_cover' });
+}
+
+/**
+ * Specialized compressor for Exam Question Images & Options (max 1000px, WebP, ~50-70KB).
+ */
+export async function compressQuestionImage(input: File | Blob | string): Promise<string> {
+  return compressImage(input, { preset: 'exam_question' });
+}
+
+/**
+ * Specialized compressor for Platform Logos and Badges (max 500px, WebP, ~30-50KB).
+ */
+export async function compressPlatformLogo(input: File | Blob | string): Promise<string> {
+  return compressImage(input, { preset: 'logo' });
 }
 
 /**
@@ -153,7 +247,6 @@ export function safeSetLocalStorage(key: string, value: string): boolean {
     if (isQuotaError) {
       console.warn(`⚠️ [LocalStorage] مساحة التخزين ممتلئة عند حفظ ${key}. جاري تنظيف الملفات المؤقتة القديمة...`);
       try {
-        // Clean non-essential cached keys
         const nonEssentialKeys = [
           'al_motafalsifa_cached_logs',
           'al_motafalsifa_temp_draft',
@@ -166,12 +259,9 @@ export function safeSetLocalStorage(key: string, value: string): boolean {
           }
         });
 
-        // Retry saving
         localStorage.setItem(key, value);
-        console.log(`✅ [LocalStorage] تم حفظ ${key} بنجاح بعد تنظيف التخزين المؤقت.`);
         return true;
-      } catch (retryErr) {
-        console.warn(`⚠️ [LocalStorage] تعذر الحفظ محلياً حتى بعد التنظيف (${key}) - سيتم الاعتماد على المزامنة السحابية وقاعدة البيانات.`);
+      } catch {
         return false;
       }
     }
@@ -182,20 +272,29 @@ export function safeSetLocalStorage(key: string, value: string): boolean {
 }
 
 /**
- * Compresses an image file and uploads it to /api/storage/upload-image (Supabase Storage / disk).
- * Cleanly falls back to the compressed DataURL if offline or storage bucket is unconfigured.
+ * Compresses an image file to WebP (40-70KB) and uploads it to /api/storage/upload-image.
+ * Gracefully falls back to the compressed DataURL if offline or storage bucket is unconfigured.
  */
 export async function uploadOptimizedImage(
   file: File,
   folder: string = 'general',
-  maxDimension: number = 1000,
-  quality: number = 0.72,
+  maxDimension: number = 800,
+  quality: number = 0.75,
   authHeaders?: Record<string, string>
 ): Promise<string> {
-  const compressed = await compressImageFile(file, maxDimension, quality);
+  const preset: ImageTypePreset =
+    folder.includes('cover') ? 'course_cover' : folder.includes('exam') ? 'exam_question' : 'general';
+  const compressed = await compressImage(file, {
+    maxWidth: maxDimension,
+    maxHeight: maxDimension,
+    quality,
+    preset,
+  });
+
   if (!compressed || !compressed.startsWith('data:image/')) {
     return compressed;
   }
+
   try {
     const res = await fetch('/api/storage/upload-image', {
       method: 'POST',
@@ -213,8 +312,7 @@ export async function uploadOptimizedImage(
       }
     }
   } catch {
-    // Fallback gracefully to compressed base64 data URL
+    // Fallback gracefully to compressed WebP base64 data URL
   }
   return compressed;
 }
-

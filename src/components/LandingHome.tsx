@@ -1091,15 +1091,17 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 <section className="relative overflow-hidden rounded-2xl border border-[#27272A] bg-gradient-to-br from-[#151515] via-[#16161A] to-[#0D0D0F] px-6 pt-8 pb-6 text-white transition-colors dark:border-[#E4E4E7] dark:from-[#FFFFFF] dark:via-[#F3F4F6] dark:to-[#F3F4F6] dark:text-[#151515] sm:px-8 sm:pt-10 sm:pb-8 lg:px-10">
                   <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-[1fr_auto]">
                     <div className="min-w-0 space-y-4 text-center md:text-right">
-                      <h1
-                        className="font-display font-black leading-[1.2] tracking-tight text-white dark:text-[#151515]"
-                        style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.75rem)', textWrap: 'balance' }}
-                      >
-                        {activeSettings.heroTitle || (
-                          <>
-                            منصتك الأولى <span className="text-[#E31B23]">لتعلم وفهم المواد الدراسية والتفوق</span>
-                          </>
-                        )}
+                      <h1 className="flex justify-center md:justify-start">
+                        <img
+                          src="/assets/aistudio/motafalsifa_wordmark.webp"
+                          alt={activeSettings.heroTitle || 'منصة المتفلسفة'}
+                          width={900}
+                          height={305}
+                          fetchPriority="high"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="h-auto w-full max-w-[300px] select-none object-contain sm:max-w-[400px] lg:max-w-[460px]"
+                        />
                       </h1>
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-2 md:justify-start">
                         <button
@@ -1145,7 +1147,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               onClick={() => !isVisualEditMode && onOpenAuth('parent')}
                               className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap px-3 text-xs font-bold text-white/85 underline-offset-4 hover:text-[#E31B23] hover:underline dark:text-[#151515] dark:hover:text-[#E31B23] sm:text-sm"
                             >
-                              <span>متابعة ولي الأمر</span>
+                              <span className="bg-[#e80909] rounded-[21px] mr-[2px] pt-[7px] pb-[7px] pl-[20px] pr-[13px] mb-[2px] mt-[1px] ml-[-2px] text-[#ffffff] text-[19px] font-['Courier_New']">متابعة ولي الأمر</span>
                             </button>
                           </>
                         )}
@@ -1570,19 +1572,57 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         {/* Header Row: Faceted Medallion (Right) + Title */}
                         <div className="flex items-start gap-3 pl-9">
                           <span className="relative mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center drop-shadow-[0_2px_0_rgba(181,18,27,0.65)] transition-transform duration-300 group-hover:scale-105">
-                            <svg
-                              viewBox="0 0 60 60"
-                              aria-hidden="true"
-                              className="absolute inset-0 h-full w-full"
-                            >
-                              <polygon
-                                points="30,3 44,6 54,16 57,30 54,44 44,54 30,57 16,54 6,44 3,30 6,16 16,6"
-                                className="fill-[#F87171] stroke-[#DC2626] dark:fill-[#EF4444] dark:stroke-[#FCA5A5]/60"
-                                strokeWidth="2.5"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
-                            <IconComp className="relative z-10 h-5 w-5 text-[#151515]" strokeWidth={2.4} />
+                            {feat.number === '02' ? (
+                              <svg
+                                viewBox="0 0 60 60"
+                                aria-label="علامة استفهام"
+                                className="h-full w-full"
+                                fill="none"
+                              >
+                                <path
+                                  d="M 41 19 C 41 12 36 8 29.5 8 C 22.5 8 18 13 18 19 C 18 25 22.5 28 27 30 C 30.2 31.5 31 33.5 31 37"
+                                  className="stroke-[#DC2626] dark:stroke-[#FCA5A5]/70"
+                                  strokeWidth="12.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                                <path
+                                  d="M 41 19 C 41 12 36 8 29.5 8 C 22.5 8 18 13 18 19 C 18 25 22.5 28 27 30 C 30.2 31.5 31 33.5 31 37"
+                                  className="stroke-[#F87171] dark:stroke-[#EF4444]"
+                                  strokeWidth="8"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                                <circle
+                                  cx="31"
+                                  cy="49.5"
+                                  r="6.2"
+                                  className="fill-[#DC2626] dark:fill-[#FCA5A5]/70"
+                                />
+                                <circle
+                                  cx="31"
+                                  cy="49.5"
+                                  r="4.2"
+                                  className="fill-[#F87171] dark:fill-[#EF4444]"
+                                />
+                              </svg>
+                            ) : (
+                              <>
+                                <svg
+                                  viewBox="0 0 60 60"
+                                  aria-hidden="true"
+                                  className="absolute inset-0 h-full w-full"
+                                >
+                                  <polygon
+                                    points="30,3 44,6 54,16 57,30 54,44 44,54 30,57 16,54 6,44 3,30 6,16 16,6"
+                                    className="fill-[#F87171] stroke-[#DC2626] dark:fill-[#EF4444] dark:stroke-[#FCA5A5]/60"
+                                    strokeWidth="2.5"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                                <IconComp className="relative z-10 h-5 w-5 text-[#151515]" strokeWidth={2.4} />
+                              </>
+                            )}
                           </span>
                           <h3 className="font-display text-base sm:text-lg font-black leading-snug text-[#151515] dark:text-[#FFFFFF] pt-1">
                             {feat.title}

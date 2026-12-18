@@ -11,6 +11,7 @@ export interface ParsedAppRoute {
   teacherId?: string;
   adminTab?: string;
   tab?: string;
+  sessionId?: string;
   reviewOnly?: boolean;
   isProtectedMediaRoute?: boolean;
   isAuthRequiredRoute?: boolean;
@@ -80,7 +81,11 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
     return { view: 'signup' };
   }
   if (lowerFirst === 'login' || lowerFirst === 'signin') {
-    return { view: 'login' };
+    const roleParam = (queryParams.get('role') || urlTab || second || '').toLowerCase();
+    return { view: 'login', tab: roleParam === 'parent' ? 'parent' : 'student' };
+  }
+  if (lowerFirst === 'parent-login') {
+    return { view: 'login', tab: 'parent' };
   }
 
   // Dedicated standalone exam review route: /exam-review/:submissionId
@@ -88,6 +93,15 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
     return {
       view: 'exam_review',
       submissionId: second || undefined,
+      isAuthRequiredRoute: true,
+    };
+  }
+
+  // Dedicated standalone live classroom studio route: /live/:roomId or /live/:sessionId
+  if (lowerFirst === 'live' && second) {
+    return {
+      view: 'live_studio',
+      sessionId: second,
       isAuthRequiredRoute: true,
     };
   }
@@ -170,6 +184,21 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
       };
     }
 
+    if ((third || '').toLowerCase() === 'lessons') {
+      return {
+        view: 'course_detail',
+        courseId,
+        tab: 'lessons',
+      };
+    }
+    if ((third || '').toLowerCase() === 'enroll') {
+      return {
+        view: 'course_detail',
+        courseId,
+        tab: 'enroll',
+      };
+    }
+
     return {
       view: 'course_detail',
       courseId,
@@ -197,6 +226,15 @@ export function parsePathnameToRoute(pathname: string): ParsedAppRoute {
   }
   if (lowerFirst === 'assistant') {
     return { view: 'assistant_workspace', isAuthRequiredRoute: true };
+  }
+  if (lowerFirst === 'account') {
+    return { view: 'my_account', isAuthRequiredRoute: true };
+  }
+  if (lowerFirst === 'dashboard' || lowerFirst === 'student-dashboard') {
+    return { view: 'student_dashboard', isAuthRequiredRoute: true };
+  }
+  if (lowerFirst === 'my-courses') {
+    return { view: 'my_courses', isAuthRequiredRoute: true };
   }
 
   if (lowerFirst === 'admin') {
@@ -334,13 +372,14 @@ export function buildPathFromState(params: {
   courseId?: string | null;
   examId?: string | null;
   submissionId?: string | null;
+  sessionId?: string | null;
   reviewOnly?: boolean;
   media?: CourseMediaRouteParams | null;
   teacherId?: string | null;
   adminTab?: string | null;
   tab?: string | null;
 }): string {
-  const { view, courseId, examId, submissionId, reviewOnly, media, teacherId, adminTab, tab } = params;
+  const { view, courseId, examId, submissionId, sessionId, reviewOnly, media, teacherId, adminTab, tab } = params;
 
   switch (view) {
     case 'home':
@@ -348,7 +387,7 @@ export function buildPathFromState(params: {
     case 'signup':
       return '/register';
     case 'login':
-      return '/login';
+      return tab === 'parent' ? '/login/parent' : '/login';
     case 'courses':
       return '/courses';
     case 'forum':
@@ -367,8 +406,10 @@ export function buildPathFromState(params: {
       return '/userprofile/courses';
     case 'my_account':
       return '/userprofile/account';
+    case 'live_studio':
+      return sessionId ? `/live/${encodeURIComponent(sessionId)}` : '/courses';
     case 'exam_review':
-      return submissionId ? `/userprofile/attempts/${encodeURIComponent(submissionId)}` : '/userprofile/account';
+      return submissionId ? `/exam-review/${encodeURIComponent(submissionId)}` : '/userprofile/account';
     case 'exam_take': {
       const rawExam = String(examId || media?.examId || '').trim();
       const rawCourse = String(courseId || '').trim();
@@ -392,6 +433,8 @@ export function buildPathFromState(params: {
         fullPath = `${base}/exam/${encodeURIComponent(toCleanUrlId(media.examId) || media.examId)}`;
       } else if (cleanLesson) {
         fullPath = `${base}/sections/${encodeURIComponent(cleanLesson)}`;
+      } else if (tab === 'lessons') {
+        fullPath = `${base}/lessons`;
       }
       if (tab && tab !== 'lessons' && !media?.videoId && !media?.fileId && !media?.examId) {
         fullPath += `?tab=${encodeURIComponent(tab)}`;
