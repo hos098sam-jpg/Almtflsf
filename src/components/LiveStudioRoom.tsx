@@ -1,63 +1,61 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FileImage,
+  FileText,
+  FolderOpen,
+  Hand,
+  Link2,
+  Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
-  Video as VideoIcon,
-  VideoOff,
-  MonitorUp,
-  PhoneOff,
-  Radio,
-  Users,
-  Hand,
-  MessageSquare,
-  FileText,
-  ChevronRight,
-  ChevronLeft,
-  Maximize2,
   Minimize2,
+  MonitorOff,
+  MonitorUp,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PhoneOff,
+  Power,
+  Radio,
+  RefreshCw,
   Send,
-  X,
+  ShieldAlert,
   Trash2,
   Upload,
-  RotateCcw,
-  ShieldAlert,
-  ExternalLink,
-  FolderOpen,
-  Lock,
-  RefreshCw,
-  ZoomIn,
-  ZoomOut,
-  Square,
-  Circle,
-  ArrowUpRight,
-  PenTool,
-  Highlighter,
-  Eraser,
-  Crosshair,
-  CheckCircle2,
-  Link2,
-  Power,
-  Sun,
-  Moon,
+  Users,
+  Volume2,
+  X,
 } from 'lucide-react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
-import * as pdfjsLib from 'pdfjs-dist';
 import type {
-  User,
+  IAgoraRTCClient,
+  ILocalAudioTrack,
+  ILocalVideoTrack,
+  IRemoteAudioTrack,
+  IRemoteVideoTrack,
+} from 'agora-rtc-sdk-ng';
+import type {
   LiveClassSession,
-  LiveSessionMaterial,
   LivePrivateQuestion,
   LiveRaiseHandRequest,
+  LiveSessionMaterial,
+  User,
 } from '../types';
 import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
+import {
+  LiveWhiteboardStage,
+  type BoardTemplate,
+  type StudioFileItem,
+} from './LiveWhiteboardStage';
 
-try {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
-} catch {}
+// In agora-rtc-sdk-ng v4, AudienceLatencyLevelType.AUDIENCE_LEVEL_ULTRA_LOW_LATENCY = 2
+// (whereas 1 is standard low latency). Using literal 2 avoids runtime access to a `declare enum`.
+const AUDIENCE_ULTRA_LOW_LATENCY_LEVEL = 2;
 
 export interface LiveStudioRoomProps {
   session: LiveClassSession;
@@ -67,15 +65,11 @@ export interface LiveStudioRoomProps {
   onSessionUpdated?: (updated: LiveClassSession) => void;
 }
 
-type DrawTool = 'stroke' | 'highlighter' | 'eraser' | 'rect' | 'circle' | 'arrow' | 'laser';
-
-interface StrokeElement {
-  id: string;
-  pageKey: string;
-  kind: 'stroke' | 'highlighter' | 'rect' | 'circle' | 'arrow';
-  color: string;
-  strokeWidth: number;
-  points: number[];
+interface ParticipantEntry {
+  userId: string;
+  userName: string;
+  userPhone?: string;
+  isTeacher?: boolean;
 }
 
 export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
@@ -92,6 +86,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     },
     [onUpdateSession, onSessionUpdated]
   );
+
   const isTeacher = Boolean(
     currentUser &&
       (currentUser.role === 'admin' ||
@@ -100,113 +95,74 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         currentUser.isAssistant)
   );
 
-  // WebSocket & Supabase Realtime fallback for real-time synchronization
+  // Realtime signaling (WebSocket + Supabase Broadcast) — ONLY for hand-raise, status, Q&A, presence.
+  // Drawing strokes and whiteboard content are NEVER sent over Supabase, HTTP, or WebSocket.
   const wsRef = useRef<WebSocket | null>(null);
   const sbChannelRef = useRef<any>(null);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
-  const [sbConnected, setSbConnected] = useState<boolean>(false);
 
-  // Agora client refs & states
-  const agoraClientRef = useRef<any>(null);
-  const localAudioTrackRef = useRef<any>(null);
-  const localVideoTrackRef = useRef<any>(null);
-  const localScreenTrackRef = useRef<any>(null);
-  const teacherCamStageRef = useRef<HTMLDivElement>(null);
-  const screenShareStageRef = useRef<HTMLDivElement>(null);
-  const studentSelfCamRef = useRef<HTMLDivElement>(null);
-  const remoteSpeakerStageRef = useRef<HTMLDivElement>(null);
-  const remoteTeacherVideoTrackRef = useRef<any>(null);
-  const remoteSpeakerUidsRef = useRef<Set<string>>(new Set());
+  // Agora RTC refs & state (Screen share + Microphone ONLY — zero camera tracks)
+  const agoraClientRef = useRef<IAgoraRTCClient | null>(null);
+  const localAudioTrackRef = useRef<ILocalAudioTrack | null>(null);
+  const localScreenTrackRef = useRef<ILocalVideoTrack | null>(null);
+  const remoteScreenTrackRef = useRef<IRemoteVideoTrack | null>(null);
+  const remoteScreenUidRef = useRef<string | null>(null);
+  const remoteAudioTracksRef = useRef<Map<string, IRemoteAudioTrack>>(new Map());
+  const micExplicitlyMutedRef = useRef<boolean>(false);
+  const speakerRolePromotedRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const isJoiningRef = useRef<boolean>(false);
+  const joinSeqRef = useRef<number>(0);
+
+  const stageCaptureRef = useRef<HTMLDivElement | null>(null);
+  const studentViewportRef = useRef<HTMLDivElement | null>(null);
+  const screenShareStageRef = useRef<HTMLDivElement | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
+  const localBlobUrlsRef = useRef<Set<string>>(new Set());
 
   const [agoraStatus, setAgoraStatus] = useState<'idle' | 'connecting' | 'live' | 'error'>('idle');
   const [agoraError, setAgoraError] = useState<string | null>(null);
-  const [agoraPermissionWarning, setAgoraPermissionWarning] = useState<'denied' | 'no_device' | null>(null);
+  const [micWarning, setMicWarning] = useState<'denied' | 'no_device' | null>(null);
   const [activeAgoraAccount, setActiveAgoraAccount] = useState<1 | 2>(1);
+  const activeAgoraAccountRef = useRef<1 | 2>(1);
+  activeAgoraAccountRef.current = activeAgoraAccount;
   const [micEnabled, setMicEnabled] = useState<boolean>(false);
-  const [camEnabled, setCamEnabled] = useState<boolean>(false);
   const [screenSharing, setScreenSharing] = useState<boolean>(false);
-  const [remoteScreenSharing, setRemoteScreenSharing] = useState<boolean>(
-    Boolean((session.syncState as any)?.screenSharing)
-  );
-  const [hasRemoteTeacherVideo, setHasRemoteTeacherVideo] = useState<boolean>(false);
-  const [remoteSpeakerActive, setRemoteSpeakerActive] = useState<boolean>(false);
-  const [videoAutoplayBlocked, setVideoAutoplayBlocked] = useState<boolean>(false);
+  const [isStageCropped, setIsStageCropped] = useState<boolean>(false);
+  const [hasRemoteScreenVideo, setHasRemoteScreenVideo] = useState<boolean>(false);
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Session live status
+  // Session live status & notices
   const [sessionStatus, setSessionStatus] = useState<'scheduled' | 'live' | 'ended'>(
     session.status || 'scheduled'
   );
+  const sessionStatusRef = useRef<'scheduled' | 'live' | 'ended'>(session.status || 'scheduled');
+  sessionStatusRef.current = sessionStatus;
+  const [isEndingSession, setIsEndingSession] = useState<boolean>(false);
   const [studioNotice, setStudioNotice] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(
     null
   );
 
   const showNotice = useCallback((text: string, type: 'success' | 'error' | 'info' = 'info') => {
     setStudioNotice({ text, type });
-    setTimeout(() => setStudioNotice(null), 4000);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setStudioNotice(null), 4500);
   }, []);
 
-  // Interactive Live Stage State
-  const [activeMode, setActiveMode] = useState<'whiteboard' | 'pdf' | 'image' | 'video'>(
-    session.syncState?.activeMode || 'whiteboard'
-  );
-  const [activeMaterialId, setActiveMaterialId] = useState<string | null>(
-    session.syncState?.activeMaterialId || null
-  );
-  const [pdfPage, setPdfPage] = useState<number>(session.syncState?.pdfPage || 1);
-  const [pdfTotalPages, setPdfTotalPages] = useState<number>(session.syncState?.pdfTotalPages || 1);
-  const [zoomLevel, setZoomLevel] = useState<number>(session.syncState?.zoom || 1);
-  const [teacherCamSize, setTeacherCamSize] = useState<'corner' | 'fullscreen' | 'hidden'>(
-    session.syncState?.teacherCamSize || 'corner'
-  );
-  const [boardTheme, setBoardTheme] = useState<'light' | 'dark'>(
-    session.syncState?.boardTheme === 'dark' ? 'dark' : 'light'
-  );
-
-  // Scroll & Video sync refs
-  const stageScrollRef = useRef<HTMLDivElement>(null);
-  const lastScrollSentAtRef = useRef<number>(0);
-  const lastLaserSentAtRef = useRef<number>(0);
-  const syncPersistTimerRef = useRef<any>(null);
-  const pendingVideoSyncRef = useRef<{ currentTime: number; playing: boolean; updatedAt?: number } | null>(
-    session.syncState?.activeMode === 'video'
-      ? {
-          currentTime: Number(session.syncState.videoCurrentTime || 0),
-          playing: Boolean(session.syncState.videoPlaying),
-          updatedAt: session.syncState.videoUpdatedAt,
-        }
-      : null
-  );
-
-  // PDF.js renderer state
-  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
-  const pdfDocRef = useRef<any>(null);
-  const [pdfLoading, setPdfLoading] = useState<boolean>(false);
-  const [pdfFallbackIframe, setPdfFallbackIframe] = useState<boolean>(false);
-
-  // Whiteboard & Overlay drawing tools
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageContainerRef = useRef<HTMLDivElement>(null);
-  const [tool, setTool] = useState<DrawTool>('stroke');
-  const [color, setColor] = useState<string>(
-    session.syncState?.boardTheme === 'dark' ? '#FFFFFF' : '#0F172A'
-  );
-  const [strokeWidth, setStrokeWidth] = useState<number>(3);
-  const isDrawingRef = useRef<boolean>(false);
-  const activeStrokeIdRef = useRef<string | null>(null);
-  const lastStrokeSentAtRef = useRef<number>(0);
-  const lastSentPointsLenRef = useRef<number>(0);
-  const strokesRef = useRef<StrokeElement[]>([]);
-  const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
-  const laserTimeoutRef = useRef<any>(null);
-
-  // Panels & Sidebars state
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(true);
-  const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(true);
-  const [activeRightTab, setActiveRightTab] = useState<'requests' | 'roster' | 'qa'>('requests');
+  // Teacher local stage state (whiteboard templates & files box)
+  const [template, setTemplate] = useState<BoardTemplate>('light');
+  const [localFiles, setLocalFiles] = useState<StudioFileItem[]>([]);
+  const [activeFileId, setActiveFileId] = useState<string | null>(null);
+  const [pdfPage, setPdfPage] = useState<number>(1);
+  const [filesPanelOpen, setFilesPanelOpen] = useState<boolean>(true);
+  const [managePanelOpen, setManagePanelOpen] = useState<boolean>(true);
+  const [activeManageTab, setActiveManageTab] = useState<'requests' | 'roster' | 'qa'>('requests');
   const [isUploadingMat, setIsUploadingMat] = useState<boolean>(false);
-  const [externalUrlInput, setExternalUrlInput] = useState<string>('');
-  const [externalTitleInput, setExternalTitleInput] = useState<string>('');
   const [showExternalAdd, setShowExternalAdd] = useState<boolean>(false);
+  const [externalTitleInput, setExternalTitleInput] = useState<string>('');
+  const [externalUrlInput, setExternalUrlInput] = useState<string>('');
 
   // Student interaction states
   const initialApproved = useMemo(
@@ -218,23 +174,26 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
   const [raiseHandStatus, setRaiseHandStatus] = useState<'idle' | 'pending' | 'approved'>(
     initialApproved ? 'approved' : 'idle'
   );
-  const [studentRequestType, setStudentRequestType] = useState<'audio' | 'av'>('audio');
+  const raiseHandStatusRef = useRef(raiseHandStatus);
+  raiseHandStatusRef.current = raiseHandStatus;
+
+  const [needsMicClick, setNeedsMicClick] = useState<boolean>(false);
   const [approvedSpeakerIds, setApprovedSpeakerIds] = useState<string[]>(
-    Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds : []
+    Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds.map(String) : []
   );
+  const [localRequests, setLocalRequests] = useState<LiveRaiseHandRequest[]>(
+    Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : []
+  );
+  const [localQuestions, setLocalQuestions] = useState<LivePrivateQuestion[]>(
+    Array.isArray(session.privateQuestions) ? session.privateQuestions : []
+  );
+  const [participantsRoster, setParticipantsRoster] = useState<ParticipantEntry[]>([]);
   const [qaDrawerOpen, setQaDrawerOpen] = useState<boolean>(false);
   const [studentMaterialsOpen, setStudentMaterialsOpen] = useState<boolean>(false);
   const [qaInput, setQaInput] = useState<string>('');
   const [isSendingQa, setIsSendingQa] = useState<boolean>(false);
-  const [localQuestions, setLocalQuestions] = useState<LivePrivateQuestion[]>(
-    session.privateQuestions || []
-  );
-  const [localRequests, setLocalRequests] = useState<LiveRaiseHandRequest[]>(
-    session.raiseHandRequests || []
-  );
-  const [participantsRoster, setParticipantsRoster] = useState<any[]>([]);
 
-  // Dynamic moving anti-tamper watermark position
+  // Dynamic moving anti-tamper watermark for students
   const [watermarkSlot, setWatermarkSlot] = useState<number>(0);
   useEffect(() => {
     if (isTeacher) return;
@@ -242,434 +201,200 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     return () => clearInterval(t);
   }, [isTeacher]);
 
-  // Video sync player state
-  const videoPlayerRef = useRef<HTMLVideoElement>(null);
-
-  const isEmbeddedFrame = typeof window !== 'undefined' && window.self !== window.top;
-  const currentPageKey = `${activeMode}_${activeMaterialId || 'main'}_${activeMode === 'pdf' ? pdfPage : 1}`;
-  const currentPageKeyRef = useRef(currentPageKey);
-  currentPageKeyRef.current = currentPageKey;
-
-  const activeMaterial = useMemo(
-    () => (session.materials || []).find((m) => m.id === activeMaterialId) || null,
-    [session.materials, activeMaterialId]
-  );
-
-  // --- Draw Engine ---
-  const drawSingleElement = (
-    ctx: CanvasRenderingContext2D,
-    el: StrokeElement,
-    width: number,
-    height: number
-  ) => {
-    if (!el.points || el.points.length < 4) return;
-    ctx.save();
-    ctx.strokeStyle = el.color || '#E31B23';
-    ctx.lineWidth = el.strokeWidth || 3;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (el.kind === 'highlighter') {
-      ctx.globalAlpha = 0.35;
-      ctx.lineWidth = (el.strokeWidth || 3) * 3.5;
-    }
-
-    if (el.kind === 'rect') {
-      const x1 = el.points[0] * width;
-      const y1 = el.points[1] * height;
-      const x2 = el.points[el.points.length - 2] * width;
-      const y2 = el.points[el.points.length - 1] * height;
-      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    } else if (el.kind === 'circle') {
-      const x1 = el.points[0] * width;
-      const y1 = el.points[1] * height;
-      const x2 = el.points[el.points.length - 2] * width;
-      const y2 = el.points[el.points.length - 1] * height;
-      const rx = Math.abs(x2 - x1) / 2;
-      const ry = Math.abs(y2 - y1) / 2;
-      const cx = (x1 + x2) / 2;
-      const cy = (y1 + y2) / 2;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (el.kind === 'arrow') {
-      const x1 = el.points[0] * width;
-      const y1 = el.points[1] * height;
-      const x2 = el.points[el.points.length - 2] * width;
-      const y2 = el.points[el.points.length - 1] * height;
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      const headLen = 14;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(el.points[0] * width, el.points[1] * height);
-      for (let i = 2; i < el.points.length; i += 2) {
-        ctx.lineTo(el.points[i] * width, el.points[i + 1] * height);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  const redrawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    const key = currentPageKeyRef.current;
-    for (const el of strokesRef.current) {
-      if (el.pageKey && el.pageKey !== key) continue;
-      drawSingleElement(ctx, el, canvas.width, canvas.height);
-    }
+  // Revoke local blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      localBlobUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {}
+      });
+      localBlobUrlsRef.current.clear();
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
   }, []);
 
-  const syncCanvasDimensions = useCallback(() => {
-    const canvas = canvasRef.current;
-    const container = stageContainerRef.current;
-    if (!canvas || !container) return;
-    const w = Math.max(300, container.clientWidth);
-    const h = Math.max(300, container.clientHeight);
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      redrawCanvas();
-    }
-  }, [redrawCanvas]);
-
+  // Track browser fullscreen state
   useEffect(() => {
-    syncCanvasDimensions();
-    redrawCanvas();
-    const onResize = () => syncCanvasDimensions();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [activeMode, activeMaterialId, pdfPage, zoomLevel, leftSidebarOpen, rightSidebarOpen, syncCanvasDimensions, redrawCanvas]);
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
-  // --- PDF.js Rendering Engine ---
-  useEffect(() => {
-    if (activeMode !== 'pdf' || !activeMaterial?.url) {
-      pdfDocRef.current = null;
-      setPdfFallbackIframe(false);
-      return;
-    }
+  const isEmbeddedFrame = typeof window !== 'undefined' && window.self !== window.top;
 
-    let cancelled = false;
-    setPdfLoading(true);
-    setPdfFallbackIframe(false);
+  // Combine session materials (PDF/image) with teacher's instant local files
+  const allStudioFiles = useMemo<StudioFileItem[]>(() => {
+    const remote: StudioFileItem[] = (session.materials || [])
+      .filter((m) => m.type === 'pdf' || m.type === 'image')
+      .map((m) => ({
+        id: m.id,
+        title: m.title,
+        type: m.type === 'pdf' ? 'pdf' : 'image',
+        url: m.url,
+        fileSize: m.fileSize,
+        isLocal: false,
+      }));
+    return [...localFiles, ...remote];
+  }, [localFiles, session.materials]);
 
-    (async () => {
-      try {
-        const loadingTask = pdfjsLib.getDocument({ url: activeMaterial.url });
-        const doc = await loadingTask.promise;
-        if (cancelled) return;
-        pdfDocRef.current = doc;
-        setPdfTotalPages(doc.numPages || 1);
-
-        const targetPage = Math.max(1, Math.min(doc.numPages || 1, pdfPage));
-        const page = await doc.getPage(targetPage);
-        if (cancelled) return;
-
-        const pdfCanvas = pdfCanvasRef.current;
-        if (!pdfCanvas) return;
-
-        const containerW = Math.max(360, (stageContainerRef.current?.clientWidth || 900) - 48);
-        const unscaledViewport = page.getViewport({ scale: 1 });
-        const baseScale = Math.min(2.2, containerW / unscaledViewport.width);
-        const viewport = page.getViewport({ scale: baseScale * zoomLevel });
-
-        pdfCanvas.width = viewport.width;
-        pdfCanvas.height = viewport.height;
-        const ctx = pdfCanvas.getContext('2d');
-        if (ctx) {
-          await page.render({ canvasContext: ctx, viewport, canvas: pdfCanvas }).promise;
-        }
-        setPdfLoading(false);
-      } catch {
-        if (!cancelled) {
-          setPdfLoading(false);
-          setPdfFallbackIframe(true);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeMode, activeMaterial?.url, pdfPage, zoomLevel]);
-
-  // --- 1. Dual Real-time Sync Setup (WebSocket + Supabase Broadcast + Polling Fallback) ---
-  const persistSyncStateDebounced = useCallback(
-    (syncState: any) => {
-      if (!isTeacher || !syncState) return;
-      if (syncPersistTimerRef.current) clearTimeout(syncPersistTimerRef.current);
-      syncPersistTimerRef.current = setTimeout(async () => {
-        try {
-          const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-          await fetch(`/api/live/sessions/${session.id}/sync`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ syncState }),
-          }).catch(() => {});
-        } catch {}
-      }, 650);
-    },
-    [isTeacher, session.id]
+  const imageFiles = useMemo(
+    () => allStudioFiles.filter((f) => f.type === 'image'),
+    [allStudioFiles]
   );
 
-  const sendWsMessage = useCallback(
-    (payload: any) => {
-      const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
-      if (wsOpen) {
+  const activeFile = useMemo(
+    () => allStudioFiles.find((f) => f.id === activeFileId) || null,
+    [allStudioFiles, activeFileId]
+  );
+
+  const activeRequests = useMemo(() => {
+    return localRequests.filter(
+      (r) => r.status === 'pending' || approvedSpeakerIds.includes(String(r.studentId))
+    );
+  }, [localRequests, approvedSpeakerIds]);
+
+  const pendingRequestCount = useMemo(
+    () => localRequests.filter((r) => r.status === 'pending' && !approvedSpeakerIds.includes(String(r.studentId))).length,
+    [localRequests, approvedSpeakerIds]
+  );
+
+  // --- Lightweight Signaling Helper (NO whiteboard/drawing payloads) ---
+  const sendSignal = useCallback(
+    async (payload: Record<string, any>, opts?: { skipWs?: boolean }): Promise<void> => {
+      if (!opts?.skipWs && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         try {
-          wsRef.current!.send(JSON.stringify(payload));
+          wsRef.current.send(JSON.stringify(payload));
         } catch {}
       }
       if (sbChannelRef.current) {
         try {
-          sbChannelRef.current.send({
+          const sendPromise = sbChannelRef.current.send({
             type: 'broadcast',
             event: 'live_event',
             payload: {
               ...payload,
-              _senderId: currentUser.id,
+              _senderId: String(currentUser.id),
               ...(payload.type === 'hand:raise' || payload.type === 'hand:cancel'
                 ? {
-                    studentId: currentUser.id,
+                    studentId: String(currentUser.id),
                     studentName: currentUser.name,
                     studentPhone: currentUser.phone,
                   }
                 : {}),
             },
           });
+          if (sendPromise && typeof sendPromise.then === 'function') {
+            await Promise.race([
+              sendPromise.catch(() => {}),
+              new Promise((resolve) => setTimeout(resolve, 800)),
+            ]);
+          }
         } catch {}
       }
-      if (
-        isTeacher &&
-        ['stage:material', 'pdf:view', 'video:sync', 'teacher:cam', 'teacher:screen', 'board:theme'].includes(payload.type) &&
-        payload.syncState
-      ) {
-        persistSyncStateDebounced(payload.syncState);
-      }
     },
-    [currentUser.id, currentUser.name, currentUser.phone, isTeacher, persistSyncStateDebounced]
+    [currentUser.id, currentUser.name, currentUser.phone]
   );
 
-  const applyRemoteScroll = useCallback((sx?: number, sy?: number) => {
-    const el = stageScrollRef.current;
-    if (!el) return;
-    requestAnimationFrame(() => {
-      if (typeof sx === 'number' && Number.isFinite(sx)) {
-        const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
-        el.scrollLeft = sx * maxX;
-      }
-      if (typeof sy === 'number' && Number.isFinite(sy)) {
-        const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
-        el.scrollTop = sy * maxY;
-      }
-    });
-  }, []);
-
-  // Agora speaker promotion / demotion helpers (defined with refs so WS/Broadcast listener uses latest)
-  const enableStudentSpeakerRef = useRef<(withCam?: boolean) => Promise<void>>(async () => {});
+  // Refs for speaker role promotion/demotion & forced disconnect so realtime listeners always invoke latest version
+  const enableStudentSpeakerRef = useRef<() => Promise<void>>(async () => {});
   const disableStudentSpeakerRef = useRef<() => Promise<void>>(async () => {});
+  const forceDisconnectOnSessionEndRef = useRef<() => void>(() => {});
+  const checkSessionStatusNowRef = useRef<() => Promise<void>>(async () => {});
 
-  const handleIncomingRealtimeEvent = useCallback(
+  const handleIncomingSignal = useCallback(
     (msg: any) => {
       try {
         if (!msg || typeof msg.type !== 'string') return;
         if (msg._senderId && String(msg._senderId) === String(currentUser.id)) return;
 
         if (msg.type === 'room:init') {
-          if (msg.syncState) {
-            if (msg.syncState.activeMode) setActiveMode(msg.syncState.activeMode);
-            if (msg.syncState.activeMaterialId !== undefined) setActiveMaterialId(msg.syncState.activeMaterialId);
-            if (msg.syncState.pdfPage) setPdfPage(msg.syncState.pdfPage);
-            if (msg.syncState.zoom) setZoomLevel(msg.syncState.zoom);
-            if (msg.syncState.teacherCamSize) setTeacherCamSize(msg.syncState.teacherCamSize);
-            if (typeof msg.syncState.screenSharing === 'boolean') {
-              setRemoteScreenSharing(msg.syncState.screenSharing);
+          if (msg.status && (msg.status === 'scheduled' || msg.status === 'live' || msg.status === 'ended')) {
+            if (msg.status === 'ended') {
+              forceDisconnectOnSessionEndRef.current();
+              return;
             }
-            if (msg.syncState.boardTheme === 'light' || msg.syncState.boardTheme === 'dark') {
-              setBoardTheme(msg.syncState.boardTheme);
+            if (!isTeacher) {
+              sessionStatusRef.current = msg.status;
+              setSessionStatus(msg.status);
             }
-            if (msg.syncState.scrollX !== undefined || msg.syncState.scrollY !== undefined) {
-              setTimeout(() => applyRemoteScroll(msg.syncState.scrollX, msg.syncState.scrollY), 180);
-            }
-            if (msg.syncState.activeMode === 'video') {
-              pendingVideoSyncRef.current = {
-                currentTime: Number(msg.syncState.videoCurrentTime || 0),
-                playing: Boolean(msg.syncState.videoPlaying),
-                updatedAt: msg.syncState.videoUpdatedAt,
-              };
-            }
-          }
-          if (Array.isArray(msg.strokes)) {
-            strokesRef.current = msg.strokes;
-            redrawCanvas();
           }
           if (Array.isArray(msg.approvedSpeakerIds)) {
-            setApprovedSpeakerIds(msg.approvedSpeakerIds);
+            setApprovedSpeakerIds(msg.approvedSpeakerIds.map(String));
           }
-          if (Array.isArray(msg.raiseHandRequests)) setLocalRequests(msg.raiseHandRequests);
-          if (Array.isArray(msg.privateQuestions)) setLocalQuestions(msg.privateQuestions);
+          if (isTeacher && Array.isArray(msg.raiseHandRequests)) {
+            setLocalRequests(msg.raiseHandRequests);
+          }
+          if (isTeacher && Array.isArray(msg.privateQuestions)) {
+            setLocalQuestions(msg.privateQuestions);
+          }
         } else if (msg.type === 'presence:sync') {
-          setParticipantsRoster(msg.participants || []);
-        } else if (
-          msg.type === 'stage:material' ||
-          msg.type === 'pdf:view' ||
-          msg.type === 'teacher:cam' ||
-          msg.type === 'teacher:screen' ||
-          msg.type === 'board:theme'
-        ) {
-          const s = msg.syncState || msg;
-          if (s.activeMode) setActiveMode(s.activeMode);
-          if (s.activeMaterialId !== undefined) setActiveMaterialId(s.activeMaterialId);
-          if (s.pdfPage !== undefined) setPdfPage(s.pdfPage);
-          if (s.zoom !== undefined) setZoomLevel(s.zoom);
-          if (s.teacherCamSize !== undefined) setTeacherCamSize(s.teacherCamSize);
-          if (typeof s.screenSharing === 'boolean') setRemoteScreenSharing(s.screenSharing);
-          if (s.boardTheme === 'light' || s.boardTheme === 'dark') setBoardTheme(s.boardTheme);
-          if (s.scrollX !== undefined || s.scrollY !== undefined) {
-            applyRemoteScroll(s.scrollX, s.scrollY);
-          }
-        } else if (msg.type === 'video:sync') {
-          const s = msg.syncState || msg;
-          setActiveMode('video');
-          if (s.activeMaterialId !== undefined || s.materialId !== undefined) {
-            setActiveMaterialId(s.activeMaterialId ?? s.materialId ?? null);
-          }
-          const targetTime = Number(s.videoCurrentTime ?? s.currentTime ?? 0);
-          const playing = Boolean(s.videoPlaying ?? s.playing);
-          pendingVideoSyncRef.current = { currentTime: targetTime, playing, updatedAt: s.videoUpdatedAt };
-          if (videoPlayerRef.current) {
-            if (Math.abs(videoPlayerRef.current.currentTime - targetTime) > 1.0) {
-              videoPlayerRef.current.currentTime = targetTime;
-            }
-            if (playing) {
-              videoPlayerRef.current
-                .play()
-                .then(() => setVideoAutoplayBlocked(false))
-                .catch(() => setVideoAutoplayBlocked(true));
-            } else {
-              videoPlayerRef.current.pause();
-              setVideoAutoplayBlocked(false);
-            }
-          }
-        } else if (msg.type === 'whiteboard:stroke-start' && msg.element?.id) {
-          const idx = strokesRef.current.findIndex((el) => el.id === msg.element.id);
-          if (idx >= 0) {
-            strokesRef.current[idx] = msg.element;
-          } else {
-            strokesRef.current.push(msg.element);
-          }
-          redrawCanvas();
-        } else if (msg.type === 'whiteboard:stroke-delta' && msg.id && Array.isArray(msg.points)) {
-          const existing = strokesRef.current.find((el) => el.id === msg.id);
-          if (!existing) {
-            strokesRef.current.push({
-              id: msg.id,
-              pageKey: msg.pageKey || currentPageKeyRef.current,
-              kind: msg.kind || 'stroke',
-              color: msg.color || '#0F172A',
-              strokeWidth: msg.strokeWidth || 3,
-              points: [...msg.points],
-            });
-          } else if (msg.replacePoints) {
-            existing.points = [...msg.points];
-          } else {
-            existing.points.push(...msg.points);
-          }
-          redrawCanvas();
-        } else if (msg.type === 'whiteboard:stroke' && msg.element?.id) {
-          const idx = strokesRef.current.findIndex((el) => el.id === msg.element.id);
-          if (idx >= 0) {
-            strokesRef.current[idx] = msg.element;
-          } else {
-            strokesRef.current.push(msg.element);
-          }
-          redrawCanvas();
-        } else if ((msg.type === 'whiteboard:erase' || msg.type === 'whiteboard:undo') && msg.elementId) {
-          strokesRef.current = strokesRef.current.filter((el) => el.id !== msg.elementId);
-          redrawCanvas();
-        } else if (msg.type === 'whiteboard:clear') {
-          const pk = msg.pageKey ? String(msg.pageKey) : '';
-          strokesRef.current = pk ? strokesRef.current.filter((el) => el.pageKey !== pk) : [];
-          redrawCanvas();
-        } else if (msg.type === 'laser:move') {
-          if (msg.active && typeof msg.x === 'number' && typeof msg.y === 'number') {
-            setLaserPos({ x: msg.x, y: msg.y });
-            if (laserTimeoutRef.current) clearTimeout(laserTimeoutRef.current);
-            laserTimeoutRef.current = setTimeout(() => setLaserPos(null), 1500);
-          } else {
-            setLaserPos(null);
+          if (Array.isArray(msg.participants)) {
+            setParticipantsRoster(msg.participants);
           }
         } else if (msg.type === 'hand:raise') {
-          if (isTeacher) {
+          if (isTeacher && msg.studentId) {
+            const sid = String(msg.studentId);
             setLocalRequests((prev) => [
               {
-                studentId: msg.studentId,
-                studentName: msg.studentName,
-                studentPhone: msg.studentPhone,
-                requestType: msg.requestType === 'av' ? 'av' : 'audio',
+                studentId: sid,
+                studentName: String(msg.studentName || 'طالب'),
+                studentPhone: msg.studentPhone || '',
+                requestType: 'audio',
                 requestedAt: new Date().toISOString(),
                 status: 'pending',
               },
-              ...prev.filter((r) => r.studentId !== msg.studentId),
+              ...prev.filter((r) => String(r.studentId) !== sid),
             ]);
-            showNotice(`✋ طلب مداخلة جديد من: ${msg.studentName}`, 'info');
+            showNotice(`طلب فتح ميكروفون من: ${msg.studentName || 'طالب'}`, 'info');
           }
         } else if (msg.type === 'hand:cancel') {
-          if (isTeacher) {
-            setLocalRequests((prev) => prev.filter((r) => r.studentId !== msg.studentId));
+          if (isTeacher && msg.studentId) {
+            const sid = String(msg.studentId);
+            setLocalRequests((prev) => prev.filter((r) => String(r.studentId) !== sid));
+            setApprovedSpeakerIds((prev) => prev.filter((id) => String(id) !== sid));
+          }
+        } else if (msg.type === 'hand:decision') {
+          if (Array.isArray(msg.approvedSpeakerIds)) {
+            setApprovedSpeakerIds(msg.approvedSpeakerIds.map(String));
+          }
+          if (!isTeacher && String(msg.studentId) === String(currentUser.id)) {
+            if (msg.decision === 'approved') {
+              setRaiseHandStatus('approved');
+              enableStudentSpeakerRef.current();
+            } else {
+              setRaiseHandStatus('idle');
+              showNotice('تم إنهاء التحدث وإعادتك لوضع المشاهدة.', 'info');
+              disableStudentSpeakerRef.current();
+            }
           }
         } else if (msg.type === 'qa:ask') {
-          if (isTeacher && msg.question) {
+          if (isTeacher && msg.question?.id) {
             setLocalQuestions((prev) => [
               msg.question,
               ...prev.filter((q) => q.id !== msg.question.id),
             ]);
-            showNotice(`💬 سؤال خاص جديد من: ${msg.question.studentName}`, 'info');
+            showNotice(`سؤال خاص جديد من: ${msg.question.studentName}`, 'info');
           }
-        } else if (msg.type === 'hand:decision') {
-          if (Array.isArray(msg.approvedSpeakerIds)) {
-            setApprovedSpeakerIds(msg.approvedSpeakerIds);
-          }
-          if (String(msg.studentId) === String(currentUser.id) && !isTeacher) {
-            if (msg.decision === 'approved') {
-              setRaiseHandStatus('approved');
-              showNotice('🎉 وافقت المعلمة على مداخلتك! اضغط على زر المايك أو الكاميرا بالأسفل للبدء.', 'success');
-              enableStudentSpeakerRef.current(msg.requestType === 'av');
-            } else {
-              setRaiseHandStatus('idle');
-              showNotice('تم إنهاء المداخلة وإعادتك لوضع الاستماع.', 'info');
-              disableStudentSpeakerRef.current();
-            }
-          }
-        } else if (msg.type === 'session:status') {
-          if (msg.status) {
-            setSessionStatus(msg.status);
-            if (msg.status === 'ended' && !isTeacher) {
-              showNotice('انتهت الحصة المباشرة. شكراً لحضورك!', 'info');
-            }
-          }
+        } else if (
+          msg.type === 'session:ended' ||
+          (msg.type === 'session:status' && msg.status === 'ended')
+        ) {
+          forceDisconnectOnSessionEndRef.current();
+        } else if (msg.type === 'session:status' && msg.status) {
+          sessionStatusRef.current = msg.status;
+          setSessionStatus(msg.status);
         }
       } catch {}
     },
-    [applyRemoteScroll, currentUser.id, isTeacher, redrawCanvas, showNotice]
+    [currentUser.id, isTeacher, showNotice]
   );
 
+  // Connect Supabase Realtime Broadcast/Presence + Express WebSocket
   useEffect(() => {
     let closedByCleanup = false;
-    let reconnectTimer: any = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // A) Supabase Realtime Broadcast + Presence channel (ensures full sync on Cloudflare Pages without Node WS)
     if (isSupabaseConfigured()) {
       const sb = getSupabaseClient();
       if (sb) {
@@ -682,12 +407,12 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         sbChannelRef.current = channel;
         channel
           .on('broadcast', { event: 'live_event' }, ({ payload }: any) => {
-            handleIncomingRealtimeEvent(payload);
+            handleIncomingSignal(payload);
           })
           .on('presence', { event: 'sync' }, () => {
             try {
               const state = channel.presenceState() || {};
-              const list: any[] = [];
+              const list: ParticipantEntry[] = [];
               Object.values(state).forEach((entries: any) => {
                 if (Array.isArray(entries) && entries[0] && !entries[0].isTeacher) {
                   list.push(entries[0]);
@@ -698,23 +423,19 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           })
           .subscribe(async (status: string) => {
             if (status === 'SUBSCRIBED') {
-              setSbConnected(true);
               try {
                 await channel.track({
-                  userId: currentUser.id,
+                  userId: String(currentUser.id),
                   userName: currentUser.name || 'مشارك',
                   userPhone: currentUser.phone || '',
                   isTeacher,
                 });
               } catch {}
-            } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-              setSbConnected(false);
             }
           });
       }
     }
 
-    // B) Express WebSocket (Primary when running on Node server)
     const connectWs = async () => {
       if (closedByCleanup) return;
       const token = (await getClientAuthToken()) || '';
@@ -724,7 +445,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       const wsUrl =
         `${protocol}//${window.location.host}/ws/live` +
         `?sessionId=${encodeURIComponent(session.id)}` +
-        `&userId=${encodeURIComponent(currentUser.id)}` +
+        `&userId=${encodeURIComponent(String(currentUser.id))}` +
         `&userName=${encodeURIComponent(currentUser.name || 'مشارك')}` +
         `&userPhone=${encodeURIComponent(currentUser.phone || '')}` +
         (token ? `&authToken=${encodeURIComponent(token)}` : '');
@@ -737,14 +458,14 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       };
       ws.onclose = () => {
         setWsConnected(false);
-        if (!closedByCleanup) {
+        if (!closedByCleanup && !(sessionStatusRef.current === 'ended' && !isTeacher)) {
           reconnectTimer = setTimeout(connectWs, 4500);
         }
       };
       ws.onerror = () => setWsConnected(false);
       ws.onmessage = (event) => {
         try {
-          handleIncomingRealtimeEvent(JSON.parse(event.data));
+          handleIncomingSignal(JSON.parse(event.data));
         } catch {}
       };
     };
@@ -754,11 +475,10 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     return () => {
       closedByCleanup = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (laserTimeoutRef.current) clearTimeout(laserTimeoutRef.current);
-      if (syncPersistTimerRef.current) clearTimeout(syncPersistTimerRef.current);
       try {
         wsRef.current?.close();
       } catch {}
+      wsRef.current = null;
       if (sbChannelRef.current) {
         try {
           getSupabaseClient()?.removeChannel(sbChannelRef.current);
@@ -766,103 +486,232 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         sbChannelRef.current = null;
       }
     };
-  }, [session.id, currentUser.id, currentUser.name, currentUser.phone, isTeacher, handleIncomingRealtimeEvent]);
+  }, [session.id, currentUser.id, currentUser.name, currentUser.phone, isTeacher, handleIncomingSignal]);
 
-  // C) Safety Polling Fallback ONLY when WS isn't active (Cloudflare Pages edge deployments)
-  useEffect(() => {
-    if (wsConnected) return;
-    const poll = async () => {
-      try {
-        const headers = await getClientAuthHeaders();
-        const res = await fetch(`/api/live/sessions?courseId=${encodeURIComponent(session.courseId)}`, { headers });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !Array.isArray(data.sessions)) return;
-        const fresh = data.sessions.find((s: any) => s.id === session.id);
-        if (!fresh) return;
+  // Reusable status sync helper (used by fallback polling & instant check when teacher leaves)
+  const checkSessionStatusNow = useCallback(async () => {
+    try {
+      const headers = await getClientAuthHeaders();
+      const res = await fetch(`/api/live/sessions?courseId=${encodeURIComponent(session.courseId)}`, { headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.sessions)) return;
+      const fresh = data.sessions.find((s: any) => s.id === session.id);
+      if (!fresh) return;
 
-        if (fresh.status && fresh.status !== sessionStatus) {
-          setSessionStatus(fresh.status);
-        }
-        if (isTeacher) {
-          if (Array.isArray(fresh.raiseHandRequests)) setLocalRequests(fresh.raiseHandRequests);
-          if (Array.isArray(fresh.privateQuestions)) setLocalQuestions(fresh.privateQuestions);
-        }
-        if (Array.isArray(fresh.approvedSpeakerIds)) {
-          setApprovedSpeakerIds(fresh.approvedSpeakerIds);
-          if (!isTeacher) {
-            const amIApproved = fresh.approvedSpeakerIds.some((id: string) => String(id) === String(currentUser.id));
-            if (amIApproved && raiseHandStatus !== 'approved') {
-              const myReq = (fresh.raiseHandRequests || []).find((r: any) => String(r.studentId) === String(currentUser.id));
-              setRaiseHandStatus('approved');
-              showNotice('🎉 وافقت المعلمة على مداخلتك! اضغط على زر المايك أو الكاميرا بالأسفل للبدء.', 'success');
-              enableStudentSpeakerRef.current(myReq?.requestType === 'av');
-            } else if (!amIApproved && raiseHandStatus === 'approved') {
-              setRaiseHandStatus('idle');
-              showNotice('تم إنهاء المداخلة وإعادتك لوضع الاستماع.', 'info');
-              disableStudentSpeakerRef.current();
-            }
+      if (fresh.status === 'ended' && sessionStatusRef.current !== 'ended') {
+        forceDisconnectOnSessionEndRef.current();
+        return;
+      }
+      if (fresh.status && fresh.status !== sessionStatusRef.current) {
+        sessionStatusRef.current = fresh.status;
+        setSessionStatus(fresh.status);
+      }
+      if (isTeacher) {
+        if (Array.isArray(fresh.raiseHandRequests)) setLocalRequests(fresh.raiseHandRequests);
+        if (Array.isArray(fresh.privateQuestions)) setLocalQuestions(fresh.privateQuestions);
+      }
+      if (Array.isArray(fresh.approvedSpeakerIds)) {
+        const ids = fresh.approvedSpeakerIds.map(String);
+        setApprovedSpeakerIds(ids);
+        if (!isTeacher) {
+          const amIApproved = ids.includes(String(currentUser.id));
+          if (amIApproved && raiseHandStatusRef.current !== 'approved') {
+            setRaiseHandStatus('approved');
+            enableStudentSpeakerRef.current();
+          } else if (!amIApproved && raiseHandStatusRef.current === 'approved') {
+            setRaiseHandStatus('idle');
+            showNotice('تم إنهاء التحدث وإعادتك لوضع المشاهدة.', 'info');
+            disableStudentSpeakerRef.current();
           }
         }
-        if (!isTeacher && !sbConnected && fresh.syncState) {
-          const s = fresh.syncState;
-          if (s.activeMode) setActiveMode(s.activeMode);
-          if (s.activeMaterialId !== undefined) setActiveMaterialId(s.activeMaterialId);
-          if (s.pdfPage !== undefined) setPdfPage(s.pdfPage);
-          if (s.zoom !== undefined) setZoomLevel(s.zoom);
-          if (s.teacherCamSize !== undefined) setTeacherCamSize(s.teacherCamSize);
-          if (s.boardTheme === 'light' || s.boardTheme === 'dark') setBoardTheme(s.boardTheme);
-          if (s.scrollX !== undefined || s.scrollY !== undefined) applyRemoteScroll(s.scrollX, s.scrollY);
-        }
-      } catch {}
-    };
-    const timer = setInterval(poll, 5000);
-    return () => clearInterval(timer);
-  }, [wsConnected, sbConnected, session.id, session.courseId, sessionStatus, isTeacher, currentUser.id, raiseHandStatus, applyRemoteScroll, showNotice]);
-
-  // --- 2. Agora Connection Engine (LIVE_BROADCASTING + Dual Account Failover) ---
-  const leaveAgoraLiveRoom = useCallback(async () => {
-    try {
-      if (localAudioTrackRef.current) {
-        localAudioTrackRef.current.stop();
-        localAudioTrackRef.current.close();
-      }
-      if (localVideoTrackRef.current) {
-        localVideoTrackRef.current.stop();
-        localVideoTrackRef.current.close();
-      }
-      if (localScreenTrackRef.current) {
-        localScreenTrackRef.current.stop();
-        localScreenTrackRef.current.close();
-      }
-      localAudioTrackRef.current = null;
-      localVideoTrackRef.current = null;
-      localScreenTrackRef.current = null;
-
-      if (agoraClientRef.current) {
-        await agoraClientRef.current.leave();
-        agoraClientRef.current = null;
       }
     } catch {}
-    remoteTeacherVideoTrackRef.current = null;
-    remoteSpeakerUidsRef.current.clear();
-    setMicEnabled(false);
-    setCamEnabled(false);
-    setScreenSharing(false);
-    setRemoteScreenSharing(false);
-    setHasRemoteTeacherVideo(false);
-    setRemoteSpeakerActive(false);
-    setAgoraStatus('idle');
+  }, [session.id, session.courseId, isTeacher, currentUser.id, showNotice]);
+
+  checkSessionStatusNowRef.current = checkSessionStatusNow;
+
+  // Safety polling fallback ONLY when WebSocket is disconnected (e.g. Cloudflare Pages edge)
+  useEffect(() => {
+    if (wsConnected || sessionStatus === 'ended') return;
+    const timer = setInterval(() => {
+      void checkSessionStatusNow();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [wsConnected, sessionStatus, checkSessionStatusNow]);
+
+  // --- Agora Engine (Screen Share + Audio ONLY, Ultra-Low Latency Audience) ---
+  // Synchronously closes local mic/screen tracks & detaches Agora client (safe for beforeunload/pagehide)
+  const detachAndCloseAgoraTracksSync = useCallback((): IAgoraRTCClient | null => {
+    joinSeqRef.current += 1;
+    isJoiningRef.current = false;
+
+    const audioTrack = localAudioTrackRef.current;
+    localAudioTrackRef.current = null;
+    if (audioTrack) {
+      try {
+        audioTrack.stop();
+      } catch {}
+      try {
+        audioTrack.close();
+      } catch {}
+    }
+
+    const screenTrack = localScreenTrackRef.current;
+    localScreenTrackRef.current = null;
+    if (screenTrack) {
+      try {
+        screenTrack.stop();
+      } catch {}
+      try {
+        screenTrack.close();
+      } catch {}
+    }
+
+    remoteAudioTracksRef.current.forEach((track) => {
+      try {
+        track.stop();
+      } catch {}
+    });
+    remoteAudioTracksRef.current.clear();
+
+    const remoteScreen = remoteScreenTrackRef.current;
+    remoteScreenTrackRef.current = null;
+    remoteScreenUidRef.current = null;
+    if (remoteScreen) {
+      try {
+        remoteScreen.stop();
+      } catch {}
+    }
+    if (screenShareStageRef.current) {
+      try {
+        screenShareStageRef.current.innerHTML = '';
+      } catch {}
+    }
+
+    speakerRolePromotedRef.current = false;
+
+    const client = agoraClientRef.current;
+    agoraClientRef.current = null;
+    if (client) {
+      try {
+        client.removeAllListeners?.();
+      } catch {}
+    }
+    return client;
   }, []);
 
+  const leaveAgoraLiveRoom = useCallback(
+    async (opts?: { skipStateUpdate?: boolean }) => {
+      const client = detachAndCloseAgoraTracksSync();
+      if (client && client.connectionState !== 'DISCONNECTED') {
+        try {
+          await client.leave();
+        } catch {}
+      }
+      if (!opts?.skipStateUpdate && isMountedRef.current) {
+        setMicEnabled(false);
+        setScreenSharing(false);
+        setIsStageCropped(false);
+        setHasRemoteScreenVideo(false);
+        setAudioAutoplayBlocked(false);
+        setNeedsMicClick(false);
+        setAgoraStatus('idle');
+      }
+    },
+    [detachAndCloseAgoraTracksSync]
+  );
+
+  // Immediately kick students (and disconnect any extra teacher tabs) when the session ends
+  const forceDisconnectOnSessionEnd = useCallback(() => {
+    const alreadyEnded = sessionStatusRef.current === 'ended' && !agoraClientRef.current && !isJoiningRef.current;
+    sessionStatusRef.current = 'ended';
+    void leaveAgoraLiveRoom();
+    if (!isTeacher && wsRef.current) {
+      try {
+        wsRef.current.close(1000, 'session_ended');
+      } catch {}
+    }
+    if (!isMountedRef.current || alreadyEnded) return;
+    setSessionStatus('ended');
+    setRaiseHandStatus('idle');
+    setQaDrawerOpen(false);
+    setStudentMaterialsOpen(false);
+    setAgoraError(null);
+    notifySessionUpdated({ ...session, status: 'ended', approvedSpeakerIds: [] });
+    if (!isTeacher) {
+      showNotice('أنهت المعلمة البث المباشر. تم إخراجك من الغرفة تلقائياً.', 'info');
+    }
+  }, [isTeacher, leaveAgoraLiveRoom, notifySessionUpdated, session, showNotice]);
+
+  forceDisconnectOnSessionEndRef.current = forceDisconnectOnSessionEnd;
+
+  // Sync if parent updates session.status to ended
+  useEffect(() => {
+    if (session.status === 'ended' && sessionStatusRef.current !== 'ended') {
+      forceDisconnectOnSessionEnd();
+    }
+  }, [session.status, forceDisconnectOnSessionEnd]);
+
+  // Minute-protection rule 1: immediately close mic/screen and leave Agora on tab close / reload / unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+    const handleBeforeUnload = () => {
+      const client = detachAndCloseAgoraTracksSync();
+      if (client && client.connectionState !== 'DISCONNECTED') {
+        try {
+          void client.leave().catch(() => {});
+        } catch {}
+      }
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.close(1000, 'page_unload');
+        } catch {}
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
+      void leaveAgoraLiveRoom({ skipStateUpdate: true });
+    };
+  }, [detachAndCloseAgoraTracksSync, leaveAgoraLiveRoom]);
+
   const joinAgoraLiveRoom = useCallback(
-    async (forcedAccount?: 1 | 2, allowRetryFailover: boolean = true) => {
-      await leaveAgoraLiveRoom();
+    async (forcedAccount?: 1 | 2, allowRetryFailover: boolean = true, forceReconnect: boolean = false) => {
+      // Never burn Agora minutes for an ended session or a student waiting in the lobby
+      if (sessionStatusRef.current === 'ended' || (!isTeacher && sessionStatusRef.current !== 'live')) {
+        return;
+      }
+
+      // Minute-protection rule 2: block duplicate simultaneous connections
+      if (!forceReconnect) {
+        const existingClient = agoraClientRef.current;
+        if (isJoiningRef.current || (existingClient && existingClient.connectionState !== 'DISCONNECTED')) {
+          return;
+        }
+      } else {
+        await leaveAgoraLiveRoom();
+      }
+
+      const mySeq = ++joinSeqRef.current;
+      isJoiningRef.current = true;
+      const isStaleAttempt = () =>
+        !isMountedRef.current ||
+        mySeq !== joinSeqRef.current ||
+        sessionStatusRef.current === 'ended' ||
+        (!isTeacher && sessionStatusRef.current !== 'live');
+
+      let createdClient: IAgoraRTCClient | null = null;
       setAgoraStatus('connecting');
       setAgoraError(null);
-      setAgoraPermissionWarning(null);
+      setMicWarning(null);
 
       try {
         const headers = await getClientAuthHeaders();
+        if (isStaleAttempt()) return;
+
         const acctQuery = forcedAccount ? `&account=${forcedAccount}` : '';
         const res = await fetch(
           `/api/live/agora/token?channel=${encodeURIComponent(session.agoraChannel)}&courseId=${encodeURIComponent(
@@ -871,153 +720,233 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           { headers }
         );
         const data = await res.json().catch(() => ({}));
+        if (isStaleAttempt()) return;
+
+        if (!isTeacher && (data?.sessionEnded || (res.status === 403 && String(data?.error || '').includes('انتهت')))) {
+          forceDisconnectOnSessionEndRef.current();
+          return;
+        }
         if (!res.ok || !data.success || !data.appId) {
-          throw new Error(data?.error || 'تعذر جلب رمز الاتصال بخدمة البث المباشر.');
+          throw new Error(data?.error || 'تعذر الاتصال بخدمة البث المباشر.');
         }
 
         if (data.activeAccount === 1 || data.activeAccount === 2) {
+          activeAgoraAccountRef.current = data.activeAccount;
           setActiveAgoraAccount(data.activeAccount);
         }
 
+        if (agoraClientRef.current && agoraClientRef.current.connectionState !== 'DISCONNECTED') {
+          return;
+        }
+
         AgoraRTC.setLogLevel(4);
+        AgoraRTC.onAutoplayFailed = () => {
+          setAudioAutoplayBlocked(true);
+        };
+
         const client = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
+        createdClient = client;
         agoraClientRef.current = client;
 
         const effectiveHost = isTeacher || Boolean(data.isHost);
-        await client.setClientRole(effectiveHost ? 'host' : 'audience');
+        if (effectiveHost) {
+          await client.setClientRole('host');
+          if (!isTeacher && !isStaleAttempt()) {
+            speakerRolePromotedRef.current = true;
+            setRaiseHandStatus('approved');
+            setNeedsMicClick(true);
+          }
+        } else {
+          await client.setClientRole('audience', {
+            level: AUDIENCE_ULTRA_LOW_LATENCY_LEVEL as any,
+          });
+        }
+        if (isStaleAttempt()) {
+          if (agoraClientRef.current === client) agoraClientRef.current = null;
+          if (client.connectionState !== 'DISCONNECTED') await client.leave().catch(() => {});
+          return;
+        }
 
-        client.on('user-published', async (remoteUser: any, mediaType: 'video' | 'audio') => {
+        client.on('user-published', async (remoteUser, mediaType) => {
           try {
+            if (isStaleAttempt()) return;
             await client.subscribe(remoteUser, mediaType);
+            if (isStaleAttempt()) return;
+            const rUid = String(remoteUser.uid);
+
             if (mediaType === 'audio' && remoteUser.audioTrack) {
-              remoteUser.audioTrack.play();
-            }
-            if (mediaType === 'video' && remoteUser.videoTrack) {
-              const rUid = String(remoteUser.uid || '');
-              if (!isTeacher) {
-                remoteTeacherVideoTrackRef.current = remoteUser.videoTrack;
-                const targetEl = remoteScreenSharingRef.current && screenShareStageRef.current
-                  ? screenShareStageRef.current
-                  : teacherCamStageRef.current;
-                if (targetEl) {
-                  targetEl.innerHTML = '';
-                  remoteUser.videoTrack.play(targetEl);
-                }
-                setHasRemoteTeacherVideo(true);
-              } else if (isTeacher && remoteSpeakerStageRef.current) {
-                remoteSpeakerUidsRef.current.add(rUid);
-                let tile = remoteSpeakerStageRef.current.querySelector(`[data-speaker-uid="${rUid}"]`) as HTMLElement | null;
-                if (!tile) {
-                  tile = document.createElement('div');
-                  tile.setAttribute('data-speaker-uid', rUid);
-                  tile.className = 'w-40 aspect-video rounded-xl overflow-hidden border-2 border-emerald-500 bg-slate-900 shadow-xl shrink-0';
-                  remoteSpeakerStageRef.current.appendChild(tile);
-                }
-                tile.innerHTML = '';
-                remoteUser.videoTrack.play(tile);
-                setRemoteSpeakerActive(remoteSpeakerUidsRef.current.size > 0);
+              remoteAudioTracksRef.current.set(rUid, remoteUser.audioTrack);
+              try {
+                remoteUser.audioTrack.play();
+              } catch {
+                setAudioAutoplayBlocked(true);
               }
+            }
+
+            // Any published video track in this room is the teacher's shared screen (no cameras).
+            if (mediaType === 'video' && remoteUser.videoTrack && !isTeacher) {
+              remoteScreenTrackRef.current = remoteUser.videoTrack;
+              remoteScreenUidRef.current = rUid;
+              if (screenShareStageRef.current) {
+                screenShareStageRef.current.innerHTML = '';
+                remoteUser.videoTrack.play(screenShareStageRef.current, { fit: 'contain' });
+              }
+              setHasRemoteScreenVideo(true);
             }
           } catch {}
         });
 
-        client.on('user-unpublished', (remoteUser: any, mediaType: 'video' | 'audio') => {
-          if (mediaType === 'video') {
-            const rUid = String(remoteUser?.uid || '');
-            if (!isTeacher) {
-              remoteTeacherVideoTrackRef.current = null;
-              setHasRemoteTeacherVideo(false);
-            } else {
-              remoteSpeakerUidsRef.current.delete(rUid);
-              const tile = remoteSpeakerStageRef.current?.querySelector(`[data-speaker-uid="${rUid}"]`);
-              if (tile) tile.remove();
-              setRemoteSpeakerActive(remoteSpeakerUidsRef.current.size > 0);
-            }
+        client.on('user-unpublished', (remoteUser, mediaType) => {
+          const rUid = String(remoteUser?.uid ?? '');
+          if (mediaType === 'audio') {
+            remoteAudioTracksRef.current.delete(rUid);
+          }
+          if (mediaType === 'video' && !isTeacher && rUid === remoteScreenUidRef.current) {
+            remoteScreenTrackRef.current = null;
+            remoteScreenUidRef.current = null;
+            if (screenShareStageRef.current) screenShareStageRef.current.innerHTML = '';
+            setHasRemoteScreenVideo(false);
           }
         });
 
-        client.on('user-left', (remoteUser: any) => {
-          const rUid = String(remoteUser?.uid || '');
-          if (isTeacher && rUid) {
-            remoteSpeakerUidsRef.current.delete(rUid);
-            const tile = remoteSpeakerStageRef.current?.querySelector(`[data-speaker-uid="${rUid}"]`);
-            if (tile) tile.remove();
-            setRemoteSpeakerActive(remoteSpeakerUidsRef.current.size > 0);
+        client.on('user-left', (remoteUser) => {
+          const rUid = String(remoteUser?.uid ?? '');
+          remoteAudioTracksRef.current.delete(rUid);
+          if (!isTeacher && rUid === remoteScreenUidRef.current) {
+            remoteScreenTrackRef.current = null;
+            remoteScreenUidRef.current = null;
+            if (screenShareStageRef.current) screenShareStageRef.current.innerHTML = '';
+            setHasRemoteScreenVideo(false);
+          }
+          // Immediate safety check in case the teacher ended the broadcast and a realtime packet was missed
+          if (!isTeacher && sessionStatusRef.current === 'live') {
+            void checkSessionStatusNowRef.current();
           }
         });
 
-        await client.join(data.appId, data.channel, data.token || null, data.uid || null);
+        if (client.connectionState !== 'DISCONNECTED') return;
+        await client.join(data.appId, data.channel, data.token || null, data.uid ?? null);
 
-        // Keep microphone and camera off on initial room entry so browser media permissions
-        // are requested strictly upon an explicit user button click (toggleTeacherMic / toggleTeacherCam).
-        if (effectiveHost) {
-          setMicEnabled(false);
-          setCamEnabled(false);
+        if (isStaleAttempt()) {
+          if (agoraClientRef.current === client) agoraClientRef.current = null;
+          if (client.connectionState !== 'DISCONNECTED') await client.leave().catch(() => {});
+          return;
         }
-
         setAgoraStatus('live');
       } catch (err: any) {
+        if (createdClient && agoraClientRef.current === createdClient) {
+          agoraClientRef.current = null;
+          if (createdClient.connectionState !== 'DISCONNECTED') {
+            await createdClient.leave().catch(() => {});
+          }
+        }
+        if (isStaleAttempt()) return;
         const msg = String(err?.message || '').toLowerCase();
         if (allowRetryFailover && (msg.includes('token') || msg.includes('gateway') || msg.includes('dynamic'))) {
-          const fallbackAccount: 1 | 2 = (forcedAccount || activeAgoraAccount) === 1 ? 2 : 1;
-          return joinAgoraLiveRoom(fallbackAccount, false);
+          const fallbackAccount: 1 | 2 = (forcedAccount || activeAgoraAccountRef.current) === 1 ? 2 : 1;
+          isJoiningRef.current = false;
+          return joinAgoraLiveRoom(fallbackAccount, false, true);
         }
         setAgoraStatus('error');
         setAgoraError(err?.message || 'فشل الانضمام لغرفة البث المباشر.');
+      } finally {
+        if (mySeq === joinSeqRef.current) {
+          isJoiningRef.current = false;
+        }
       }
     },
-    [session.agoraChannel, session.courseId, session.id, isTeacher, activeAgoraAccount, leaveAgoraLiveRoom]
+    [session.agoraChannel, session.courseId, session.id, isTeacher, leaveAgoraLiveRoom]
   );
 
+  // Join automatically: teachers while session isn't ended; students only once session is live
+  const shouldJoinAgora = isTeacher ? sessionStatus !== 'ended' : sessionStatus === 'live';
   useEffect(() => {
-    joinAgoraLiveRoom();
+    if (!shouldJoinAgora) {
+      void leaveAgoraLiveRoom();
+      return;
+    }
+    void joinAgoraLiveRoom();
     return () => {
-      leaveAgoraLiveRoom();
+      void leaveAgoraLiveRoom({ skipStateUpdate: !isMountedRef.current });
     };
-  }, [session.agoraChannel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.agoraChannel, isTeacher, shouldJoinAgora]);
 
-  // Re-attach local camera preview if teacher hides and restores cam widget
+  // Ensure student remote screen track stays mounted when stage updates
   useEffect(() => {
-    if (isTeacher && teacherCamSize !== 'hidden' && localVideoTrackRef.current && teacherCamStageRef.current) {
+    if (isTeacher || !hasRemoteScreenVideo || !remoteScreenTrackRef.current || !screenShareStageRef.current) {
+      return;
+    }
+    const container = screenShareStageRef.current;
+    if (container.childElementCount === 0) {
       try {
-        teacherCamStageRef.current.innerHTML = '';
-        localVideoTrackRef.current.play(teacherCamStageRef.current);
+        remoteScreenTrackRef.current.play(container, { fit: 'contain' });
       } catch {}
     }
-  }, [teacherCamSize, isTeacher]);
+  }, [isTeacher, hasRemoteScreenVideo]);
 
-  // Student speaker promotion (upgrades Agora role cleanly; mic/cam tracks are created only when student clicks the unlocked controls)
-  const speakerRolePromotedRef = useRef<boolean>(false);
-  const enableStudentSpeaker = useCallback(
-    async (_withCam: boolean = false) => {
-      if (speakerRolePromotedRef.current) return;
-      speakerRolePromotedRef.current = true;
+  const handleResumeAutoplayAudio = () => {
+    remoteAudioTracksRef.current.forEach((track) => {
       try {
-        const client = agoraClientRef.current;
-        if (!client) {
-          speakerRolePromotedRef.current = false;
+        track.play();
+      } catch {}
+    });
+    setAudioAutoplayBlocked(false);
+  };
+
+  // --- Student Speaker Promotion / Demotion (Microphone ONLY, NO Camera) ---
+  const enableStudentSpeaker = useCallback(async () => {
+    if (speakerRolePromotedRef.current) return;
+    speakerRolePromotedRef.current = true;
+    try {
+      const client = agoraClientRef.current;
+      if (!client) {
+        speakerRolePromotedRef.current = false;
+        return;
+      }
+
+      const headers = await getClientAuthHeaders();
+      const res = await fetch(
+        `/api/live/agora/token?channel=${encodeURIComponent(session.agoraChannel)}&courseId=${encodeURIComponent(
+          session.courseId
+        )}&sessionId=${encodeURIComponent(session.id)}&account=${activeAgoraAccount}`,
+        { headers }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.token) {
+        await client.renewToken(data.token);
+      }
+
+      await client.setClientRole('host');
+
+      // Activate microphone only (never camera). If browser blocks without direct gesture, show button.
+      try {
+        const micTrack = await AgoraRTC.createMicrophoneAudioTrack({
+          encoderConfig: 'speech_standard',
+          AEC: true,
+          ANS: true,
+          AGC: true,
+        });
+        if (!isMountedRef.current || sessionStatusRef.current === 'ended' || agoraClientRef.current !== client) {
+          try { micTrack.stop(); micTrack.close(); } catch {}
           return;
         }
-
-        const headers = await getClientAuthHeaders();
-        const res = await fetch(
-          `/api/live/agora/token?channel=${encodeURIComponent(session.agoraChannel)}&courseId=${encodeURIComponent(
-            session.courseId
-          )}&sessionId=${encodeURIComponent(session.id)}&account=${activeAgoraAccount}`,
-          { headers }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data?.success && data?.token) {
-          await client.renewToken(data.token);
-        }
-
-        await client.setClientRole('host');
+        localAudioTrackRef.current = micTrack;
+        await client.publish([micTrack]);
+        setMicEnabled(true);
+        setNeedsMicClick(false);
+        setMicWarning(null);
+        showNotice('وافقت المعلمة! الميكروفون مفتوح الآن ويمكنك التحدث.', 'success');
       } catch {
-        speakerRolePromotedRef.current = false;
+        setMicEnabled(false);
+        setNeedsMicClick(true);
+        showNotice('وافقت المعلمة! اضغط على زر فتح الميكروفون بالأسفل للتحدث.', 'success');
       }
-    },
-    [session.agoraChannel, session.courseId, session.id, activeAgoraAccount]
-  );
+    } catch {
+      speakerRolePromotedRef.current = false;
+      showNotice('تعذر تفعيل وضع المتحدث. حاول مرة أخرى.', 'error');
+    }
+  }, [session.agoraChannel, session.courseId, session.id, activeAgoraAccount, showNotice]);
 
   const disableStudentSpeaker = useCallback(async () => {
     speakerRolePromotedRef.current = false;
@@ -1029,96 +958,123 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         localAudioTrackRef.current.close();
         localAudioTrackRef.current = null;
       }
-      if (localVideoTrackRef.current) {
-        if (client) await client.unpublish(localVideoTrackRef.current).catch(() => {});
-        localVideoTrackRef.current.stop();
-        localVideoTrackRef.current.close();
-        localVideoTrackRef.current = null;
-      }
       if (client && !isTeacher) {
-        await client.setClientRole('audience');
+        await client.setClientRole('audience', {
+          level: AUDIENCE_ULTRA_LOW_LATENCY_LEVEL as any,
+        });
       }
-      setMicEnabled(false);
-      setCamEnabled(false);
     } catch {}
+    setMicEnabled(false);
+    setNeedsMicClick(false);
   }, [isTeacher]);
 
   enableStudentSpeakerRef.current = enableStudentSpeaker;
   disableStudentSpeakerRef.current = disableStudentSpeaker;
 
-  // Teacher A/V Controls
-  const toggleTeacherMic = async () => {
+  const toggleStudentMic = async () => {
+    const client = agoraClientRef.current;
+    if (!client || raiseHandStatus !== 'approved') return;
     try {
-      if (!localAudioTrackRef.current && agoraClientRef.current) {
-        const micTrack = await AgoraRTC.createMicrophoneAudioTrack({ encoderConfig: 'speech_standard' });
+      if (!localAudioTrackRef.current) {
+        const micTrack = await AgoraRTC.createMicrophoneAudioTrack({
+          encoderConfig: 'speech_standard',
+          AEC: true,
+          ANS: true,
+          AGC: true,
+        });
         localAudioTrackRef.current = micTrack;
-        await agoraClientRef.current.publish([micTrack]);
+        await client.publish([micTrack]);
         setMicEnabled(true);
-        setAgoraPermissionWarning(null);
+        setNeedsMicClick(false);
+        setMicWarning(null);
         return;
       }
-      if (localAudioTrackRef.current) {
-        const next = !micEnabled;
-        await localAudioTrackRef.current.setEnabled(next);
-        setMicEnabled(next);
-      }
+      const next = !micEnabled;
+      await localAudioTrackRef.current.setEnabled(next);
+      setMicEnabled(next);
     } catch {
-      setAgoraPermissionWarning('denied');
+      setMicWarning('denied');
+      showNotice('تعذر الوصول للميكروفون. تأكد من منح الصلاحية في المتصفح.', 'error');
     }
   };
 
-  const toggleTeacherCam = async () => {
+  const finishStudentSpeaking = async () => {
+    setRaiseHandStatus('idle');
+    await disableStudentSpeaker();
     try {
-      if (!localVideoTrackRef.current && agoraClientRef.current) {
-        const camTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '720p_2' });
-        localVideoTrackRef.current = camTrack;
-        await agoraClientRef.current.publish([camTrack]);
-        setCamEnabled(true);
-        setAgoraPermissionWarning(null);
-        if (teacherCamStageRef.current) {
-          teacherCamStageRef.current.innerHTML = '';
-          camTrack.play(teacherCamStageRef.current);
-        }
-        return;
-      }
-      if (localVideoTrackRef.current) {
-        const next = !camEnabled;
-        await localVideoTrackRef.current.setEnabled(next);
-        setCamEnabled(next);
-      }
-    } catch {
-      setAgoraPermissionWarning('denied');
-    }
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch(`/api/live/sessions/${session.id}/hand`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'cancel', requestType: 'audio' }),
+      }).catch(() => {});
+      sendSignal({ type: 'hand:cancel', requestType: 'audio' }, { skipWs: wsConnected });
+    } catch {}
+    showNotice('تم إنهاء التحدث والعودة لوضع المشاهدة.', 'info');
   };
 
-  const remoteScreenSharingRef = useRef<boolean>(remoteScreenSharing);
-  remoteScreenSharingRef.current = remoteScreenSharing;
-
-  // Mount or move teacher/remote screen share cleanly between center stage and corner cam
-  useEffect(() => {
-    if (isTeacher) {
-      if (screenSharing && localScreenTrackRef.current && screenShareStageRef.current) {
-        try {
-          screenShareStageRef.current.innerHTML = '';
-          localScreenTrackRef.current.play(screenShareStageRef.current);
-        } catch {}
-      }
-      return;
-    }
-    const track = remoteTeacherVideoTrackRef.current;
-    if (!track || !hasRemoteTeacherVideo) return;
+  const handleToggleRaiseHand = async () => {
+    if (raiseHandStatus === 'approved') return;
+    const nextState: 'pending' | 'idle' = raiseHandStatus === 'idle' ? 'pending' : 'idle';
+    setRaiseHandStatus(nextState);
     try {
-      if (remoteScreenSharing && screenShareStageRef.current) {
-        if (teacherCamStageRef.current) teacherCamStageRef.current.innerHTML = '';
-        screenShareStageRef.current.innerHTML = '';
-        track.play(screenShareStageRef.current);
-      } else if (!remoteScreenSharing && teacherCamStageRef.current) {
-        if (screenShareStageRef.current) screenShareStageRef.current.innerHTML = '';
-        teacherCamStageRef.current.innerHTML = '';
-        track.play(teacherCamStageRef.current);
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch(`/api/live/sessions/${session.id}/hand`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: nextState === 'pending' ? 'raise' : 'cancel',
+          requestType: 'audio',
+        }),
+      }).catch(() => {});
+      sendSignal(
+        {
+          type: nextState === 'pending' ? 'hand:raise' : 'hand:cancel',
+          requestType: 'audio',
+        },
+        { skipWs: wsConnected }
+      );
+      if (nextState === 'pending') {
+        showNotice('تم إرسال طلب فتح الميكروفون للمعلمة.', 'info');
       }
     } catch {}
-  }, [isTeacher, screenSharing, remoteScreenSharing, hasRemoteTeacherVideo, teacherCamSize]);
+  };
+
+  // --- Teacher Audio & Screen Share Controls (Synchronized publish, zero camera) ---
+  const toggleTeacherMic = async () => {
+    const client = agoraClientRef.current;
+    if (!client) {
+      showNotice('بانتظار اكتمال الاتصال بخادم البث...', 'info');
+      return;
+    }
+    try {
+      if (!localAudioTrackRef.current) {
+        const micTrack = await AgoraRTC.createMicrophoneAudioTrack({
+          encoderConfig: 'speech_standard',
+          AEC: true,
+          ANS: true,
+          AGC: true,
+        });
+        if (!isMountedRef.current || sessionStatusRef.current === 'ended' || agoraClientRef.current !== client) {
+          try { micTrack.stop(); micTrack.close(); } catch {}
+          return;
+        }
+        localAudioTrackRef.current = micTrack;
+        await client.publish([micTrack]);
+        micExplicitlyMutedRef.current = false;
+        setMicEnabled(true);
+        setMicWarning(null);
+        return;
+      }
+      const next = !micEnabled;
+      await localAudioTrackRef.current.setEnabled(next);
+      micExplicitlyMutedRef.current = !next;
+      setMicEnabled(next);
+    } catch (err: any) {
+      const code = String(err?.code || err?.message || '').toLowerCase();
+      setMicWarning(code.includes('not_found') || code.includes('device') ? 'no_device' : 'denied');
+    }
+  };
 
   const stopScreenShare = useCallback(async () => {
     const client = agoraClientRef.current;
@@ -1134,54 +1090,108 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       localScreenTrackRef.current = null;
     }
     setScreenSharing(false);
-    sendWsMessage({
-      type: 'teacher:screen',
-      syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, teacherCamSize, screenSharing: false },
-    });
-    if (client && localVideoTrackRef.current && camEnabled) {
-      try {
-        await client.publish([localVideoTrackRef.current]);
-        if (teacherCamStageRef.current) {
-          teacherCamStageRef.current.innerHTML = '';
-          localVideoTrackRef.current.play(teacherCamStageRef.current);
-        }
-      } catch {}
-    }
-  }, [activeMode, activeMaterialId, camEnabled, pdfPage, sendWsMessage, teacherCamSize, zoomLevel]);
+    setIsStageCropped(false);
+  }, []);
 
   const stopScreenShareRef = useRef(stopScreenShare);
   stopScreenShareRef.current = stopScreenShare;
 
   const toggleScreenShare = async () => {
     const client = agoraClientRef.current;
-    if (!client) return;
+    if (!client) {
+      showNotice('بانتظار اكتمال الاتصال بخادم البث...', 'info');
+      return;
+    }
     if (screenSharing || localScreenTrackRef.current) {
       await stopScreenShare();
+      showNotice('تم إيقاف مشاركة الشاشة.', 'info');
       return;
     }
 
     try {
-      const screenTrack: any = await AgoraRTC.createScreenVideoTrack({ encoderConfig: '1080p_1' }, 'disable');
-      const track = Array.isArray(screenTrack) ? screenTrack[0] : screenTrack;
-      if (localVideoTrackRef.current) {
-        await client.unpublish(localVideoTrackRef.current).catch(() => {});
+      // High-detail 1080p @ 30fps screen track tuned for crisp whiteboard & PDF text
+      const screenResult = await AgoraRTC.createScreenVideoTrack(
+        {
+          encoderConfig: '1080p_2',
+          optimizationMode: 'detail',
+          screenScenarioType: 'Document',
+          displaySurface: 'browser',
+          selfBrowserSurface: 'include',
+        },
+        'disable'
+      );
+      const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
+
+      // On Chromium, if the teacher shares the current browser tab, crop cleanly to the whiteboard stage
+      // so students see only the board/PDF full-screen without sidebars or private Q&A.
+      let cropped = false;
+      try {
+        const CropTargetApi = (window as any).CropTarget;
+        const mediaTrack = screenTrack.getMediaStreamTrack?.() as any;
+        if (CropTargetApi?.fromElement && typeof mediaTrack?.cropTo === 'function' && stageCaptureRef.current) {
+          const target = await CropTargetApi.fromElement(stageCaptureRef.current);
+          await mediaTrack.cropTo(target);
+          cropped = true;
+        }
+      } catch {
+        cropped = false;
       }
-      localScreenTrackRef.current = track;
-      await client.publish([track]);
-      track.on('track-ended', () => {
+
+      // Publish screenTrack and microphone audioTrack together in the exact same session call
+      // for locked RTP timestamp sync (zero audio-drawing drift).
+      let newlyCreatedAudio: ILocalAudioTrack | null = null;
+      if (!localAudioTrackRef.current && !micExplicitlyMutedRef.current) {
+        try {
+          newlyCreatedAudio = await AgoraRTC.createMicrophoneAudioTrack({
+            encoderConfig: 'speech_standard',
+            AEC: true,
+            ANS: true,
+            AGC: true,
+          });
+        } catch (micErr: any) {
+          const code = String(micErr?.code || micErr?.message || '').toLowerCase();
+          setMicWarning(code.includes('not_found') || code.includes('device') ? 'no_device' : 'denied');
+        }
+      }
+
+      if (!isMountedRef.current || sessionStatusRef.current === 'ended' || agoraClientRef.current !== client) {
+        try { screenTrack.stop(); screenTrack.close(); } catch {}
+        if (newlyCreatedAudio) {
+          try { newlyCreatedAudio.stop(); newlyCreatedAudio.close(); } catch {}
+        }
+        return;
+      }
+
+      localScreenTrackRef.current = screenTrack;
+      if (newlyCreatedAudio) {
+        localAudioTrackRef.current = newlyCreatedAudio;
+        await client.publish([screenTrack, newlyCreatedAudio]);
+        setMicEnabled(true);
+      } else {
+        await client.publish([screenTrack]);
+      }
+
+      screenTrack.on('track-ended', () => {
         stopScreenShareRef.current().catch(() => {});
       });
+
       setScreenSharing(true);
-      sendWsMessage({
-        type: 'teacher:screen',
-        syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, teacherCamSize, screenSharing: true },
-      });
+      setIsStageCropped(cropped);
+      showNotice(
+        cropped
+          ? 'تم بدء بث مساحة السبورة والملف بدقة عالية متزامناً مع الصوت.'
+          : 'تم بدء بث الشاشة بدقة عالية (1080p • 30fps) متزامناً مع الصوت.',
+        'success'
+      );
     } catch {
       showNotice('تم إلغاء مشاركة الشاشة أو غير مدعومة في هذا المتصفح.', 'error');
     }
   };
 
+  // --- Teacher Session Status, Speaker Decisions & Files Box ---
   const handleUpdateSessionStatus = async (nextStatus: 'live' | 'ended') => {
+    if (nextStatus === 'ended' && isEndingSession) return;
+    if (nextStatus === 'ended') setIsEndingSession(true);
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(`/api/live/sessions/${session.id}/status`, {
@@ -1191,265 +1201,159 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
+        sessionStatusRef.current = nextStatus;
         setSessionStatus(nextStatus);
-        notifySessionUpdated({ ...session, status: nextStatus, ...(data.session || {}) });
-        sendWsMessage({ type: 'session:status', status: nextStatus });
-        showNotice(
-          nextStatus === 'live' ? '🔴 البث المباشر مفتوح للطلاب الآن!' : 'تم إنهاء الحصة المباشرة للجميع.',
-          'success'
-        );
+        notifySessionUpdated({
+          ...session,
+          status: nextStatus,
+          ...(nextStatus === 'ended' ? { approvedSpeakerIds: [] } : {}),
+          ...(data.session || {}),
+        });
         if (nextStatus === 'ended') {
+          // Rule 3: broadcast end-session signal across ALL channels & wait briefly to flush before unmount
+          await sendSignal({
+            type: 'session:status',
+            status: 'ended',
+            forceLeave: true,
+            sessionId: session.id,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 200));
           await leaveAgoraLiveRoom();
+          showNotice('تم إنهاء البث وإخراج جميع الطلاب من الغرفة تلقائياً.', 'success');
           onBack();
+        } else {
+          await sendSignal({ type: 'session:status', status: nextStatus }, { skipWs: wsConnected });
+          showNotice('البث المباشر مفتوح للطلاب الآن.', 'success');
         }
+      } else {
+        showNotice(data?.error || 'تعذر تحديث حالة البث.', 'error');
       }
     } catch {
       showNotice('تعذر تحديث حالة البث.', 'error');
-    }
-  };
-
-  // --- 3. Pointer / Whiteboard Drawing Engine ---
-  const getNormalizedCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-    };
-  };
-
-  const eraseStrokeAtPoint = (x: number, y: number) => {
-    const pageKey = currentPageKeyRef.current;
-    const hitIdx = strokesRef.current.findIndex((el) => {
-      if (el.pageKey && el.pageKey !== pageKey) return false;
-      for (let i = 0; i < el.points.length; i += 2) {
-        const dx = el.points[i] - x;
-        const dy = el.points[i + 1] - y;
-        if (dx * dx + dy * dy < 0.0009) return true;
-      }
-      return false;
-    });
-    if (hitIdx >= 0) {
-      const [removed] = strokesRef.current.splice(hitIdx, 1);
-      redrawCanvas();
-      sendWsMessage({ type: 'whiteboard:erase', elementId: removed.id });
-    }
-  };
-
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isTeacher) return;
-    if (activeMode === 'video') return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.setPointerCapture(e.pointerId);
-    const { x, y } = getNormalizedCoords(e);
-
-    if (tool === 'laser') {
-      setLaserPos({ x, y });
-      sendWsMessage({ type: 'laser:move', active: true, x, y });
-      isDrawingRef.current = true;
-      return;
-    }
-
-    if (tool === 'eraser') {
-      isDrawingRef.current = true;
-      eraseStrokeAtPoint(x, y);
-      return;
-    }
-
-    isDrawingRef.current = true;
-    const newElement: StrokeElement = {
-      id: `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      pageKey: currentPageKeyRef.current,
-      kind: tool === 'highlighter' ? 'highlighter' : tool === 'rect' ? 'rect' : tool === 'circle' ? 'circle' : tool === 'arrow' ? 'arrow' : 'stroke',
-      color,
-      strokeWidth,
-      points: [x, y, x, y],
-    };
-    activeStrokeIdRef.current = newElement.id;
-    lastStrokeSentAtRef.current = Date.now();
-    lastSentPointsLenRef.current = newElement.points.length;
-    strokesRef.current.push(newElement);
-    redrawCanvas();
-    sendWsMessage({ type: 'whiteboard:stroke-start', element: newElement });
-  };
-
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isTeacher) return;
-    if (tool === 'laser') {
-      const now = Date.now();
-      const { x, y } = getNormalizedCoords(e);
-      setLaserPos({ x, y });
-      if (now - lastLaserSentAtRef.current >= 40) {
-        lastLaserSentAtRef.current = now;
-        sendWsMessage({ type: 'laser:move', active: true, x, y });
-      }
-      return;
-    }
-
-    if (!isDrawingRef.current) return;
-    const { x, y } = getNormalizedCoords(e);
-
-    if (tool === 'eraser') {
-      eraseStrokeAtPoint(x, y);
-      return;
-    }
-
-    const current =
-      (activeStrokeIdRef.current
-        ? strokesRef.current.find((el) => el.id === activeStrokeIdRef.current)
-        : null) || strokesRef.current[strokesRef.current.length - 1];
-    if (current) {
-      const isShape = current.kind === 'rect' || current.kind === 'circle' || current.kind === 'arrow';
-      if (isShape) {
-        current.points = [current.points[0], current.points[1], x, y];
-      } else {
-        current.points.push(x, y);
-      }
-      redrawCanvas();
-
-      // Stream live stroke deltas to students continuously while drawing
-      const now = Date.now();
-      if (now - lastStrokeSentAtRef.current >= 32) {
-        if (isShape) {
-          lastStrokeSentAtRef.current = now;
-          sendWsMessage({
-            type: 'whiteboard:stroke-delta',
-            id: current.id,
-            pageKey: current.pageKey,
-            kind: current.kind,
-            color: current.color,
-            strokeWidth: current.strokeWidth,
-            points: [...current.points],
-            replacePoints: true,
-          });
-        } else {
-          const delta = current.points.slice(lastSentPointsLenRef.current);
-          if (delta.length >= 2) {
-            lastStrokeSentAtRef.current = now;
-            lastSentPointsLenRef.current = current.points.length;
-            sendWsMessage({
-              type: 'whiteboard:stroke-delta',
-              id: current.id,
-              pageKey: current.pageKey,
-              kind: current.kind,
-              color: current.color,
-              strokeWidth: current.strokeWidth,
-              points: delta,
-              replacePoints: false,
-            });
-          }
-        }
+    } finally {
+      if (nextStatus === 'ended' && isMountedRef.current) {
+        setIsEndingSession(false);
       }
     }
   };
 
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isTeacher || !isDrawingRef.current) return;
-    isDrawingRef.current = false;
-    try {
-      canvasRef.current?.releasePointerCapture(e.pointerId);
-    } catch {}
-
-    if (tool === 'laser') {
-      setLaserPos(null);
-      sendWsMessage({ type: 'laser:move', active: false });
-      return;
-    }
-    if (tool === 'eraser') return;
-
-    const targetId = activeStrokeIdRef.current;
-    activeStrokeIdRef.current = null;
-    lastSentPointsLenRef.current = 0;
-
-    const last =
-      (targetId ? strokesRef.current.find((el) => el.id === targetId) : null) ||
-      strokesRef.current[strokesRef.current.length - 1];
-    if (last) {
-      sendWsMessage({ type: 'whiteboard:stroke', element: last });
-    }
-  };
-
-  const handleStageScrollSync = () => {
-    if (!isTeacher || !stageScrollRef.current) return;
-    const now = Date.now();
-    if (now - lastScrollSentAtRef.current < 110) return;
-    lastScrollSentAtRef.current = now;
-    const el = stageScrollRef.current;
-    const maxX = Math.max(1, el.scrollWidth - el.clientWidth);
-    const maxY = Math.max(1, el.scrollHeight - el.clientHeight);
-    const scrollX = el.scrollWidth > el.clientWidth ? Number((el.scrollLeft / maxX).toFixed(3)) : 0;
-    const scrollY = el.scrollHeight > el.clientHeight ? Number((el.scrollTop / maxY).toFixed(3)) : 0;
-    sendWsMessage({
-      type: 'pdf:view',
-      syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, scrollX, scrollY, teacherCamSize },
-    });
-  };
-
-  const handleUndoLastStroke = () => {
-    const pk = currentPageKeyRef.current;
-    for (let i = strokesRef.current.length - 1; i >= 0; i--) {
-      if (!strokesRef.current[i].pageKey || strokesRef.current[i].pageKey === pk) {
-        const [removed] = strokesRef.current.splice(i, 1);
-        redrawCanvas();
-        sendWsMessage({ type: 'whiteboard:undo', elementId: removed.id });
-        return;
-      }
-    }
-  };
-
-  // Teacher stage selection
-  const selectMaterialToStage = (mat: LiveSessionMaterial) => {
-    const nextMode = mat.type === 'pdf' ? 'pdf' : mat.type === 'image' ? 'image' : 'video';
-    setActiveMaterialId(mat.id);
-    setActiveMode(nextMode);
-    setZoomLevel(1);
-    if (mat.type === 'pdf') setPdfPage(1);
-    sendWsMessage({
-      type: 'stage:material',
-      syncState: {
-        activeMode: nextMode,
-        activeMaterialId: mat.id,
-        pdfPage: 1,
-        zoom: 1,
-        scrollX: 0,
-        scrollY: 0,
-        teacherCamSize,
-      },
-    });
-  };
-
-  const handleSpeakerDecision = async (studentId: string, action: 'approve' | 'reject' | 'revoke', reqType?: 'audio' | 'av') => {
+  const handleSpeakerDecision = async (studentId: string, action: 'approve' | 'reject' | 'revoke') => {
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(`/api/live/sessions/${session.id}/speaker`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ studentId, action, requestType: reqType || 'audio' }),
+        body: JSON.stringify({ studentId, action, requestType: 'audio' }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
-        setApprovedSpeakerIds(data.approvedSpeakerIds || []);
-        setLocalRequests(data.raiseHandRequests || []);
+        const nextApproved = Array.isArray(data.approvedSpeakerIds) ? data.approvedSpeakerIds.map(String) : [];
+        const nextReqs = Array.isArray(data.raiseHandRequests) ? data.raiseHandRequests : [];
+        setApprovedSpeakerIds(nextApproved);
+        setLocalRequests(nextReqs);
         notifySessionUpdated({
           ...session,
-          approvedSpeakerIds: data.approvedSpeakerIds || [],
-          raiseHandRequests: data.raiseHandRequests || [],
+          approvedSpeakerIds: nextApproved,
+          raiseHandRequests: nextReqs,
         });
-        if (!wsConnected) {
-          sendWsMessage({
+        sendSignal(
+          {
             type: 'hand:decision',
-            studentId,
+            studentId: String(studentId),
             decision: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked',
-            requestType: reqType || 'audio',
-            approvedSpeakerIds: data.approvedSpeakerIds || [],
-          });
-        }
+            requestType: 'audio',
+            approvedSpeakerIds: nextApproved,
+          },
+          { skipWs: wsConnected }
+        );
+      } else {
+        showNotice(data?.error || 'تعذر تحديث صلاحية التحدث.', 'error');
       }
     } catch {
-      showNotice('تعذر تحديث صلاحية المداخلة.', 'error');
+      showNotice('تعذر تحديث صلاحية التحدث.', 'error');
     }
+  };
+
+  const handleOpenFileInStage = useCallback((file: StudioFileItem) => {
+    setActiveFileId(file.id);
+    setTemplate('file');
+    if (file.type === 'pdf') setPdfPage(1);
+  }, []);
+
+  const handlePickLocalFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (picked.length === 0) return;
+
+    const added: StudioFileItem[] = [];
+    for (const file of picked) {
+      const lower = file.name.toLowerCase();
+      const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+      const isImg = file.type.startsWith('image/') || /\.(png|jpg|jpeg|webp)$/i.test(lower);
+      if (!isPdf && !isImg) continue;
+      const blobUrl = URL.createObjectURL(file);
+      localBlobUrlsRef.current.add(blobUrl);
+      added.push({
+        id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: file.name,
+        type: isPdf ? 'pdf' : 'image',
+        url: blobUrl,
+        fileSize: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
+        isLocal: true,
+      });
+    }
+    if (added.length === 0) {
+      showNotice('يرجى اختيار ملفات PDF أو صور (PNG / JPG / WEBP).', 'error');
+      return;
+    }
+    setLocalFiles((prev) => [...added, ...prev]);
+    handleOpenFileInStage(added[0]);
+    showNotice(`تم فتح ${added.length > 1 ? `${added.length} ملفات` : added[0].title} في صندوق الحصة.`, 'success');
+  };
+
+  const handleUploadSharedMaterial = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingMat(true);
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      try {
+        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        const res = await fetch(`/api/live/sessions/${session.id}/upload-material`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            fileName: file.name,
+            mimeType: file.type,
+            base64Data: reader.result as string,
+            title: file.name,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.material) {
+          const updatedMats = [...(session.materials || []), data.material];
+          notifySessionUpdated({ ...session, materials: updatedMats });
+          if (data.material.type === 'pdf' || data.material.type === 'image') {
+            handleOpenFileInStage({
+              id: data.material.id,
+              title: data.material.title,
+              type: data.material.type,
+              url: data.material.url,
+              fileSize: data.material.fileSize,
+            });
+          }
+          showNotice('تم رفع الملف وحفظه في صندوق الحصة للطلاب.', 'success');
+        } else {
+          showNotice(data?.error || 'فشل رفع الملف.', 'error');
+        }
+      } catch {
+        showNotice('حدث خطأ أثناء رفع الملف.', 'error');
+      } finally {
+        setIsUploadingMat(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAddExternalMaterial = async (e: React.FormEvent) => {
@@ -1457,15 +1361,11 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     const url = externalUrlInput.trim();
     if (!url) return;
     const lower = url.toLowerCase();
-    const type: 'pdf' | 'image' | 'video' = lower.includes('.pdf')
-      ? 'pdf'
-      : lower.match(/\.(png|jpg|jpeg|webp)/)
-      ? 'image'
-      : 'video';
+    const type: 'pdf' | 'image' = /\.(png|jpg|jpeg|webp)(\?|$)/i.test(lower) ? 'image' : 'pdf';
     const newMat: LiveSessionMaterial = {
       id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       type,
-      title: externalTitleInput.trim() || (type === 'video' ? 'فيديو تعليمي' : type === 'pdf' ? 'ملف PDF' : 'صورة توضيحية'),
+      title: externalTitleInput.trim() || (type === 'pdf' ? 'ملف PDF' : 'صورة شرح'),
       url,
       uploadedAt: new Date().toISOString(),
     };
@@ -1484,28 +1384,42 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       });
       if (res.ok) {
         notifySessionUpdated({ ...session, materials: updatedMats });
-        selectMaterialToStage(newMat);
+        handleOpenFileInStage({ id: newMat.id, title: newMat.title, type, url });
         setExternalUrlInput('');
         setExternalTitleInput('');
         setShowExternalAdd(false);
-        showNotice('تمت إضافة الرابط لحقيبة الحصة بنجاح ✅', 'success');
+        showNotice('تمت إضافة الرابط لصندوق الحصة.', 'success');
       }
-    } catch {}
+    } catch {
+      showNotice('تعذر حفظ الرابط.', 'error');
+    }
   };
 
-  const handleDeleteMaterial = async (matId: string) => {
+  const handleDeleteFile = async (file: StudioFileItem) => {
+    if (file.isLocal) {
+      setLocalFiles((prev) => prev.filter((f) => f.id !== file.id));
+      try {
+        URL.revokeObjectURL(file.url);
+        localBlobUrlsRef.current.delete(file.url);
+      } catch {}
+      if (activeFileId === file.id) {
+        setActiveFileId(null);
+        setTemplate('light');
+      }
+      return;
+    }
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch(`/api/live/sessions/${session.id}/materials/${matId}`, {
+      const res = await fetch(`/api/live/sessions/${session.id}/materials/${file.id}`, {
         method: 'DELETE',
         headers,
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         notifySessionUpdated({ ...session, materials: data.materials });
-        if (activeMaterialId === matId) {
-          setActiveMode('whiteboard');
-          setActiveMaterialId(null);
+        if (activeFileId === file.id) {
+          setActiveFileId(null);
+          setTemplate('light');
         }
       }
     } catch {}
@@ -1527,10 +1441,8 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       if (res.ok && data.success && data.question) {
         setLocalQuestions((prev) => [data.question, ...prev]);
         setQaInput('');
-        if (!wsConnected) {
-          sendWsMessage({ type: 'qa:ask', question: data.question });
-        }
-        showNotice('تم إرسال سؤالك الخاص للمعلمة بنجاح ✅', 'success');
+        sendSignal({ type: 'qa:ask', question: data.question }, { skipWs: wsConnected });
+        showNotice('تم إرسال سؤالك الخاص للمعلمة.', 'success');
       } else {
         showNotice(data?.error || 'تعذر إرسال السؤال.', 'error');
       }
@@ -1541,133 +1453,150 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     }
   };
 
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (studentViewportRef.current?.requestFullscreen) {
+        await studentViewportRef.current.requestFullscreen();
+      }
+    } catch {}
+  };
+
+  const toggleFocusLayout = () => {
+    const anyOpen = filesPanelOpen || managePanelOpen;
+    setFilesPanelOpen(!anyOpen);
+    setManagePanelOpen(!anyOpen);
+  };
+
   return (
     <div
+      ref={studentViewportRef}
       dir="rtl"
-      className="fixed inset-0 z-[99999] bg-slate-950 flex flex-col justify-between overflow-hidden text-slate-100 font-sans select-none"
+      className="fixed inset-0 z-[99999] bg-[#0D0D0F] flex flex-col justify-between overflow-hidden text-[#FFFFFF] font-sans select-none"
     >
-      {/* Top Single-Line Studio Bar */}
-      <header className="h-14 bg-slate-900 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-2 z-30 shrink-0">
+      {/* Hidden multi-file picker for instant local PDF/image opening */}
+      {isTeacher && (
+        <input
+          ref={localFileInputRef}
+          type="file"
+          multiple
+          accept=".pdf,.png,.jpg,.jpeg,.webp"
+          className="hidden"
+          onChange={handlePickLocalFiles}
+        />
+      )}
+
+      {/* Top Studio Header */}
+      <header className="h-14 bg-[#151515] border-b border-[#27272A] px-3 sm:px-4 flex items-center justify-between gap-2 z-30 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <span
             className={`px-2.5 py-1 rounded-lg font-black text-[11px] flex items-center gap-1.5 shrink-0 ${
               sessionStatus === 'ended'
-                ? 'bg-slate-700 text-slate-200'
+                ? 'bg-[#27272A] text-[#A1A1AA]'
                 : agoraStatus === 'live'
-                ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/30'
-                : 'bg-amber-500 text-slate-950'
+                ? 'bg-[#E31B23] text-[#FFFFFF]'
+                : 'bg-[#D97706] text-[#FFFFFF]'
             }`}
           >
             <Radio className={`w-3.5 h-3.5 ${agoraStatus === 'live' && sessionStatus !== 'ended' ? 'animate-pulse' : ''}`} />
             <span>
               {sessionStatus === 'ended'
                 ? 'انتهى البث'
+                : !isTeacher && sessionStatus !== 'live'
+                ? 'بانتظار البدء'
                 : agoraStatus === 'live'
                 ? 'بث مباشر'
                 : 'جاري الاتصال'}
             </span>
           </span>
 
-          <h1 className="text-xs sm:text-sm font-black text-white truncate max-w-[140px] sm:max-w-xs">
+          <h1 className="text-xs sm:text-sm font-black text-[#FFFFFF] truncate max-w-[130px] sm:max-w-xs">
             {session.title}
           </h1>
 
-          {(wsConnected || sbConnected) && (
-            <span className="hidden lg:inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              مزامنة لحظية
+          {isTeacher && screenSharing && (
+            <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E31B23]/15 border border-[#E31B23]/40 text-[11px] font-bold text-[#FFFFFF]">
+              <span className="w-2 h-2 rounded-full bg-[#E31B23] animate-pulse" />
+              <span>{isStageCropped ? 'يبث مساحة السبورة' : 'يبث الشاشة الآن'}</span>
             </span>
           )}
         </div>
 
-        {/* Teacher Live A/V Controls in Top Bar */}
+        {/* Teacher Primary Broadcast Controls (Screen Share + Mic ONLY — NO Camera) */}
         {isTeacher && (
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={toggleTeacherMic}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                micEnabled
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
-              }`}
-              title={micEnabled ? 'كتم المايك' : 'تشغيل المايك'}
-            >
-              {micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5 text-rose-400" />}
-              <span className="hidden md:inline">{micEnabled ? 'المايك يعمل' : 'المايك مكتوم'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTeacherCam}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                camEnabled
-                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
-              }`}
-              title={camEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
-            >
-              {camEnabled ? <VideoIcon className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5 text-amber-400" />}
-              <span className="hidden md:inline">{camEnabled ? 'الكاميرا تعمل' : 'الكاميرا مغلقة'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={toggleScreenShare}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black hidden sm:flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
                 screenSharing
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                  ? 'bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF]'
+                  : 'bg-[#FFFFFF] hover:bg-[#F3F4F6] text-[#151515]'
               }`}
-              title="مشاركة الشاشة"
+              title={screenSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة الشاشة والصوت'}
             >
-              <MonitorUp className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">{screenSharing ? 'إيقاف الشاشة' : 'مشاركة شاشة'}</span>
+              {screenSharing ? <MonitorOff className="w-3.5 h-3.5" /> : <MonitorUp className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{screenSharing ? 'إيقاف الشاشة' : 'مشاركة الشاشة'}</span>
             </button>
 
-            {teacherCamSize === 'hidden' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTeacherCamSize('corner');
-                  sendWsMessage({
-                    type: 'teacher:cam',
-                    syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, teacherCamSize: 'corner' },
-                  });
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-black border border-slate-700 cursor-pointer"
-              >
-                إظهار الكاميرا
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={toggleTeacherMic}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+                micEnabled
+                  ? 'bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF]'
+                  : 'bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] border border-[#3F3F46]'
+              }`}
+              title={micEnabled ? 'كتم الميكروفون' : 'فتح الميكروفون'}
+            >
+              {micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5 text-[#E31B23]" />}
+              <span className="hidden md:inline">{micEnabled ? 'المايك مفتوح' : 'المايك مكتوم'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleFocusLayout}
+              className="hidden lg:flex p-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] cursor-pointer"
+              title={filesPanelOpen || managePanelOpen ? 'توسيع السبورة وإخفاء القوائم' : 'إظهار القوائم الجانبية'}
+            >
+              {filesPanelOpen || managePanelOpen ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" />
+              )}
+            </button>
 
             <button
               type="button"
               onClick={() => {
                 const nextAcc: 1 | 2 = activeAgoraAccount === 1 ? 2 : 1;
-                joinAgoraLiveRoom(nextAcc, false);
+                void joinAgoraLiveRoom(nextAcc, false, true);
                 showNotice(`جاري التحويل إلى حساب البث رقم ${nextAcc}...`, 'info');
               }}
-              className="hidden xl:flex px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-bold items-center gap-1 cursor-pointer"
-              title="التبديل التلقائي بين حسابات Agora (1 و 2)"
+              className="hidden xl:flex px-2.5 py-1.5 rounded-lg bg-[#16161A] hover:bg-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] border border-[#27272A] text-[11px] font-bold items-center gap-1 cursor-pointer"
+              title="التبديل بين حسابات Agora (1 و 2)"
             >
-              <RefreshCw className="w-3 h-3 text-indigo-400" />
+              <RefreshCw className="w-3 h-3 text-[#E31B23]" />
               <span>حساب #{activeAgoraAccount}</span>
             </button>
           </div>
         )}
 
+        {/* Right/End Header Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded-lg border border-white/10">
-            <Users className="w-3.5 h-3.5 text-indigo-400" />
-            <span>{isTeacher ? `${participantsRoster.length} طالب` : 'بث محمي'}</span>
-          </div>
+          {isTeacher && (
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-[#A1A1AA] bg-[#16161A] px-2.5 py-1.5 rounded-lg border border-[#27272A]">
+              <Users className="w-3.5 h-3.5 text-[#E31B23]" />
+              <span className="font-bold text-[#FFFFFF]">{participantsRoster.length}</span>
+            </div>
+          )}
 
           {isTeacher && sessionStatus !== 'live' && (
             <button
               type="button"
               onClick={() => handleUpdateSessionStatus('live')}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer shadow-md"
+              className="px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] text-xs font-black flex items-center gap-1 cursor-pointer transition-colors"
             >
               <Radio className="w-3.5 h-3.5" />
               <span>فتح البث للطلاب</span>
@@ -1677,11 +1606,23 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           {isTeacher && sessionStatus === 'live' && (
             <button
               type="button"
+              disabled={isEndingSession}
               onClick={() => handleUpdateSessionStatus('ended')}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer shadow-md"
+              className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] disabled:opacity-60 disabled:cursor-not-allowed text-[#FFFFFF] border border-[#D97706]/50 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors"
             >
-              <Power className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">إنهاء الحصة</span>
+              <Power className="w-3.5 h-3.5 text-[#D97706]" />
+              <span>{isEndingSession ? 'جاري الإنهاء...' : 'إنهاء البث'}</span>
+            </button>
+          )}
+
+          {!isTeacher && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="p-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] cursor-pointer"
+              title={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           )}
 
@@ -1691,7 +1632,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
               leaveAgoraLiveRoom();
               onBack();
             }}
-            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
+            className="px-3 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <PhoneOff className="w-3.5 h-3.5" />
             <span>مغادرة</span>
@@ -1699,686 +1640,446 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         </div>
       </header>
 
-      {/* Non-blocking Toast / Permission Alert */}
-      {(studioNotice || agoraPermissionWarning || agoraError) && (
-        <div className="bg-slate-900/95 border-b border-slate-800 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs z-30 shrink-0">
+      {/* Non-blocking Notice / Permission Banner */}
+      {(studioNotice || micWarning || agoraError) && (
+        <div
+          className={`border-b px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs z-30 shrink-0 ${
+            studioNotice?.type === 'success'
+              ? 'bg-[#16A34A]/15 border-[#16A34A]/40 text-[#FFFFFF]'
+              : studioNotice?.type === 'error' || agoraError
+              ? 'bg-[#E31B23]/15 border-[#E31B23]/40 text-[#FFFFFF]'
+              : 'bg-[#16161A] border-[#27272A] text-[#FFFFFF]'
+          }`}
+        >
           <div className="flex items-center gap-2 font-bold">
-            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-slate-100">
+            <ShieldAlert
+              className={`w-4 h-4 shrink-0 ${
+                studioNotice?.type === 'success'
+                  ? 'text-[#16A34A]'
+                  : agoraError || studioNotice?.type === 'error'
+                  ? 'text-[#E31B23]'
+                  : 'text-[#D97706]'
+              }`}
+            />
+            <span>
               {studioNotice?.text ||
                 agoraError ||
-                (agoraPermissionWarning === 'no_device'
-                  ? 'لم يتم العثور على مايكروفون أو كاميرا متصلة. يمكنك الاستمرار باستخدام السبورة والمذكرات.'
+                (micWarning === 'no_device'
+                  ? 'لم يتم العثور على ميكروفون متصل. يمكنك الاستمرار في مشاركة الشاشة.'
                   : isEmbeddedFrame
-                  ? 'المتصفح داخل إطار المعاينة قد يمنع إذن المايك/الكاميرا. السبورة والملفات تعمل بشكل طبيعي، ويمكنك الفتح بنافذة مستقلة لتشغيل الكاميرا.'
-                  : 'تم رفض إذن المايكروفون أو الكاميرا من المتصفح. فعّل الإذن من شريط العنوان ثم أعد المحاولة.')}
+                  ? 'المتصفح داخل إطار المعاينة قد يمنع صلاحية الميكروفون. افتحي الغرفة في نافذة مستقلة لتفعيل الصوت.'
+                  : 'تم رفض إذن الميكروفون من المتصفح. فعّلي الإذن من شريط العنوان ثم أعيدي المحاولة.')}
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {(agoraPermissionWarning || agoraError) && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => joinAgoraLiveRoom(activeAgoraAccount, true)}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
-                >
-                  إعادة الاتصال
-                </button>
-                {isEmbeddedFrame && (
-                  <a
-                    href={window.location.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold flex items-center gap-1"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>نافذة مستقلة</span>
-                  </a>
-                )}
-              </>
+            {agoraError && sessionStatus !== 'ended' && (
+              <button
+                type="button"
+                onClick={() => void joinAgoraLiveRoom(activeAgoraAccount, true, true)}
+                className="px-2.5 py-1 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] font-black cursor-pointer"
+              >
+                إعادة الاتصال
+              </button>
+            )}
+            {micWarning && isEmbeddedFrame && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] font-bold flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>نافذة مستقلة</span>
+              </a>
             )}
           </div>
         </div>
       )}
 
-      {/* Main Workspace Body */}
+      {/* Main Workspace */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* 1. Left Sidebar (Physical LEFT via order-3 in dir="rtl"): Lesson Material Library (Teacher Only) */}
-        {isTeacher && (
-          <aside
-            className={`order-3 bg-slate-900 border-r border-slate-800 transition-all duration-300 flex flex-col z-20 shrink-0 ${
-              leftSidebarOpen ? 'w-72' : 'w-12'
-            }`}
-          >
-            <div className="p-2.5 border-b border-slate-800 flex items-center justify-between">
-              {leftSidebarOpen && <span className="text-xs font-black text-white">حقيبة الحصة والمحتوى</span>}
-              <button
-                type="button"
-                onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
-                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                title={leftSidebarOpen ? 'طي القائمة' : 'فتح حقيبة الحصة'}
-              >
-                {leftSidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              </button>
-            </div>
-
-            {leftSidebarOpen && (
-              <div className="p-3 flex-1 overflow-y-auto space-y-3">
+        {isTeacher ? (
+          <>
+            {/* Physical RIGHT Sidebar (order-1 in dir="rtl"): Speaking Requests, Roster & Q&A */}
+            <aside
+              className={`order-1 bg-[#151515] border-l border-[#27272A] transition-all duration-200 flex flex-col z-20 shrink-0 ${
+                managePanelOpen ? 'w-72' : 'w-11'
+              }`}
+            >
+              <div className="h-11 px-2 border-b border-[#27272A] flex items-center justify-between gap-1 shrink-0">
+                {managePanelOpen && (
+                  <span className="text-xs font-black text-[#FFFFFF] truncate">طلبات التحدث ✋</span>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveMode('whiteboard');
-                    setActiveMaterialId(null);
-                    sendWsMessage({
-                      type: 'stage:material',
-                      syncState: {
-                        activeMode: 'whiteboard',
-                        activeMaterialId: null,
-                        pdfPage,
-                        zoom: zoomLevel,
-                        teacherCamSize,
-                      },
-                    });
-                  }}
-                  className={`w-full p-3 rounded-xl text-right font-black text-xs flex items-center gap-2.5 transition-all cursor-pointer border ${
-                    activeMode === 'whiteboard'
-                      ? 'bg-rose-600 text-white border-rose-500 shadow-md'
-                      : 'bg-slate-800/60 hover:bg-slate-800 text-slate-200 border-slate-700'
+                  onClick={() => setManagePanelOpen((v) => !v)}
+                  className={`relative p-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] cursor-pointer ${
+                    managePanelOpen ? 'shrink-0' : 'mx-auto'
                   }`}
+                  title={managePanelOpen ? 'طي القائمة' : 'فتح طلبات التحدث'}
                 >
-                  <FolderOpen className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>السبورة البيضاء التفاعلية</span>
+                  {managePanelOpen ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                  {!managePanelOpen && pendingRequestCount > 0 && (
+                    <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-[#E31B23] text-[#FFFFFF] text-[9px] font-black flex items-center justify-center">
+                      {pendingRequestCount}
+                    </span>
+                  )}
                 </button>
+              </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] font-bold text-slate-400">
-                    الملفات المجهزة ({(session.materials || []).length}):
-                  </span>
+              {managePanelOpen && (
+                <div className="flex-1 flex flex-col overflow-hidden">
+                  <div className="grid grid-cols-3 border-b border-[#27272A] bg-[#0D0D0F] text-center text-[11px] font-bold shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveManageTab('requests')}
+                      className={`py-2.5 cursor-pointer transition-colors ${
+                        activeManageTab === 'requests'
+                          ? 'bg-[#151515] text-[#FFFFFF] border-b-2 border-[#E31B23]'
+                          : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                      }`}
+                    >
+                      الطلبات ({pendingRequestCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveManageTab('roster')}
+                      className={`py-2.5 cursor-pointer transition-colors ${
+                        activeManageTab === 'roster'
+                          ? 'bg-[#151515] text-[#FFFFFF] border-b-2 border-[#E31B23]'
+                          : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                      }`}
+                    >
+                      الحضور ({participantsRoster.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveManageTab('qa')}
+                      className={`py-2.5 cursor-pointer transition-colors ${
+                        activeManageTab === 'qa'
+                          ? 'bg-[#151515] text-[#FFFFFF] border-b-2 border-[#E31B23]'
+                          : 'text-[#A1A1AA] hover:text-[#FFFFFF]'
+                      }`}
+                    >
+                      الأسئلة ({localQuestions.length})
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+                    {activeManageTab === 'requests' && (
+                      <>
+                        {activeRequests.length === 0 ? (
+                          <p className="text-xs text-[#A1A1AA] text-center py-8">
+                            لا توجد طلبات تحدث حالياً.
+                          </p>
+                        ) : (
+                          activeRequests.map((req) => {
+                            const sid = String(req.studentId);
+                            const isApproved = approvedSpeakerIds.includes(sid);
+                            return (
+                              <div
+                                key={sid}
+                                className="p-3 rounded-xl bg-[#16161A] border border-[#27272A] space-y-2.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-black text-xs text-[#FFFFFF] truncate">
+                                    {req.studentName}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded font-bold shrink-0 ${
+                                      isApproved
+                                        ? 'bg-[#16A34A]/20 text-[#16A34A]'
+                                        : 'bg-[#D97706]/20 text-[#D97706]'
+                                    }`}
+                                  >
+                                    {isApproved ? 'يتحدث الآن' : 'طلب مايك'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {isApproved ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSpeakerDecision(sid, 'revoke')}
+                                      className="flex-1 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] font-black text-[11px] cursor-pointer transition-colors"
+                                    >
+                                      كتم وإعادة للمشاهدة
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSpeakerDecision(sid, 'approve')}
+                                        className="flex-1 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] font-black text-[11px] cursor-pointer transition-colors"
+                                      >
+                                        السماح بالتحدث
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSpeakerDecision(sid, 'reject')}
+                                        className="py-1.5 px-3 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] font-bold text-[11px] cursor-pointer transition-colors"
+                                      >
+                                        رفض
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </>
+                    )}
+
+                    {activeManageTab === 'roster' && (
+                      <>
+                        {participantsRoster.length === 0 ? (
+                          <p className="text-xs text-[#A1A1AA] text-center py-8">
+                            لا يوجد طلاب متصلون حالياً.
+                          </p>
+                        ) : (
+                          participantsRoster.map((p) => {
+                            const isSpeaker = approvedSpeakerIds.includes(String(p.userId));
+                            return (
+                              <div
+                                key={p.userId}
+                                className="p-2.5 rounded-xl bg-[#16161A] border border-[#27272A] flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold text-[#FFFFFF] truncate">{p.userName}</p>
+                                  <span
+                                    className={`text-[10px] font-bold ${
+                                      isSpeaker ? 'text-[#16A34A]' : 'text-[#A1A1AA]'
+                                    }`}
+                                  >
+                                    {isSpeaker ? 'متحدث الآن' : 'مشاهد فقط'}
+                                  </span>
+                                </div>
+                                {isSpeaker && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSpeakerDecision(String(p.userId), 'revoke')}
+                                    className="px-2.5 py-1 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-[10px] font-black cursor-pointer"
+                                  >
+                                    كتم
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </>
+                    )}
+
+                    {activeManageTab === 'qa' && (
+                      <>
+                        {localQuestions.length === 0 ? (
+                          <p className="text-xs text-[#A1A1AA] text-center py-8">
+                            لا توجد أسئلة خاصة من الطلاب بعد.
+                          </p>
+                        ) : (
+                          localQuestions.map((q) => (
+                            <div
+                              key={q.id}
+                              className="p-3 rounded-xl bg-[#16161A] border border-[#27272A] space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-black text-xs text-[#E31B23] truncate">
+                                  {q.studentName}
+                                </span>
+                                <span className="text-[10px] text-[#A1A1AA] shrink-0">
+                                  {new Date(q.createdAt).toLocaleTimeString('ar-EG', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#FFFFFF] leading-relaxed">{q.text}</p>
+                            </div>
+                          ))
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </aside>
+
+            {/* Center Stage (order-2): Teacher Interactive Whiteboard & PDF/Image Viewer */}
+            <main className="order-2 flex-1 flex flex-col overflow-hidden min-w-0">
+              <LiveWhiteboardStage
+                stageCaptureRef={stageCaptureRef}
+                activeFile={activeFile}
+                imageFiles={imageFiles}
+                onSelectFile={handleOpenFileInStage}
+                onOpenFilesPanel={() => setFilesPanelOpen(true)}
+                onQuickOpenLocalFiles={() => localFileInputRef.current?.click()}
+                template={template}
+                onTemplateChange={setTemplate}
+                pdfPage={pdfPage}
+                onPdfPageChange={setPdfPage}
+                screenSharing={screenSharing}
+              />
+            </main>
+
+            {/* Physical LEFT Sidebar (order-3 in dir="rtl"): صندوق الحصة 📂 */}
+            <aside
+              className={`order-3 bg-[#151515] border-r border-[#27272A] transition-all duration-200 flex flex-col z-20 shrink-0 ${
+                filesPanelOpen ? 'w-72' : 'w-11'
+              }`}
+            >
+              <div className="h-11 px-2 border-b border-[#27272A] flex items-center justify-between gap-1 shrink-0">
+                {filesPanelOpen && (
+                  <span className="text-xs font-black text-[#FFFFFF] truncate">صندوق الحصة 📂</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFilesPanelOpen((v) => !v)}
+                  className={`p-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] cursor-pointer ${
+                    filesPanelOpen ? 'shrink-0' : 'mx-auto'
+                  }`}
+                  title={filesPanelOpen ? 'طي صندوق الحصة' : 'فتح صندوق الحصة'}
+                >
+                  {filesPanelOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {filesPanelOpen && (
+                <div className="p-3 flex-1 overflow-y-auto flex flex-col gap-3">
+                  {/* Instant Local Open CTA */}
                   <button
                     type="button"
-                    onClick={() => setShowExternalAdd(!showExternalAdd)}
-                    className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
+                    onClick={() => localFileInputRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
-                    <Link2 className="w-3 h-3" />
-                    <span>رابط خارجي</span>
+                    <FolderOpen className="w-4 h-4" />
+                    <span>فتح PDF أو صور فوراً</span>
                   </button>
-                </div>
 
-                {showExternalAdd && (
-                  <form onSubmit={handleAddExternalMaterial} className="p-2.5 rounded-xl bg-slate-950 border border-slate-700 space-y-2">
-                    <input
-                      type="text"
-                      value={externalTitleInput}
-                      onChange={(e) => setExternalTitleInput(e.target.value)}
-                      placeholder="اسم الملف أو الفيديو"
-                      className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
-                    />
-                    <input
-                      type="url"
-                      required
-                      value={externalUrlInput}
-                      onChange={(e) => setExternalUrlInput(e.target.value)}
-                      placeholder="https://... (PDF / MP4 / صورة)"
-                      className="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"
-                    />
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#A1A1AA]">
+                    <span>الملفات والشرائح ({allStudioFiles.length})</span>
                     <button
-                      type="submit"
-                      className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                      type="button"
+                      onClick={() => setShowExternalAdd((v) => !v)}
+                      className="text-[#E31B23] hover:text-[#FFFFFF] flex items-center gap-1 cursor-pointer transition-colors"
                     >
-                      إضافة للحقيبة
+                      <Link2 className="w-3 h-3" />
+                      <span>رابط</span>
                     </button>
-                  </form>
-                )}
+                  </div>
 
-                <div className="space-y-2">
-                  {(session.materials || []).length === 0 ? (
-                    <p className="text-[11px] text-slate-500 text-center py-4 border border-dashed border-slate-800 rounded-xl">
-                      لا توجد ملفات مرفوعة بعد. ارفعي PDF أو صورة أو فيديو من الأسفل.
-                    </p>
-                  ) : (
-                    (session.materials || []).map((mat) => {
-                      const isSelected = activeMaterialId === mat.id;
-                      return (
-                        <div
-                          key={mat.id}
-                          onClick={() => selectMaterialToStage(mat)}
-                          className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                            isSelected
-                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-md'
-                              : 'bg-slate-800/40 hover:bg-slate-800 border-slate-700 text-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <FileText
-                              className={`w-4 h-4 shrink-0 ${
-                                mat.type === 'pdf'
-                                  ? 'text-rose-400'
-                                  : mat.type === 'video'
-                                  ? 'text-blue-400'
-                                  : 'text-emerald-400'
-                              }`}
-                            />
-                            <span className="text-xs font-bold truncate">{mat.title}</span>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
-                              {mat.type.toUpperCase()}
-                            </span>
+                  {showExternalAdd && (
+                    <form
+                      onSubmit={handleAddExternalMaterial}
+                      className="p-2.5 rounded-xl bg-[#0D0D0F] border border-[#27272A] space-y-2"
+                    >
+                      <input
+                        type="text"
+                        value={externalTitleInput}
+                        onChange={(e) => setExternalTitleInput(e.target.value)}
+                        placeholder="اسم الملف"
+                        className="w-full p-2 rounded-lg bg-[#16161A] border border-[#27272A] text-xs text-[#FFFFFF] outline-none focus:border-[#E31B23]"
+                      />
+                      <input
+                        type="url"
+                        required
+                        value={externalUrlInput}
+                        onChange={(e) => setExternalUrlInput(e.target.value)}
+                        placeholder="https://... (PDF أو صورة)"
+                        className="w-full p-2 rounded-lg bg-[#16161A] border border-[#27272A] text-xs text-[#FFFFFF] font-mono outline-none focus:border-[#E31B23]"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black cursor-pointer"
+                      >
+                        إضافة للصندوق
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Files List */}
+                  <div className="space-y-2 flex-1">
+                    {allStudioFiles.length === 0 ? (
+                      <div className="text-[11px] text-[#A1A1AA] text-center py-6 px-3 border border-dashed border-[#27272A] rounded-xl leading-relaxed">
+                        لا توجد ملفات بعد. افتحي PDF أو صور شرائح من جهازك للعرض والشرح فوقها مباشرة.
+                      </div>
+                    ) : (
+                      allStudioFiles.map((file) => {
+                        const isSelected = template === 'file' && activeFileId === file.id;
+                        return (
+                          <div
+                            key={file.id}
+                            onClick={() => handleOpenFileInStage(file)}
+                            className={`p-2.5 rounded-xl border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                              isSelected
+                                ? 'bg-[#E31B23]/15 border-[#E31B23] text-[#FFFFFF]'
+                                : 'bg-[#16161A] hover:bg-[#27272A] border-[#27272A] text-[#FFFFFF]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {file.type === 'pdf' ? (
+                                <FileText className="w-4 h-4 text-[#E31B23] shrink-0" />
+                              ) : (
+                                <FileImage className="w-4 h-4 text-[#FFFFFF] shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold truncate">{file.title}</p>
+                                <span className="text-[10px] text-[#A1A1AA]">
+                                  {file.type === 'pdf' ? 'PDF' : 'صورة'}
+                                  {file.isLocal ? ' • فوري' : ' • محفوظ للطلاب'}
+                                </span>
+                              </div>
+                            </div>
                             <button
                               type="button"
                               onClick={(ev) => {
                                 ev.stopPropagation();
-                                handleDeleteMaterial(mat.id);
+                                handleDeleteFile(file);
                               }}
-                              className="p-1 rounded hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 cursor-pointer"
+                              className="p-1 rounded-lg hover:bg-[#E31B23]/20 text-[#A1A1AA] hover:text-[#E31B23] cursor-pointer shrink-0"
                               title="حذف الملف"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* File Upload Box */}
-                <div className="pt-3 border-t border-slate-800">
-                  <label className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer border border-dashed border-slate-600 transition-all">
-                    <Upload className="w-4 h-4 text-amber-400" />
-                    <span>{isUploadingMat ? 'جاري الرفع...' : 'رفع ملف جديد (PDF، صور، فيديو)'}</span>
-                    <input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,.webp,.mp4,.webm"
-                      className="hidden"
-                      disabled={isUploadingMat}
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setIsUploadingMat(true);
-                        const reader = new FileReader();
-                        reader.onloadend = async () => {
-                          const base64 = reader.result as string;
-                          try {
-                            const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-                            const res = await fetch(`/api/live/sessions/${session.id}/upload-material`, {
-                              method: 'POST',
-                              headers,
-                              body: JSON.stringify({
-                                fileName: file.name,
-                                mimeType: file.type,
-                                base64Data: base64,
-                                title: file.name,
-                              }),
-                            });
-                            const data = await res.json();
-                            if (data.success && data.material) {
-                              const updatedMats = [...(session.materials || []), data.material];
-                              notifySessionUpdated({ ...session, materials: updatedMats });
-                              selectMaterialToStage(data.material);
-                              showNotice('تم رفع الملف وعرضه للطلاب بنجاح ✅', 'success');
-                            } else {
-                              showNotice(data?.error || 'فشل رفع الملف.', 'error');
-                            }
-                          } catch {
-                            showNotice('حدث خطأ أثناء رفع الملف.', 'error');
-                          } finally {
-                            setIsUploadingMat(false);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-          </aside>
-        )}
-
-        {/* 2. Center Stage (Physical CENTER via order-2): Interactive Whiteboard / PDF / Image / Video + Annotation Layer */}
-        <main
-          className={`order-2 flex-1 flex flex-col relative overflow-hidden ${
-            activeMode === 'whiteboard' && boardTheme === 'light' ? 'bg-slate-100' : 'bg-slate-950'
-          }`}
-        >
-          <div
-            ref={stageContainerRef}
-            className={`flex-1 relative flex items-center justify-center overflow-hidden ${
-              activeMode === 'whiteboard' && boardTheme === 'light' ? 'bg-white' : 'bg-slate-900/40'
-            }`}
-          >
-            {/* Student Waiting Overlay if teacher has not started live broadcast yet */}
-            {!isTeacher && sessionStatus !== 'live' && (
-              <div className="absolute inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center space-y-4">
-                <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shadow-xl">
-                  <Radio className="w-8 h-8 animate-pulse text-amber-400" />
-                </div>
-                <div className="space-y-2 max-w-md">
-                  <h3 className="text-lg sm:text-xl font-black text-white">
-                    {sessionStatus === 'ended' ? 'انتهت الحصة المباشرة' : 'في انتظار بدء المعلمة للبث المباشر ⏳'}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                    {sessionStatus === 'ended'
-                      ? 'تم إنهاء هذه الحصة من قِبل المعلمة. شكراً لحضورك ومشاركتك!'
-                      : 'المعلمة تقوم بتجهيز السبورة والمذكرات التفاعلية حالياً. ستفتح القاعة التفاعلية فوراً بمجرد ضغط المعلمة على زر بدء البث المباشر.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    leaveAgoraLiveRoom();
-                    onBack();
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black border border-white/20 transition-all cursor-pointer"
-                >
-                  العودة لصفحة الكورس
-                </button>
-              </div>
-            )}
-
-            {/* Whiteboard background when in whiteboard mode (Bright white by default, optional dark chalkboard) */}
-            {activeMode === 'whiteboard' && (
-              <div
-                className={`absolute inset-0 transition-colors duration-200 ${
-                  boardTheme === 'light'
-                    ? 'bg-white bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:24px_24px]'
-                    : 'bg-slate-950 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:24px_24px]'
-                }`}
-              />
-            )}
-
-            {/* PDF Viewer Layer */}
-            {activeMode === 'pdf' && activeMaterial && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-3 sm:p-4 bg-slate-900 overflow-hidden">
-                {pdfFallbackIframe ? (
-                  <iframe
-                    src={`${activeMaterial.url}#page=${pdfPage}`}
-                    title={activeMaterial.title}
-                    className="w-full max-w-4xl flex-1 rounded-xl border border-slate-700 bg-white shadow-2xl"
-                  />
-                ) : (
-                  <div
-                    ref={stageScrollRef}
-                    onScroll={handleStageScrollSync}
-                    className="relative flex items-start justify-center w-full flex-1 overflow-auto rounded-xl shadow-2xl border border-slate-700 bg-slate-950/60 p-2"
-                  >
-                    {pdfLoading && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-slate-900/60 text-white text-xs font-bold z-10">
-                        جاري تحميل صفحة {pdfPage}...
-                      </div>
+                        );
+                      })
                     )}
-                    <canvas ref={pdfCanvasRef} className="block bg-white rounded-lg shadow-xl shrink-0" />
                   </div>
-                )}
 
-                {/* Synced PDF Controls */}
-                <div className="mt-2 h-11 bg-slate-950/90 border border-slate-800 rounded-xl px-4 flex items-center justify-between gap-4 text-xs text-white z-20 shrink-0">
-                  <span className="font-bold">
-                    صفحة {pdfPage} من {pdfTotalPages}
-                  </span>
-                  {isTeacher && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = Math.max(1, pdfPage - 1);
-                          setPdfPage(next);
-                          sendWsMessage({
-                            type: 'pdf:view',
-                            syncState: { activeMode: 'pdf', activeMaterialId, pdfPage: next, zoom: zoomLevel, teacherCamSize },
-                          });
-                        }}
-                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer font-bold"
-                      >
-                        السابق
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = Math.min(pdfTotalPages, pdfPage + 1);
-                          setPdfPage(next);
-                          sendWsMessage({
-                            type: 'pdf:view',
-                            syncState: { activeMode: 'pdf', activeMaterialId, pdfPage: next, zoom: zoomLevel, teacherCamSize },
-                          });
-                        }}
-                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer font-bold"
-                      >
-                        التالي
-                      </button>
-                      <div className="h-4 w-px bg-slate-700 mx-1" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const z = Math.max(0.6, Number((zoomLevel - 0.15).toFixed(2)));
-                          setZoomLevel(z);
-                          sendWsMessage({
-                            type: 'pdf:view',
-                            syncState: { activeMode: 'pdf', activeMaterialId, pdfPage, zoom: z, teacherCamSize },
-                          });
-                        }}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
-                        title="تصغير"
-                      >
-                        <ZoomOut className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="font-mono text-[11px]">{Math.round(zoomLevel * 100)}%</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const z = Math.min(2.2, Number((zoomLevel + 0.15).toFixed(2)));
-                          setZoomLevel(z);
-                          sendWsMessage({
-                            type: 'pdf:view',
-                            syncState: { activeMode: 'pdf', activeMaterialId, pdfPage, zoom: z, teacherCamSize },
-                          });
-                        }}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
-                        title="تكبير"
-                      >
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
+                  {/* Secondary: Save file to session so students can download later */}
+                  <div className="pt-3 border-t border-[#27272A]">
+                    <label className="w-full py-2 px-3 rounded-xl bg-[#16161A] hover:bg-[#27272A] text-[#FFFFFF] text-[11px] font-bold flex items-center justify-center gap-2 cursor-pointer border border-dashed border-[#27272A] transition-colors">
+                      <Upload className="w-3.5 h-3.5 text-[#E31B23]" />
+                      <span>{isUploadingMat ? 'جاري الرفع...' : 'رفع ملف لحقيبة الطلاب'}</span>
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp"
+                        className="hidden"
+                        disabled={isUploadingMat}
+                        onChange={handleUploadSharedMaterial}
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </aside>
+          </>
+        ) : (
+          /* Student Full-Screen Viewer (Audience — Ultra-Low Latency, zero camera/mic on entry) */
+          <main className="flex-1 relative bg-[#0D0D0F] flex items-center justify-center overflow-hidden">
+            {/* Keep Agora video mount div completely empty of React children */}
+            <div
+              ref={screenShareStageRef}
+              className="absolute inset-0 w-full h-full bg-[#0D0D0F] [&_video]:!object-contain [&_video]:!w-full [&_video]:!h-full"
+            />
 
-            {/* Image Layer with Synced Zoom & Scroll */}
-            {activeMode === 'image' && activeMaterial && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-3 sm:p-4 bg-slate-950 overflow-hidden">
-                <div
-                  ref={stageScrollRef}
-                  onScroll={handleStageScrollSync}
-                  className="w-full flex-1 overflow-auto flex items-center justify-center rounded-xl border border-slate-800 bg-slate-950/70 p-2"
-                >
-                  <img
-                    src={activeMaterial.url}
-                    alt={activeMaterial.title}
-                    style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'center center' }}
-                    className="max-w-full max-h-full object-contain rounded-xl shadow-2xl transition-transform duration-150"
-                  />
-                </div>
-                {isTeacher && (
-                  <div className="mt-2 h-10 bg-slate-900/90 border border-slate-800 rounded-xl px-3 flex items-center gap-2 text-xs text-white z-20 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const z = Math.max(0.6, Number((zoomLevel - 0.15).toFixed(2)));
-                        setZoomLevel(z);
-                        sendWsMessage({
-                          type: 'pdf:view',
-                          syncState: { activeMode: 'image', activeMaterialId, pdfPage, zoom: z, teacherCamSize },
-                        });
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
-                      title="تصغير الصورة"
-                    >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono text-[11px]">{Math.round(zoomLevel * 100)}%</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const z = Math.min(2.2, Number((zoomLevel + 0.15).toFixed(2)));
-                        setZoomLevel(z);
-                        sendWsMessage({
-                          type: 'pdf:view',
-                          syncState: { activeMode: 'image', activeMaterialId, pdfPage, zoom: z, teacherCamSize },
-                        });
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
-                      title="تكبير الصورة"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Synced Video Layer */}
-            {activeMode === 'video' && activeMaterial && (
-              <div className="absolute inset-0 flex items-center justify-center p-4 bg-black z-10">
-                <video
-                  ref={videoPlayerRef}
-                  src={activeMaterial.url}
-                  controls={isTeacher}
-                  playsInline
-                  className="max-w-full max-h-full rounded-2xl shadow-2xl"
-                  onLoadedMetadata={() => {
-                    const p = pendingVideoSyncRef.current;
-                    if (p && videoPlayerRef.current && !isTeacher) {
-                      const elapsed = p.playing && p.updatedAt ? Math.max(0, (Date.now() - p.updatedAt) / 1000) : 0;
-                      videoPlayerRef.current.currentTime = p.currentTime + elapsed;
-                      if (p.playing) {
-                        videoPlayerRef.current
-                          .play()
-                          .then(() => setVideoAutoplayBlocked(false))
-                          .catch(() => setVideoAutoplayBlocked(true));
-                      } else {
-                        videoPlayerRef.current.pause();
-                        setVideoAutoplayBlocked(false);
-                      }
-                      pendingVideoSyncRef.current = null;
-                    }
-                  }}
-                  onPlay={() => {
-                    if (isTeacher) {
-                      sendWsMessage({
-                        type: 'video:sync',
-                        syncState: {
-                          activeMode: 'video',
-                          activeMaterialId,
-                          videoPlaying: true,
-                          videoCurrentTime: videoPlayerRef.current?.currentTime || 0,
-                          videoUpdatedAt: Date.now(),
-                        },
-                      });
-                    }
-                  }}
-                  onPause={() => {
-                    if (isTeacher) {
-                      sendWsMessage({
-                        type: 'video:sync',
-                        syncState: {
-                          activeMode: 'video',
-                          activeMaterialId,
-                          videoPlaying: false,
-                          videoCurrentTime: videoPlayerRef.current?.currentTime || 0,
-                          videoUpdatedAt: Date.now(),
-                        },
-                      });
-                    }
-                  }}
-                  onSeeked={() => {
-                    if (isTeacher) {
-                      sendWsMessage({
-                        type: 'video:sync',
-                        syncState: {
-                          activeMode: 'video',
-                          activeMaterialId,
-                          videoPlaying: !videoPlayerRef.current?.paused,
-                          videoCurrentTime: videoPlayerRef.current?.currentTime || 0,
-                          videoUpdatedAt: Date.now(),
-                        },
-                      });
-                    }
-                  }}
-                />
-              </div>
-            )}
-
-            {/* Unified Transparent Annotation & Whiteboard Canvas (Overlays whiteboard, PDF & images!) */}
-            {activeMode !== 'video' && (
-              <canvas
-                ref={canvasRef}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerUp}
-                onPointerCancel={handleCanvasPointerUp}
-                onPointerLeave={() => {
-                  if (isTeacher && tool === 'laser') {
-                    setLaserPos(null);
-                    sendWsMessage({ type: 'laser:move', active: false });
-                  }
-                }}
-                className={`absolute inset-0 w-full h-full z-10 touch-none ${
-                  isTeacher ? 'cursor-crosshair' : 'pointer-events-none'
-                }`}
-              />
-            )}
-
-            {/* Live Laser Pointer Dot */}
-            {laserPos && (
-              <div
-                style={{
-                  left: `${laserPos.x * 100}%`,
-                  top: `${laserPos.y * 100}%`,
-                }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-rose-500/80 ring-4 ring-rose-400/40 shadow-[0_0_20px_#f43f5e] pointer-events-none z-20"
-              />
-            )}
-
-                {videoAutoplayBlocked && activeMode === 'video' && !isTeacher && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (videoPlayerRef.current) {
-                        videoPlayerRef.current
-                          .play()
-                          .then(() => setVideoAutoplayBlocked(false))
-                          .catch(() => {});
-                      }
-                    }}
-                    className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black shadow-2xl cursor-pointer"
-                  >
-                    🔊 اضغط لتشغيل وسماع الفيديو
-                  </button>
-                )}
-
-            {/* Main-Stage Screen Share Layer (Teacher or Student receiving screen share) */}
-            {((isTeacher && screenSharing) || (!isTeacher && remoteScreenSharing && hasRemoteTeacherVideo)) && (
-              <div className="absolute inset-0 z-25 bg-slate-950 flex flex-col items-center justify-center p-2 sm:p-4">
-                <div
-                  ref={screenShareStageRef}
-                  className="w-full h-full rounded-2xl overflow-hidden border border-indigo-500/40 bg-black shadow-2xl [&_video]:!object-contain"
-                />
-                {isTeacher && (
-                  <button
-                    type="button"
-                    onClick={() => stopScreenShare()}
-                    className="absolute top-4 left-4 z-30 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black shadow-lg cursor-pointer"
-                  >
-                    إيقاف مشاركة الشاشة
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Floating Circular Teacher Camera (Top Right inside Stage) */}
-            {teacherCamSize !== 'hidden' && !(isTeacher && screenSharing) && !(!isTeacher && remoteScreenSharing) && (
-              <div
-                className={`absolute z-30 transition-all duration-300 ${
-                  teacherCamSize === 'fullscreen'
-                    ? 'inset-4 sm:inset-8 rounded-3xl border-2 border-rose-500/80 bg-slate-950 shadow-2xl overflow-hidden'
-                    : 'top-4 right-4 w-28 h-28 sm:w-36 sm:h-36 rounded-full border-[3px] border-rose-500 ring-4 ring-rose-500/25 bg-slate-900 shadow-2xl overflow-visible'
-                }`}
-              >
-                {/* Keep Agora video mount div completely empty of React children so video track DOM is never clobbered */}
-                <div
-                  ref={teacherCamStageRef}
-                  className={`w-full h-full bg-slate-900 overflow-hidden [&_video]:object-cover ${
-                    teacherCamSize === 'fullscreen' ? 'rounded-3xl' : 'rounded-full'
-                  }`}
-                />
-
-                {(isTeacher ? !camEnabled && !screenSharing : !hasRemoteTeacherVideo) && (
-                  <div
-                    className={`absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-300 font-bold text-[10px] sm:text-[11px] text-center px-2 pointer-events-none bg-slate-900/95 ${
-                      teacherCamSize === 'fullscreen' ? 'rounded-3xl' : 'rounded-full'
-                    }`}
-                  >
-                    <VideoOff className="w-5 h-5 text-slate-400" />
-                    <span>
-                      {agoraStatus === 'connecting'
-                        ? 'جاري فتح الكاميرا...'
-                        : isTeacher
-                        ? 'الكاميرا مغلقة'
-                        : 'في انتظار كاميرا المعلمة'}
-                    </span>
-                  </div>
-                )}
-
-                {isTeacher && (
-                  <div
-                    className={`absolute z-40 flex items-center gap-1 bg-slate-950/90 border border-slate-700 backdrop-blur-md rounded-full px-1.5 py-1 shadow-lg ${
-                      teacherCamSize === 'fullscreen' ? 'top-3 left-3' : '-bottom-2 left-1/2 -translate-x-1/2'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = teacherCamSize === 'corner' ? 'fullscreen' : 'corner';
-                        setTeacherCamSize(next);
-                        sendWsMessage({
-                          type: 'teacher:cam',
-                          syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, teacherCamSize: next },
-                        });
-                      }}
-                      className="p-1 rounded-full text-white hover:bg-white/20 cursor-pointer"
-                      title={teacherCamSize === 'corner' ? 'تكبير الكاميرا لملء الشاشة' : 'تصغير لدائرة عائمة'}
-                    >
-                      {teacherCamSize === 'corner' ? (
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Minimize2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTeacherCamSize('hidden');
-                        sendWsMessage({
-                          type: 'teacher:cam',
-                          syncState: { activeMode, activeMaterialId, pdfPage, zoom: zoomLevel, teacherCamSize: 'hidden' },
-                        });
-                      }}
-                      className="p-1 rounded-full text-rose-400 hover:bg-white/20 cursor-pointer"
-                      title="إغلاق نافذة الكاميرا"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Student Self-Preview Camera when promoted as speaker */}
-            {!isTeacher && raiseHandStatus === 'approved' && camEnabled && (
-              <div className="absolute bottom-24 left-4 z-30 w-32 aspect-video rounded-xl overflow-hidden border-2 border-indigo-400 bg-slate-900 shadow-xl">
-                <div ref={studentSelfCamRef} className="w-full h-full [&_video]:object-cover" />
-              </div>
-            )}
-
-            {/* Approved Student Speaker Remote Video Tiles (Teacher view) */}
-            {isTeacher && (
-              <div
-                ref={remoteSpeakerStageRef}
-                className={`absolute bottom-4 left-4 z-30 flex items-center gap-2 flex-wrap max-w-[60%] ${
-                  remoteSpeakerActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              />
-            )}
-
-            {/* Session Ended Overlay for Students */}
-            {!isTeacher && sessionStatus === 'ended' && (
-              <div className="absolute inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center space-y-4">
-                <CheckCircle2 className="w-14 h-14 text-emerald-400" />
-                <h2 className="text-xl font-black text-white">انتهت الحصة المباشرة</h2>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-md">
-                  شكراً لحضوركِ وتفاعلكِ في حصة "{session.title}". يمكنك مغادرة الغرفة الآن.
+            {/* Waiting / Ended Overlays */}
+            {sessionStatus === 'ended' ? (
+              <div className="relative z-20 max-w-md mx-auto p-6 text-center space-y-4">
+                <CheckCircle2 className="w-14 h-14 text-[#16A34A] mx-auto" />
+                <h2 className="text-xl font-black text-[#FFFFFF]">انتهت الحصة المباشرة</h2>
+                <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
+                  أنهت المعلمة حصة &ldquo;{session.title}&rdquo;، وتم إخراجك من قناة البث تلقائياً. شكراً لحضورك.
                 </p>
                 <button
                   type="button"
@@ -2386,342 +2087,84 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                     leaveAgoraLiveRoom();
                     onBack();
                   }}
-                  className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"
+                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black cursor-pointer"
                 >
                   العودة إلى المنصة
                 </button>
               </div>
-            )}
-          </div>
-
-          {/* Teacher Whiteboard & Annotation Toolbar */}
-          {isTeacher && activeMode !== 'video' && (
-            <div className="min-h-14 bg-slate-900 border-t border-slate-800 px-3 py-2 flex items-center justify-center gap-2 z-30 shrink-0 flex-wrap">
-              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-                {(
-                  [
-                    { id: 'stroke', label: 'قلم', icon: PenTool },
-                    { id: 'highlighter', label: 'تحديد', icon: Highlighter },
-                    { id: 'rect', label: 'مربع', icon: Square },
-                    { id: 'circle', label: 'دائرة', icon: Circle },
-                    { id: 'arrow', label: 'سهم', icon: ArrowUpRight },
-                    { id: 'laser', label: 'مؤشر ليزر', icon: Crosshair },
-                    { id: 'eraser', label: 'ممحاة', icon: Eraser },
-                  ] as const
-                ).map((item) => {
-                  const Icon = item.icon;
-                  const active = tool === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setTool(item.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                        active ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Color Palette */}
-              <div className="flex items-center gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
-                {['#0F172A', '#E31B23', '#2563EB', '#059669', '#D97706', '#7C3AED', '#FFFFFF'].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(c)}
-                    style={{ backgroundColor: c }}
-                    className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                      color === c ? 'scale-115 border-amber-400 shadow-md' : 'border-slate-600'
-                    }`}
-                    title={c === '#0F172A' ? 'حبر أسود' : c === '#FFFFFF' ? 'حبر أبيض' : undefined}
-                  />
-                ))}
-              </div>
-
-              {/* Synced Whiteboard Background Toggle */}
-              {activeMode === 'whiteboard' && (
+            ) : sessionStatus !== 'live' ? (
+              <div className="relative z-20 max-w-md mx-auto p-6 text-center space-y-4">
+                <div className="w-16 h-16 mx-auto rounded-2xl bg-[#16161A] border border-[#27272A] flex items-center justify-center text-[#E31B23]">
+                  <Radio className="w-8 h-8 animate-pulse" />
+                </div>
+                <h2 className="text-lg sm:text-xl font-black text-[#FFFFFF]">
+                  في انتظار بدء المعلمة للبث المباشر
+                </h2>
+                <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
+                  ستظهر شاشة الشرح والصوت تلقائياً فور فتح المعلمة للبث، دون الحاجة لإعادة تحميل الصفحة.
+                </p>
                 <button
                   type="button"
                   onClick={() => {
-                    const nextTheme: 'light' | 'dark' = boardTheme === 'light' ? 'dark' : 'light';
-                    setBoardTheme(nextTheme);
-                    if (nextTheme === 'dark' && color === '#0F172A') setColor('#FFFFFF');
-                    if (nextTheme === 'light' && color === '#FFFFFF') setColor('#0F172A');
-                    sendWsMessage({
-                      type: 'board:theme',
-                      syncState: {
-                        activeMode,
-                        activeMaterialId,
-                        pdfPage,
-                        zoom: zoomLevel,
-                        teacherCamSize,
-                        boardTheme: nextTheme,
-                      },
-                    });
+                    leaveAgoraLiveRoom();
+                    onBack();
                   }}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer border border-slate-700"
-                  title={boardTheme === 'light' ? 'تحويل للسبورة الداكنة' : 'تحويل للسبورة البيضاء'}
+                  className="px-5 py-2.5 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] text-xs font-black cursor-pointer"
                 >
-                  {boardTheme === 'light' ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                      <span className="hidden sm:inline">داكنة</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-300" />
-                      <span className="hidden sm:inline">بيضاء</span>
-                    </>
-                  )}
+                  العودة لصفحة الكورس
                 </button>
-              )}
-
-              {/* Stroke width */}
-              <select
-                value={strokeWidth}
-                onChange={(e) => setStrokeWidth(Number(e.target.value))}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-200"
-                title="سُمك الخط"
-              >
-                <option value={2}>رفيع</option>
-                <option value={4}>متوسط</option>
-                <option value={7}>سميك</option>
-              </select>
-
-              <button
-                type="button"
-                onClick={handleUndoLastStroke}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                title="تراجع"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>تراجع</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const pk = currentPageKeyRef.current;
-                  strokesRef.current = strokesRef.current.filter((el) => el.pageKey !== pk);
-                  redrawCanvas();
-                  sendWsMessage({ type: 'whiteboard:clear', pageKey: pk });
-                }}
-                className="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/40 text-[11px] font-black cursor-pointer"
-              >
-                مسح الصفحة
-              </button>
-            </div>
-          )}
-        </main>
-
-        {/* 3. Right Sidebar (Physical RIGHT via order-1 in dir="rtl"): Teacher Management & Student Q&A */}
-        {isTeacher ? (
-          <aside
-            className={`order-1 bg-slate-900 border-l border-slate-800 transition-all duration-300 flex flex-col z-20 shrink-0 ${
-              rightSidebarOpen ? 'w-80' : 'w-12'
-            }`}
-          >
-            <div className="p-2.5 border-b border-slate-800 flex items-center justify-between">
-              {rightSidebarOpen && <span className="text-xs font-black text-white">إدارة الطلاب والمداخلات</span>}
-              <button
-                type="button"
-                onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
-                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                title={rightSidebarOpen ? 'طي القائمة' : 'فتح إدارة الطلاب'}
-              >
-                {rightSidebarOpen ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-              </button>
-            </div>
-
-            {rightSidebarOpen && (
-              <div className="flex-1 flex flex-col overflow-hidden">
-                {/* Tabs */}
-                <div className="grid grid-cols-3 border-b border-slate-800 bg-slate-950 text-center text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setActiveRightTab('requests')}
-                    className={`py-2.5 cursor-pointer transition-colors ${
-                      activeRightTab === 'requests'
-                        ? 'bg-slate-900 text-rose-400 border-b-2 border-rose-500'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    الطلبات ({localRequests.filter((r) => r.status === 'pending').length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveRightTab('roster')}
-                    className={`py-2.5 cursor-pointer transition-colors ${
-                      activeRightTab === 'roster'
-                        ? 'bg-slate-900 text-indigo-400 border-b-2 border-indigo-500'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    الحضور ({participantsRoster.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveRightTab('qa')}
-                    className={`py-2.5 cursor-pointer transition-colors ${
-                      activeRightTab === 'qa'
-                        ? 'bg-slate-900 text-amber-400 border-b-2 border-amber-500'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    الأسئلة ({localQuestions.length})
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                  {activeRightTab === 'requests' && (
-                    <div className="space-y-2.5">
-                      {localRequests.length === 0 ? (
-                        <p className="text-xs text-slate-500 text-center py-6">
-                          لا توجد طلبات مداخلة صوتية أو مرئية حالياً.
-                        </p>
-                      ) : (
-                        localRequests.map((req) => {
-                          const isApproved = approvedSpeakerIds.includes(req.studentId);
-                          return (
-                            <div
-                              key={req.studentId}
-                              className="p-3 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-2.5"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="font-black text-xs text-white">{req.studentName}</span>
-                                <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
-                                  {req.requestType === 'av' ? 'كاميرا + مايك' : 'مداخلة صوتية'}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 pt-1">
-                                {isApproved ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSpeakerDecision(req.studentId, 'revoke', req.requestType)}
-                                    className="flex-1 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] shadow-sm cursor-pointer"
-                                  >
-                                    إنهاء المداخلة وإعادته كمستمع
-                                  </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSpeakerDecision(req.studentId, 'approve', req.requestType)}
-                                      className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-sm cursor-pointer"
-                                    >
-                                      سماح بالحديث (Host)
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSpeakerDecision(req.studentId, 'reject', req.requestType)}
-                                      className="py-1.5 px-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-[11px] cursor-pointer"
-                                    >
-                                      رفض
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  {activeRightTab === 'roster' && (
-                    <div className="space-y-2">
-                      {participantsRoster.length === 0 ? (
-                        <p className="text-xs text-slate-500 text-center py-6">لا يوجد طلاب متصلون حالياً.</p>
-                      ) : (
-                        participantsRoster.map((p) => {
-                          const isSpeaker = approvedSpeakerIds.includes(p.userId);
-                          return (
-                            <div
-                              key={p.userId}
-                              className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-bold text-white truncate">{p.userName}</p>
-                                <span className="text-[10px] text-emerald-400">
-                                  {isSpeaker ? 'متحدث الآن (Host)' : 'مستمع (Audience)'}
-                                </span>
-                              </div>
-                              {isSpeaker && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSpeakerDecision(p.userId, 'revoke')}
-                                  className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white text-[10px] font-black cursor-pointer"
-                                >
-                                  كتم
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  {activeRightTab === 'qa' && (
-                    <div className="space-y-2.5">
-                      {localQuestions.length === 0 ? (
-                        <p className="text-xs text-slate-500 text-center py-6">
-                          لا توجد أسئلة خاصة من الطلاب حتى الآن.
-                        </p>
-                      ) : (
-                        localQuestions.map((q) => (
-                          <div
-                            key={q.id}
-                            className="p-3 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-1"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-black text-xs text-amber-300">{q.studentName}</span>
-                              <span className="text-[9px] text-slate-400">
-                                {new Date(q.createdAt).toLocaleTimeString('ar-EG', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-200 leading-relaxed">{q.text}</p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
               </div>
+            ) : !hasRemoteScreenVideo ? (
+              <div className="relative z-20 max-w-md mx-auto p-6 text-center space-y-3 pointer-events-none">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-[#16161A] border border-[#27272A] flex items-center justify-center text-[#E31B23]">
+                  <MonitorUp className="w-7 h-7 animate-pulse" />
+                </div>
+                <h3 className="text-base sm:text-lg font-black text-[#FFFFFF]">
+                  {agoraStatus === 'connecting'
+                    ? 'جاري الاتصال بالبث المباشر...'
+                    : 'في انتظار مشاركة شاشة المعلمة'}
+                </h3>
+                <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                  {agoraStatus === 'live'
+                    ? 'أنت متصل الآن بالبث المباشر. ستظهر السبورة والملف فور بدء المعلمة لمشاركة الشاشة.'
+                    : 'لحظات وسيبدأ العرض مباشرة مع الصوت.'}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Audio autoplay unlock button (if mobile browser paused remote audio) */}
+            {audioAutoplayBlocked && sessionStatus === 'live' && (
+              <button
+                type="button"
+                onClick={handleResumeAutoplayAudio}
+                className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black flex items-center gap-2 shadow-xl cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>اضغط لتفعيل صوت الحصة</span>
+              </button>
             )}
-          </aside>
-        ) : (
-          /* Student Isolated Focus View Bottom Control Bar + Private Q&A Drawer */
-          <>
+
+            {/* Student Private Q&A Drawer */}
             {qaDrawerOpen && (
-              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <span className="text-xs font-black text-white flex items-center gap-1.5">
-                    <MessageSquare className="w-4 h-4 text-indigo-400" />
-                    <span>سؤال خاص للمعلمة (لا يراه باقي الطلاب)</span>
+              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md bg-[#16161A] border border-[#27272A] rounded-2xl shadow-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#27272A] pb-2">
+                  <span className="text-xs font-black text-[#FFFFFF] flex items-center gap-1.5">
+                    <MessageSquare className="w-4 h-4 text-[#E31B23]" />
+                    <span>سؤال خاص للمعلمة</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setQaDrawerOpen(false)}
-                    className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+                    className="p-1 rounded-lg hover:bg-[#27272A] text-[#A1A1AA] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 {localQuestions.length > 0 && (
-                  <div className="max-h-36 overflow-y-auto space-y-2 pr-1">
+                  <div className="max-h-36 overflow-y-auto space-y-2">
                     {localQuestions.map((q) => (
-                      <div key={q.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200">
+                      <div key={q.id} className="p-2.5 rounded-xl bg-[#0D0D0F] border border-[#27272A] text-xs text-[#FFFFFF]">
                         {q.text}
                       </div>
                     ))}
@@ -2733,13 +2176,13 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                     type="text"
                     value={qaInput}
                     onChange={(e) => setQaInput(e.target.value)}
-                    placeholder="اكتبي سؤالك للمعلمة هنا..."
-                    className="flex-1 p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:border-indigo-500 outline-none"
+                    placeholder="اكتب سؤالك للمعلمة هنا..."
+                    className="flex-1 p-2.5 rounded-xl bg-[#0D0D0F] border border-[#27272A] text-xs text-[#FFFFFF] focus:border-[#E31B23] outline-none"
                   />
                   <button
                     type="submit"
                     disabled={isSendingQa || !qaInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-50 text-[#FFFFFF] text-xs font-black flex items-center gap-1 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>إرسال</span>
@@ -2748,36 +2191,37 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
               </div>
             )}
 
+            {/* Student Downloadable Session Materials Drawer */}
             {studentMaterialsOpen && (
-              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <span className="text-xs font-black text-white flex items-center gap-1.5">
-                    <FolderOpen className="w-4 h-4 text-amber-400" />
-                    <span>محتويات وملفات الحصة ({(session.materials || []).length})</span>
+              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md bg-[#16161A] border border-[#27272A] rounded-2xl shadow-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#27272A] pb-2">
+                  <span className="text-xs font-black text-[#FFFFFF] flex items-center gap-1.5">
+                    <FolderOpen className="w-4 h-4 text-[#E31B23]" />
+                    <span>ملفات الحصة ({(session.materials || []).length})</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setStudentMaterialsOpen(false)}
-                    className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+                    className="p-1 rounded-lg hover:bg-[#27272A] text-[#A1A1AA] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
                 {(session.materials || []).length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-4">
-                    تعرض المعلمة الشرح الآن مباشرة على السبورة التفاعلية أمامك.
+                  <p className="text-xs text-[#A1A1AA] text-center py-4">
+                    لا توجد ملفات مرفقة حالياً.
                   </p>
                 ) : (
-                  <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                  <div className="max-h-56 overflow-y-auto space-y-2">
                     {(session.materials || []).map((mat) => (
                       <div
                         key={mat.id}
-                        className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2"
+                        className="p-2.5 rounded-xl bg-[#0D0D0F] border border-[#27272A] flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-black text-white truncate">{mat.title}</p>
-                          <span className="text-[10px] text-slate-400">
-                            {mat.type === 'pdf' ? 'ملف PDF' : mat.type === 'image' ? 'صورة / سبورة' : 'فيديو'}
+                          <p className="text-xs font-bold text-[#FFFFFF] truncate">{mat.title}</p>
+                          <span className="text-[10px] text-[#A1A1AA]">
+                            {mat.type === 'pdf' ? 'PDF' : mat.type === 'image' ? 'صورة' : 'ملف'}
                             {mat.fileSize ? ` • ${mat.fileSize}` : ''}
                           </span>
                         </div>
@@ -2785,7 +2229,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                           href={mat.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black shrink-0"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-[11px] font-black shrink-0"
                         >
                           فتح
                         </a>
@@ -2796,187 +2240,91 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
               </div>
             )}
 
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md border border-white/15 px-3 sm:px-5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2 sm:gap-2.5 flex-wrap justify-center max-w-[96vw]">
-              {/* Request Type Selector when idle */}
-              {raiseHandStatus === 'idle' && (
+            {/* Student Bottom Control Bar (Audio-only hand raise — NO camera controls) */}
+            {sessionStatus !== 'ended' && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-[#16161A]/95 backdrop-blur-md border border-[#27272A] px-3 sm:px-4 py-2 rounded-2xl shadow-2xl flex items-center gap-2 flex-wrap justify-center max-w-[96vw]">
+                {raiseHandStatus === 'approved' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={toggleStudentMic}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        micEnabled
+                          ? 'bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF]'
+                          : needsMicClick
+                          ? 'bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] animate-pulse'
+                          : 'bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF]'
+                      }`}
+                    >
+                      {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4 text-[#E31B23]" />}
+                      <span>
+                        {micEnabled ? 'المايك مفتوح' : needsMicClick ? 'فتح الميكروفون' : 'المايك مكتوم'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={finishStudentSpeaking}
+                      className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black cursor-pointer transition-colors"
+                    >
+                      إنهاء التحدث
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={sessionStatus !== 'live'}
+                    onClick={handleToggleRaiseHand}
+                    className={`px-4 py-2 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
+                      raiseHandStatus === 'pending'
+                        ? 'bg-[#D97706] hover:bg-[#B45309] text-[#FFFFFF] animate-pulse'
+                        : 'bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF]'
+                    }`}
+                  >
+                    <Hand className="w-4 h-4" />
+                    <span>
+                      {raiseHandStatus === 'pending'
+                        ? 'بانتظار موافقة المعلمة...'
+                        : 'طلب فتح الميكروفون ✋'}
+                    </span>
+                  </button>
+                )}
+
+                {(session.materials || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudentMaterialsOpen((v) => !v);
+                      setQaDrawerOpen(false);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <FolderOpen className="w-4 h-4 text-[#E31B23]" />
+                    <span>الملفات ({(session.materials || []).length})</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setStudentRequestType((prev) => (prev === 'audio' ? 'av' : 'audio'))}
-                  className="px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer"
-                  title="نوع المداخلة المطلوبة"
+                  onClick={() => {
+                    setQaDrawerOpen((v) => !v);
+                    setStudentMaterialsOpen(false);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  {studentRequestType === 'av' ? '🎙️📹 مايك + كاميرا' : '🎙️ مايك فقط'}
+                  <MessageSquare className="w-4 h-4 text-[#E31B23]" />
+                  <span>سؤال للمعلمة</span>
                 </button>
-              )}
-
-              {/* Raise Hand Button */}
-              <button
-                type="button"
-                disabled={raiseHandStatus === 'approved'}
-                onClick={async () => {
-                  const nextState = raiseHandStatus === 'idle' ? 'pending' : 'idle';
-                  setRaiseHandStatus(nextState);
-                  const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-                  await fetch(`/api/live/sessions/${session.id}/hand`, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify({
-                      action: nextState === 'pending' ? 'raise' : 'cancel',
-                      requestType: studentRequestType,
-                    }),
-                  }).catch(() => {});
-                  sendWsMessage({
-                    type: nextState === 'pending' ? 'hand:raise' : 'hand:cancel',
-                    requestType: studentRequestType,
-                  });
-                }}
-                className={`px-3.5 py-2 rounded-xl font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-md ${
-                  raiseHandStatus === 'pending'
-                    ? 'bg-amber-500 text-slate-950 animate-pulse'
-                    : raiseHandStatus === 'approved'
-                    ? 'bg-emerald-600 text-white cursor-default'
-                    : 'bg-slate-800 hover:bg-slate-700 text-white border border-white/10'
-                }`}
-              >
-                <Hand className="w-4 h-4" />
-                <span>
-                  {raiseHandStatus === 'pending'
-                    ? 'في انتظار الموافقة...'
-                    : raiseHandStatus === 'approved'
-                    ? 'متحدث مفعّل'
-                    : 'رفع اليد للمداخلة'}
-                </span>
-              </button>
-
-              {/* Locked Mic indicator / toggle (Locked in gray until Teacher approves) */}
-              <button
-                type="button"
-                disabled={raiseHandStatus !== 'approved'}
-                onClick={async () => {
-                  if (localAudioTrackRef.current) {
-                    const next = !micEnabled;
-                    await localAudioTrackRef.current.setEnabled(next);
-                    setMicEnabled(next);
-                  } else if (agoraClientRef.current) {
-                    try {
-                      const micTrack = await AgoraRTC.createMicrophoneAudioTrack({ encoderConfig: 'speech_standard' });
-                      localAudioTrackRef.current = micTrack;
-                      await agoraClientRef.current.publish([micTrack]);
-                      setMicEnabled(true);
-                    } catch {}
-                  }
-                }}
-                className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  raiseHandStatus !== 'approved'
-                    ? 'bg-slate-800/70 text-slate-500 border-slate-700/70 cursor-not-allowed opacity-75'
-                    : micEnabled
-                    ? 'bg-emerald-600 text-white border-emerald-500 cursor-pointer'
-                    : 'bg-rose-600 text-white border-rose-500 cursor-pointer'
-                }`}
-                title={
-                  raiseHandStatus !== 'approved'
-                    ? 'المايك مقفل افتراضياً لتوفير التركيز — اطلب المداخلة أولاً'
-                    : 'كتم / تشغيل المايك'
-                }
-              >
-                {raiseHandStatus !== 'approved' ? (
-                  <Lock className="w-4 h-4" />
-                ) : micEnabled ? (
-                  <Mic className="w-4 h-4" />
-                ) : (
-                  <MicOff className="w-4 h-4" />
-                )}
-                <span className="hidden sm:inline">
-                  {raiseHandStatus !== 'approved' ? 'المايك مقفل 🔒' : micEnabled ? 'المايك مفتوح' : 'المايك مكتوم'}
-                </span>
-              </button>
-
-              {/* Locked Camera indicator / toggle (Locked in gray until Teacher approves) */}
-              <button
-                type="button"
-                disabled={raiseHandStatus !== 'approved'}
-                onClick={async () => {
-                  if (localVideoTrackRef.current) {
-                    const next = !camEnabled;
-                    await localVideoTrackRef.current.setEnabled(next);
-                    setCamEnabled(next);
-                  } else if (agoraClientRef.current) {
-                    try {
-                      const camTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '480p_1' });
-                      localVideoTrackRef.current = camTrack;
-                      await agoraClientRef.current.publish([camTrack]);
-                      setCamEnabled(true);
-                      setTimeout(() => {
-                        if (studentSelfCamRef.current && localVideoTrackRef.current) {
-                          studentSelfCamRef.current.innerHTML = '';
-                          localVideoTrackRef.current.play(studentSelfCamRef.current);
-                        }
-                      }, 50);
-                    } catch {
-                      showNotice('تعذر تشغيل الكاميرا. تأكد من صلاحيات المتصفح.', 'error');
-                    }
-                  }
-                }}
-                className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  raiseHandStatus !== 'approved'
-                    ? 'bg-slate-800/70 text-slate-500 border-slate-700/70 cursor-not-allowed opacity-75'
-                    : camEnabled
-                    ? 'bg-indigo-600 text-white border-indigo-500 cursor-pointer'
-                    : 'bg-slate-700 text-slate-200 border-slate-600 cursor-pointer'
-                }`}
-                title={
-                  raiseHandStatus !== 'approved'
-                    ? 'الكاميرا مقفلة افتراضياً — تتفعل عند موافقة المعلمة'
-                    : 'تشغيل / إيقاف الكاميرا'
-                }
-              >
-                {raiseHandStatus !== 'approved' ? (
-                  <Lock className="w-4 h-4" />
-                ) : camEnabled ? (
-                  <VideoIcon className="w-4 h-4" />
-                ) : (
-                  <VideoOff className="w-4 h-4" />
-                )}
-                <span className="hidden sm:inline">
-                  {raiseHandStatus !== 'approved' ? 'الكاميرا مقفلة 🔒' : camEnabled ? 'الكاميرا تعمل' : 'الكاميرا مغلقة'}
-                </span>
-              </button>
-
-              {/* Student Materials Bag Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setStudentMaterialsOpen((v) => !v);
-                  setQaDrawerOpen(false);
-                }}
-                className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <FolderOpen className="w-4 h-4 text-amber-300" />
-                <span>المحتوى ({(session.materials || []).length})</span>
-              </button>
-
-              {/* Inline Private Q&A Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setQaDrawerOpen((v) => !v);
-                  setStudentMaterialsOpen(false);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-lg shadow-indigo-600/30"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>سؤال للمعلمة</span>
-              </button>
-            </div>
-          </>
+              </div>
+            )}
+          </main>
         )}
       </div>
 
       {/* Dynamic Moving Anti-Tamper Watermark for Students */}
       {!isTeacher && (
-        <div className="absolute inset-0 pointer-events-none select-none z-[99999] overflow-hidden opacity-20">
+        <div className="absolute inset-0 pointer-events-none select-none z-[99999] overflow-hidden opacity-15">
           <div
-            className={`absolute transition-all duration-1000 ease-in-out transform -rotate-12 text-base sm:text-2xl font-black text-white whitespace-nowrap tracking-widest drop-shadow ${
+            className={`absolute transition-all duration-1000 ease-in-out transform -rotate-12 text-sm sm:text-xl font-black text-[#FFFFFF] whitespace-nowrap tracking-widest ${
               watermarkSlot === 0
                 ? 'top-[18%] right-[10%]'
                 : watermarkSlot === 1

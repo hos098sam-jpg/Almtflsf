@@ -335,13 +335,13 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
   return (
     <section
       id={sectionId}
-      className="bg-white dark:bg-[#141418] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 scroll-mt-24"
+      className="bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 scroll-mt-24"
       dir="rtl"
     >
       {/* Header + Sub-tabs + Refresh */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-neutral-100 dark:border-neutral-800 pb-4">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center shrink-0">
             <ClipboardList className="w-5 h-5" />
           </div>
           <div>
@@ -413,7 +413,7 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
       {/* Table / Loading / Empty State */}
       {isLoading && allRows.length === 0 ? (
         <div className="py-14 text-center space-y-2.5">
-          <Loader2 className="w-7 h-7 text-indigo-600 dark:text-indigo-400 animate-spin mx-auto" />
+          <Loader2 className="w-7 h-7 text-[#E31B23] dark:text-[#E31B23] animate-spin mx-auto" />
           <p className="text-xs font-bold text-neutral-500 dark:text-neutral-400">
             جاري تحميل سجل الامتحانات والواجبات...
           </p>
@@ -439,7 +439,7 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
             <button
               type="button"
               onClick={onBrowseCourses}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5" />
               <span>تصفح الكورسات</span>
@@ -474,7 +474,7 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
 
                 const pctBadgeClass = isPassed
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-                  : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30';
+                  : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] dark:border-[#E31B23]/30';
 
                 return (
                   <tr
@@ -499,7 +499,7 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
                             className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
                               row.kind === 'homework'
                                 ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30'
-                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-300 dark:border-indigo-500/30'
+                                : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/10 dark:text-[#FFFFFF] dark:border-[#E31B23]/30'
                             }`}
                           >
                             {row.kind === 'homework' ? 'واجب' : 'امتحان'}

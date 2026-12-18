@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -53,16 +53,22 @@ import {
 } from 'lucide-react';
 import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder, LiveClassSession } from '../types';
 import { ExamTakeView } from './ExamTakeView';
-import { SecureVideoPlayer } from './SecureVideoPlayer';
-import { CertificateModal } from './CertificateModal';
-import { LiveSessionsHub } from './LiveSessionsHub';
-import { LiveStudioRoom } from './LiveStudioRoom';
+const loadSecureVideoPlayer = () => import('./SecureVideoPlayer');
+const SecureVideoPlayer = lazy(() => loadSecureVideoPlayer().then((m) => ({ default: m.SecureVideoPlayer })));
+const CertificateModal = lazy(() => import('./CertificateModal').then((m) => ({ default: m.CertificateModal })));
+const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
+const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
 import { uploadOptimizedImage } from '../utils/imageUtils';
 import { matchesUrlId } from '../utils/urlRouter';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { redeemCourseAccessCodeViaSupabase } from '../lib/supabaseSync';
+import {
+  redeemCourseAccessCodeViaSupabase,
+  checkDirectCourseSubscription,
+  createAbortTimeout,
+  DEFAULT_READ_TIMEOUT_MS,
+} from '../lib/supabaseSync';
 import { requestDeviceNotificationPermission, showDeviceNotification } from '../utils/notifications';
 import { getVideoProgress, clearVideoProgress, formatSecondsToTime } from '../utils/videoProgress';
 import {
@@ -242,16 +248,19 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/gateway/config', { signal: AbortSignal.timeout(8000) })
+    const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+    fetch('/api/gateway/config', { signal: timeout.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.receivingWalletNumber) {
           setGatewayWalletNumber(String(data.receivingWalletNumber).trim() || PLATFORM_VODAFONE_WALLET);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => timeout.clear());
     return () => {
       active = false;
+      timeout.abort();
     };
   }, []);
 
@@ -259,40 +268,60 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   useEffect(() => {
     setServerVerifiedPrice(Math.max(0, Number(course.price ?? 0)));
     let cancelled = false;
+    const markEnrolled = () => {
+      if (cancelled || !currentUser) return;
+      setLocalEnrolled(true);
+      const prev = currentUser.enrolledCourseIds || [];
+      if (!prev.includes(course.id)) {
+        const next = Array.from(new Set([...prev, course.id]));
+        const updated: User = { ...currentUser, enrolledCourseIds: next, updatedAt: new Date().toISOString() };
+        saveCurrentUser(updated);
+        saveStudentEnrolledCourse(currentUser.id, course.id);
+        onUpdateUser?.(updated);
+      }
+    };
     const verifyFromServerDb = async () => {
       if (!currentUser?.id) return;
-      try {
-        const headers = await getClientAuthHeaders();
-        if (!headers.Authorization || cancelled) return;
-        const q = new URLSearchParams();
-        q.set('studentId', currentUser.id);
-        if (currentUser?.phone) q.set('studentPhone', currentUser.phone);
-        const res = await fetch(`/api/courses/${encodeURIComponent(course.id)}/enrollment-status?${q.toString()}`, { headers });
-        const ct = res.headers.get("content-type") || "";
-        if (!res.ok || !ct.includes("application/json") || cancelled) return;
-        const data = await res.json();
-        if (cancelled) return;
-        if (typeof data.authoritativePrice === 'number' && data.authoritativePrice >= 0) {
-          setServerVerifiedPrice(data.authoritativePrice);
-        }
-        if (data.isEnrolledInDb && currentUser) {
-          setLocalEnrolled(true);
-          const prev = currentUser.enrolledCourseIds || [];
-          if (!prev.includes(course.id)) {
-            const next = Array.from(new Set([...prev, course.id]));
-            const updated: User = { ...currentUser, enrolledCourseIds: next, updatedAt: new Date().toISOString() };
-            saveCurrentUser(updated);
-            saveStudentEnrolledCourse(currentUser.id, course.id);
-            onUpdateUser?.(updated);
+      const directSubPromise = isSupabaseConfigured()
+        ? checkDirectCourseSubscription(currentUser.id, course.id, currentUser.uid)
+            .then((subscribed) => {
+              if (subscribed) markEnrolled();
+            })
+            .catch(() => {})
+        : Promise.resolve();
+      const serverPromise = (async () => {
+        const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+        try {
+          const headers = await getClientAuthHeaders();
+          if (!headers.Authorization || cancelled) return;
+          const q = new URLSearchParams();
+          q.set('studentId', currentUser.id);
+          if (currentUser?.phone) q.set('studentPhone', currentUser.phone);
+          const res = await fetch(`/api/courses/${encodeURIComponent(course.id)}/enrollment-status?${q.toString()}`, {
+            headers,
+            signal: timeout.signal,
+          });
+          const ct = res.headers.get("content-type") || "";
+          if (!res.ok || !ct.includes("application/json") || cancelled) return;
+          const data = await res.json();
+          if (cancelled) return;
+          if (typeof data.authoritativePrice === 'number' && data.authoritativePrice >= 0) {
+            setServerVerifiedPrice(data.authoritativePrice);
           }
+          if (data.isEnrolledInDb) {
+            markEnrolled();
+          }
+        } catch {} finally {
+          timeout.clear();
         }
-      } catch {}
+      })();
+      await Promise.all([directSubPromise, serverPromise]);
     };
     verifyFromServerDb();
     return () => {
       cancelled = true;
     };
-  }, [course.id, course.price, currentUser?.id, currentUser?.phone]);
+  }, [course.id, course.price, currentUser?.id, currentUser?.phone, currentUser?.uid]);
 
   // Exact course price handling: strictly uses authoritative price to block DevTools manipulation
   const hasCourseDiscount =
@@ -612,6 +641,21 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       setActivePageTab(initialTab);
     }
   }, [initialTab, course.id]);
+
+  // Prefetch the video player chunk quietly when entering a course page so playback opens immediately
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadSecureVideoPlayer().catch(() => {});
+    }, 150);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Switch from exams fallback to lessons tab once lazy-loaded summary lessons hydrate
+  useEffect(() => {
+    if (hasLessons && activeViewTab === 'exams' && !(course.exams && course.exams.length > 0)) {
+      setActiveViewTab('lessons');
+    }
+  }, [hasLessons, course.id]);
 
   const handleSwitchPageTab = (tab: 'lessons' | 'enroll' | 'about') => {
     setActivePageTab(tab);
@@ -1395,13 +1439,16 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     `مرحباً إدارة المنصة، أود الاشتراك في كورس (${course.title}) والحصول على كود التفعيل الخاص بي.`
   )}`;
 
-  // Calculate totals
-  const totalLessonsCount = course.lessons?.length || 0;
-  const totalVideosCount = course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
-  const totalPdfsCount = course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0;
+  // Calculate totals (falling back to lightweight summary counts while lessons hydrate)
+  const totalLessonsCount = (course.lessons?.length || 0) || (course.lessonsCount || 0);
+  const totalVideosCount =
+    (course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0) || (course.videosCount || 0);
+  const totalPdfsCount =
+    (course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0) || (course.pdfsCount || 0);
   const totalExamsCount =
-    (course.exams?.length || 0) +
-    (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
+    ((course.exams?.length || 0) +
+      (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0)) ||
+    (course.examsCount || 0);
 
   // Calculate Course Total Progress
   let totalCourseSteps = 0;
@@ -1446,7 +1493,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
             <button
               onClick={onBack}
-              className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+              className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
             >
               <ArrowRight className="w-4 h-4" />
               <span>العودة لكورساتي الخاصة</span>
@@ -1522,7 +1569,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/25">
+                  <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-[#151515] flex items-center justify-center text-white/25">
                     <BookOpen className="w-16 h-16" />
                   </div>
                 )}
@@ -1539,7 +1586,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     </span>
                   )}
                   {course.deliveryMode === 'live' && (
-                    <span className="px-3 py-1 rounded-xl bg-rose-600/95 text-white text-xs font-black shadow-md flex items-center gap-1">
+                    <span className="px-3 py-1 rounded-xl bg-[#E31B23]/95 text-white text-xs font-black shadow-md flex items-center gap-1">
                       <Radio className="w-3.5 h-3.5" />
                       <span>بث مباشر تفاعلي</span>
                     </span>
@@ -1552,7 +1599,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-black">
                     {course.schoolYear && (
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/30 dark:border-[#E31B23]/35">
                         {course.schoolYear}
                       </span>
                     )}
@@ -1581,13 +1628,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                 {/* Quick Metrics Bar */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <div className="p-3 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center shrink-0">
                       <Layers className="w-4 h-4" />
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">الدروس</span>
-                      <span className="text-xs font-black text-indigo-950 dark:text-white">{totalLessonsCount} دروس</span>
+                      <span className="text-xs font-black text-[#151515] dark:text-white">{totalLessonsCount} دروس</span>
                     </div>
                   </div>
 
@@ -1601,13 +1648,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/50 flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <div className="p-3 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center shrink-0">
                       <FileText className="w-4 h-4" />
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-500 dark:text-neutral-400 block">المذكرات</span>
-                      <span className="text-xs font-black text-rose-950 dark:text-white">{totalPdfsCount} مذكرة</span>
+                      <span className="text-xs font-black text-[#B5121B] dark:text-white">{totalPdfsCount} مذكرة</span>
                     </div>
                   </div>
 
@@ -1630,7 +1677,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-black px-2.5 py-0.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-100">
+                  <span className="text-[11px] font-black px-2.5 py-0.5 bg-[#E31B23]/10 text-[#E31B23] rounded-lg border border-[#E31B23]/20">
                     {course.schoolYear}
                   </span>
                   <span className="text-[11px] font-black px-2.5 py-0.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-200 flex items-center gap-1">
@@ -1647,7 +1694,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               {totalLessonsCount > 0 && (
                 <div className="sm:text-left bg-slate-50 border border-slate-200/80 p-3 rounded-2xl min-w-[200px] space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-black text-slate-700">
-                    <span className="flex items-center gap-1 text-indigo-600">
+                    <span className="flex items-center gap-1 text-[#E31B23]">
                       <GraduationCap className="w-4 h-4" />
                       <span>الإنجاز بالكورس:</span>
                     </span>
@@ -1655,7 +1702,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 transition-all duration-500"
+                      className="h-full bg-gradient-to-r from-[#E31B23] to-emerald-500 transition-all duration-500"
                       style={{ width: `${courseOverallProgress}%` }}
                     />
                   </div>
@@ -1692,7 +1739,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               onClick={() => handleSwitchPageTab('lessons')}
               className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
                 activePageTab === 'lessons'
-                  ? 'bg-indigo-600 text-white shadow-md'
+                  ? 'bg-[#E31B23] text-white shadow-md'
                   : 'text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800'
               }`}
             >
@@ -1719,7 +1766,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-neutral-800 pb-4">
                 <div>
                   <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-indigo-600" />
+                    <Layers className="w-5 h-5 text-[#E31B23]" />
                     <span>فهرس الحصص والمحتوى الدراسي الكامل</span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-neutral-400 mt-1">
@@ -1745,7 +1792,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-3">
-                          <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white text-xs font-black flex items-center justify-center shrink-0">
                             {idx + 1}
                           </span>
                           <div>
@@ -1774,7 +1821,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         ))}
                         {(lesson.pdfs || []).map((p) => (
                           <div key={p.id} className="flex items-center gap-2 rounded-xl bg-white dark:bg-neutral-900 px-3 py-2 border border-slate-200/80 dark:border-neutral-800 text-xs font-bold text-slate-700 dark:text-neutral-200">
-                            <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <FileText className="w-3.5 h-3.5 text-[#151515] shrink-0" />
                             <span className="truncate">{p.title}</span>
                           </div>
                         ))}
@@ -1831,7 +1878,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           )}
 
           {activePageTab === 'enroll' && (
-          <div className="bg-gradient-to-br from-indigo-900/5 via-white to-amber-500/10 border-2 border-indigo-200/80 rounded-[36px] p-6 sm:p-10 shadow-xl space-y-8 animate-fadeIn">
+          <div className="bg-gradient-to-br from-[#151515]/5 via-white to-amber-500/10 border-2 border-[#E31B23]/80 rounded-[36px] p-6 sm:p-10 shadow-xl space-y-8 animate-fadeIn">
           {(initialVideoId || initialFileId || initialExamId) && (
             <div className="max-w-2xl mx-auto p-4 sm:p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-start gap-3 shadow-sm">
               <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
@@ -1855,17 +1902,17 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           )}
 
           {!currentUser && (
-            <div className="max-w-2xl mx-auto p-4 sm:p-5 rounded-2xl bg-indigo-50 border-2 border-indigo-200 text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="max-w-2xl mx-auto p-4 sm:p-5 rounded-2xl bg-[#E31B23]/10 border-2 border-[#E31B23]/20 text-[#151515] dark:text-[#FFFFFF] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1 text-right">
                 <h4 className="font-black text-sm">هل لديك حساب على المنصة؟</h4>
-                <p className="text-xs font-bold text-indigo-800/90">
+                <p className="text-xs font-bold text-[#151515]/90">
                   سجّل دخولك أولاً ليتم حفظ الكورس وتفعيله في حسابك الشخصي فوراً.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shrink-0 cursor-pointer transition-colors shadow-sm"
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs shrink-0 cursor-pointer transition-colors shadow-sm"
               >
                 تسجيل الدخول / حساب جديد
               </button>
@@ -1874,7 +1921,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
           {/* Lock Header */}
           <div className="text-center space-y-3 max-w-xl mx-auto">
-            <div className="w-16 h-16 rounded-3xl bg-indigo-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-indigo-300">
+            <div className="w-16 h-16 rounded-3xl bg-[#E31B23] text-white flex items-center justify-center mx-auto shadow-lg shadow-[#E31B23]/20">
               <Lock className="w-8 h-8" />
             </div>
             <h3 className="text-2xl sm:text-3xl font-black text-slate-900">
@@ -1885,7 +1932,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           {/* Free Course Instant Activation or Paid Wallet/Code Payment Card */}
           {courseBasePrice === 0 ? (
             /* Free Course Immediate Activation Box */
-            <div id="free-course-checkout" className="max-w-xl mx-auto rounded-3xl bg-gradient-to-br from-emerald-950 via-slate-900 to-teal-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 border border-emerald-500/40 text-center scroll-mt-24">
+            <div id="free-course-checkout" className="max-w-xl mx-auto rounded-3xl bg-gradient-to-br from-emerald-950 via-slate-900 to-emerald-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 border border-emerald-500/40 text-center scroll-mt-24">
               <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/30 shadow-lg shadow-emerald-500/10">
                 <Sparkles className="w-8 h-8" />
               </div>
@@ -1902,8 +1949,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               </div>
 
               {codeError && (
-                <div className="text-xs font-bold text-rose-200 bg-rose-950/70 border border-rose-500/60 p-3 rounded-2xl flex items-center justify-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <div className="text-xs font-bold text-[#FFFFFF] bg-[#0D0D0F]/70 border border-[#E31B23]/60 p-3 rounded-2xl flex items-center justify-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-[#E31B23] shrink-0" />
                   <span>{codeError}</span>
                 </div>
               )}
@@ -1919,7 +1966,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 type="button"
                 onClick={handleEnrollFreeCourse}
                 disabled={isEnrollingFree}
-                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-sm sm:text-base shadow-xl shadow-emerald-500/25 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 via-emerald-500 to-emerald-400 hover:from-emerald-300 hover:to-emerald-300 text-slate-950 font-black text-sm sm:text-base shadow-xl shadow-emerald-500/25 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isEnrollingFree ? (
                   <>
@@ -1959,12 +2006,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         </>
                       ) : hasCourseDiscount ? (
                         <>
-                          <span className="text-lg sm:text-xl font-bold text-rose-400 line-through decoration-rose-500 decoration-2">
+                          <span className="text-lg sm:text-xl font-bold text-[#E31B23] line-through decoration-[#E31B23] decoration-2">
                             {course.originalPrice} ج.م
                           </span>
                           <span className="text-3xl sm:text-4xl font-black text-emerald-400">{courseBasePrice}</span>
                           <span className="text-xs font-bold text-emerald-300">ج.م</span>
-                          <span className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-black shadow-sm">
+                          <span className="px-2.5 py-1 rounded-full bg-[#E31B23] text-white text-xs font-black shadow-sm">
                             🔥 خصم {courseDiscountPercent}%
                           </span>
                         </>
@@ -2010,7 +2057,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           setCouponInput('');
                           setCouponError(null);
                         }}
-                        className="px-4 py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold transition-all cursor-pointer"
+                        className="px-4 py-3 rounded-2xl bg-[#E31B23]/20 hover:bg-[#E31B23]/30 text-[#E4E4E7] text-xs font-bold transition-all cursor-pointer"
                       >
                         إلغاء الكود
                       </button>
@@ -2032,7 +2079,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   </div>
 
                   {couponError && (
-                    <div className="text-[11px] font-bold text-rose-400 bg-rose-950/50 border border-rose-800/60 p-2.5 rounded-xl">
+                    <div className="text-[11px] font-bold text-[#E31B23] bg-[#0D0D0F]/50 border border-[#B5121B]/60 p-2.5 rounded-xl">
                       {couponError}
                     </div>
                   )}
@@ -2061,7 +2108,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       type="button"
                       onClick={() => unlockCourseWith100CouponInDB(appliedCoupon.code)}
                       disabled={couponLoading}
-                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-emerald-400 hover:from-emerald-300 hover:to-emerald-300 text-slate-950 font-black text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer"
                     >
                       {couponLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Unlock className="w-5 h-5" />}
                       <span>فتح الكورس فوراً ومجاناً (خصم 100%) 🎓</span>
@@ -2095,18 +2142,18 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-2 ${
                       selectedPaymentTab === 'vodafone_cash'
-                        ? 'bg-gradient-to-b from-red-600/30 to-rose-950/40 border-red-400 text-white shadow-lg shadow-red-500/20 scale-[1.02]'
+                        ? 'bg-gradient-to-b from-[#E31B23]/30 to-[#151515]/40 border-[#E31B23]/35 text-white shadow-lg shadow-[#E31B23]/20 scale-[1.02]'
                         : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
                     }`}
                   >
                     <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black shadow-md ${
-                      selectedPaymentTab === 'vodafone_cash' ? 'bg-red-600 text-white' : 'bg-slate-800 text-red-400'
+                      selectedPaymentTab === 'vodafone_cash' ? 'bg-[#E31B23] text-white' : 'bg-slate-800 text-[#E31B23]'
                     }`}>
                       <Smartphone className="w-5 h-5" />
                     </div>
                     <div>
                       <span className="text-xs sm:text-sm font-black block">فودافون كاش</span>
-                      <span className="text-[10px] text-red-300 font-bold block mt-0.5">Vodafone Cash</span>
+                      <span className="text-[10px] text-[#E4E4E7] font-bold block mt-0.5">Vodafone Cash</span>
                     </div>
                   </button>
 
@@ -2144,12 +2191,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   <div className="p-4 sm:p-6 rounded-2xl bg-slate-950 border border-slate-800 space-y-4 animate-fadeIn">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full animate-pulse bg-red-500" />
+                        <span className="w-2.5 h-2.5 rounded-full animate-pulse bg-[#E31B23]" />
                         <span className="text-xs sm:text-sm font-black text-white">
                           الدفع والتحويل عبر فودافون كاش (Vodafone Cash) — المبلغ المطلوب: {finalPayableAmount} ج.م
                         </span>
                       </div>
-                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md font-mono border bg-red-950/80 text-red-400 border-red-800/60">
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md font-mono border bg-[#0D0D0F]/80 text-[#E31B23] border-[#B5121B]/60">
                         Vodafone Cash
                       </span>
                     </div>
@@ -2157,7 +2204,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     {/* Recipient Number Box */}
                     <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-lg text-white flex items-center justify-center font-black shrink-0 shadow-md bg-red-600">
+                        <div className="w-9 h-9 rounded-lg text-white flex items-center justify-center font-black shrink-0 shadow-md bg-[#E31B23]">
                           <Smartphone className="w-5 h-5" />
                         </div>
                         <div>
@@ -2231,7 +2278,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       <div className="space-y-1.5">
                         <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                           <span>رقم فودافون كاش الذي قمت بالتحويل منه:</span>
-                          <span className="text-rose-400 font-black">*</span>
+                          <span className="text-[#E31B23] font-black">*</span>
                         </label>
                         <input
                           type="text"
@@ -2285,7 +2332,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setReceiptImageUrl('')}
-                              className="mt-1 text-[11px] text-rose-400 font-black hover:underline block"
+                              className="mt-1 text-[11px] text-[#E31B23] font-black hover:underline block"
                             >
                               حذف الصورة المرفقة
                             </button>
@@ -2295,7 +2342,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     </div>
 
                     {walletError && (
-                      <div className="p-3.5 rounded-2xl bg-rose-950/60 border border-rose-800 text-xs font-bold text-rose-300 flex items-start gap-2">
+                      <div className="p-3.5 rounded-2xl bg-[#0D0D0F]/60 border border-[#B5121B] text-xs font-bold text-[#E4E4E7] flex items-start gap-2">
                         <span className="shrink-0 mt-0.5">⚠️</span>
                         <div className="flex-1 leading-relaxed">{walletError}</div>
                       </div>
@@ -2379,7 +2426,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     </div>
 
                     {codeError && (
-                      <div className="text-xs font-bold text-rose-300 bg-rose-950/60 border border-rose-800 p-3 rounded-xl">
+                      <div className="text-xs font-bold text-[#E4E4E7] bg-[#0D0D0F]/60 border border-[#B5121B] p-3 rounded-xl">
                         {codeError}
                       </div>
                     )}
@@ -2530,7 +2577,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     <div className="space-y-3 animate-fadeIn">
                       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                         <div className="flex items-center gap-2 text-xs font-black text-slate-700 dark:text-slate-200 flex-wrap">
-                          <Radio className={`w-4 h-4 ${isLiveNow ? 'text-rose-600 animate-pulse' : 'text-indigo-600'}`} />
+                          <Radio className={`w-4 h-4 ${isLiveNow ? 'text-[#E31B23] animate-pulse' : 'text-[#E31B23]'}`} />
                           <span>{topVid.title}</span>
                           {activeTopMedia.lessonTitle && (
                             <span className="text-slate-400 font-bold">• {activeTopMedia.lessonTitle}</span>
@@ -2538,12 +2585,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                               isLiveNow
-                                ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                                ? 'bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20'
                                 : isEnded
                                 ? 'bg-slate-200 text-slate-700'
                                 : liveInfo.isAwaitingTeacherStart
                                 ? 'bg-amber-100 text-amber-800 border border-amber-300 animate-pulse'
-                                : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                : 'bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]'
                             }`}
                           >
                             {isLiveNow
@@ -2560,7 +2607,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleOpenInteractiveStudio(topVid, false)}
-                              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+                              className="px-3.5 py-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
                             >
                               <Maximize2 className="w-3.5 h-3.5" />
                               <span>ملء الشاشة الكامل للقاعة</span>
@@ -2569,7 +2616,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           <button
                             type="button"
                             onClick={handleCloseTopMedia}
-                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#E31B23]/15 hover:text-[#B5121B] text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>إغلاق والعودة للكورس</span>
@@ -2579,29 +2626,31 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                       {isLiveNow && inlineStudioSession && currentUser ? (
                         activeLiveStudioSession?.id === inlineStudioSession.id ? (
-                          <div className="w-full h-44 rounded-2xl border-2 border-rose-500/40 bg-slate-950 text-white flex flex-col items-center justify-center gap-2 p-6 text-center">
-                            <Radio className="w-6 h-6 text-rose-400 animate-pulse" />
+                          <div className="w-full h-44 rounded-2xl border-2 border-[#E31B23]/40 bg-slate-950 text-white flex flex-col items-center justify-center gap-2 p-6 text-center">
+                            <Radio className="w-6 h-6 text-[#E31B23] animate-pulse" />
                             <p className="text-xs sm:text-sm font-black">القاعة التفاعلية مفتوحة الآن بوضع ملء الشاشة الكامل</p>
                           </div>
                         ) : (
-                          <div className="w-full h-[580px] sm:h-[680px] rounded-2xl overflow-hidden border-2 border-rose-500/60 shadow-2xl bg-slate-950 relative">
-                            <LiveStudioRoom
-                              key={inlineStudioSession.id}
-                              session={inlineStudioSession}
-                              currentUser={currentUser}
-                              onBack={handleCloseTopMedia}
-                              onSessionUpdated={(updated) => {
-                                setCourseLiveSessions((prev) =>
-                                  prev.map((s) => (s.id === updated.id ? updated : s))
-                                );
-                              }}
-                            />
+                          <div className="w-full h-[580px] sm:h-[680px] rounded-2xl overflow-hidden border-2 border-[#E31B23]/60 shadow-2xl bg-slate-950 relative">
+                            <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل القاعة المباشرة...</div>}>
+                              <LiveStudioRoom
+                                key={inlineStudioSession.id}
+                                session={inlineStudioSession}
+                                currentUser={currentUser}
+                                onBack={handleCloseTopMedia}
+                                onSessionUpdated={(updated) => {
+                                  setCourseLiveSessions((prev) =>
+                                    prev.map((s) => (s.id === updated.id ? updated : s))
+                                  );
+                                }}
+                              />
+                            </Suspense>
                           </div>
                         )
                       ) : (
                         /* Scheduled / Pre-Broadcast Date & Phone Notification Card (Instead of Agora Spinner) */
-                        <div className="rounded-3xl border-2 border-indigo-200 dark:border-indigo-800 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 text-center">
-                          <div className="w-16 h-16 mx-auto rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shadow-lg">
+                        <div className="rounded-3xl border-2 border-[#E31B23]/20 dark:border-[#E31B23]/35 bg-gradient-to-br from-slate-900 via-[#151515] to-slate-950 text-white p-6 sm:p-8 shadow-2xl space-y-6 text-center">
+                          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/40 flex items-center justify-center text-[#E4E4E7] shadow-lg">
                             {liveInfo.isAwaitingTeacherStart ? (
                               <Radio className="w-8 h-8 text-amber-400 animate-pulse" />
                             ) : (
@@ -2672,7 +2721,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 <div className="text-[11px] font-bold text-slate-300">دقيقة</div>
                               </div>
                               <div className="p-3 rounded-2xl bg-white/10 border border-white/15">
-                                <div className="text-xl sm:text-2xl font-black text-rose-400">{countdown.secs}</div>
+                                <div className="text-xl sm:text-2xl font-black text-[#E31B23]">{countdown.secs}</div>
                                 <div className="text-[11px] font-bold text-slate-300">ثانية</div>
                               </div>
                             </div>
@@ -2700,7 +2749,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 className={`px-5 py-3 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition-all shadow-lg ${
                                   notifPermissionState === 'granted'
                                     ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                                    : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                                    : 'bg-[#E31B23] hover:bg-[#B5121B] text-white'
                                 }`}
                               >
                                 <Bell className="w-4 h-4" />
@@ -2727,7 +2776,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                   type="button"
                                   disabled={isPreparingLiveStudio}
                                   onClick={() => handleOpenInteractiveStudio(topVid, true)}
-                                  className="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-xl shadow-rose-600/30 transition-all"
+                                  className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-xl shadow-[#E31B23]/30 transition-all"
                                 >
                                   <Radio className="w-4 h-4 animate-pulse" />
                                   <span>
@@ -2756,7 +2805,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   <div className="space-y-3 animate-fadeIn">
                     <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                       <div className="flex items-center gap-2 text-xs font-black text-slate-700 dark:text-slate-200">
-                        <Video className="w-4 h-4 text-blue-600" />
+                        <Video className="w-4 h-4 text-[#151515]" />
                         <span>{topVid.title}</span>
                         {activeTopMedia.lessonTitle && (
                           <span className="text-slate-400 font-bold">• {activeTopMedia.lessonTitle}</span>
@@ -2765,31 +2814,33 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       <button
                         type="button"
                         onClick={handleCloseTopMedia}
-                        className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#E31B23]/15 hover:text-[#B5121B] text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>إغلاق الفيديو والعودة للكورس</span>
                       </button>
                     </div>
                     <div className="w-full max-w-full rounded-xl sm:rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-black">
-                      <SecureVideoPlayer
-                        key={topVid.id || topVid.url || 'top-video'}
-                        video={{ ...topVid, courseId: course.id }}
-                        currentUser={currentUser}
-                        onEnded={() => handleMarkVideoCompleted(topVid.id)}
-                      />
+                      <Suspense fallback={<div className="aspect-video w-full flex items-center justify-center bg-slate-950 text-white text-xs font-bold">جاري تحميل المشغل...</div>}>
+                        <SecureVideoPlayer
+                          key={topVid.id || topVid.url || 'top-video'}
+                          video={{ ...topVid, courseId: course.id }}
+                          currentUser={currentUser}
+                          onEnded={() => handleMarkVideoCompleted(topVid.id)}
+                        />
+                      </Suspense>
                     </div>
                   </div>
                 );
               })()
             ) : activeTopMedia?.type === 'pdf' ? (
               /* 2. TOP PDF VIEWER VIEW */
-              <div className="rounded-[32px] border-2 border-rose-300/80 bg-white dark:bg-slate-900 p-5 sm:p-7 shadow-xl space-y-4 animate-fadeIn">
+              <div className="rounded-[32px] border-2 border-[#E31B23]/80 bg-white dark:bg-slate-900 p-5 sm:p-7 shadow-xl space-y-4 animate-fadeIn">
                 {/* PDF Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200">
+                      <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-[#E31B23]/10 text-[#E31B23] dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]">
                         عارض المذكرات والملفات (المنطقة العلوية)
                       </span>
                       {activeTopMedia.lessonTitle && (
@@ -2799,7 +2850,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       )}
                     </div>
                     <h3 className="text-base sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                      <FileText className="w-5 h-5 text-rose-600" />
+                      <FileText className="w-5 h-5 text-[#E31B23]" />
                       <span>{activeTopMedia.pdf.title}</span>
                     </h3>
                   </div>
@@ -2829,7 +2880,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                     <button
                       onClick={handleCloseTopMedia}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-600 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-[#E31B23]/15 hover:text-[#B5121B] hover:border-[#E31B23] text-slate-600 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>إغلاق الملف</span>
@@ -2848,7 +2899,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               </div>
             ) : activeTopMedia?.type === 'exam_confirm' ? (
               /* 3. TOP EXAM ENTRANCE CONFIRMATION VIEW (تأكيد دخول الامتحان) */
-              <div className="rounded-[32px] border-2 border-amber-400 bg-gradient-to-br from-amber-500/10 via-white to-indigo-500/10 p-6 sm:p-8 shadow-xl space-y-6 animate-fadeIn">
+              <div className="rounded-[32px] border-2 border-amber-400 bg-gradient-to-br from-amber-500/10 via-white to-[#E31B23]/10 p-6 sm:p-8 shadow-xl space-y-6 animate-fadeIn">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-200/80 pb-4">
                   <div className="space-y-1">
@@ -2930,7 +2981,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             <span className="text-[11px] font-bold text-slate-500 block">
                               {isStaffPreview ? 'حد المحاولات للطلاب' : 'المحاولات المستخدمة'}
                             </span>
-                            <span className={`text-base sm:text-lg font-black ${hasExhausted ? 'text-rose-600' : 'text-slate-900'}`}>
+                            <span className={`text-base sm:text-lg font-black ${hasExhausted ? 'text-[#E31B23]' : 'text-slate-900'}`}>
                               {isStaffPreview ? `${maxAttempts} (معاينة إدارة)` : `${attemptsCount} من ${maxAttempts}`}
                             </span>
                           </div>
@@ -2942,14 +2993,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                               isPassed
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                                : 'bg-rose-50 border-rose-200 text-rose-900'
+                                : 'bg-[#E31B23]/10 border-[#E31B23]/20 text-[#B5121B] dark:text-[#FFFFFF]'
                             }`}
                           >
                             <div className="flex items-center gap-2">
                               {isPassed ? (
                                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                               ) : (
-                                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                                <AlertCircle className="w-5 h-5 text-[#E31B23] shrink-0" />
                               )}
                               <span className="text-xs sm:text-sm font-bold">
                                 آخر نتيجة لك: {result.percentage}% ({result.score} من {result.maxScore}) — {isPassed ? 'تم الاجتياز بنجاح ✅' : 'لم يتم الاجتياز بعد ⚠️'}
@@ -2960,7 +3011,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               onClick={() => openExamScreen(exam, true)}
                               className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                             >
-                              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                              <Eye className="w-3.5 h-3.5 text-[#E31B23]" />
                               <span>{hasExhausted ? 'عرض الدرجة المسجلة' : 'مراجعة النتيجة السابقة'}</span>
                             </button>
                           </div>
@@ -3017,14 +3068,28 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
           {/* LIVE COURSE SESSIONS STUDIO / SCHEDULE */}
           {course.deliveryMode === 'live' && currentUser && (
-            <LiveSessionsHub
-              mode={isAdminOrTeacher ? 'teacher' : 'student'}
-              currentUser={currentUser}
-              courses={[course]}
-              filterCourseId={course.id}
-              onRequireAuth={onOpenAuth}
-              compact
-            />
+            <Suspense fallback={<div className="p-6 text-center text-xs font-bold text-slate-500">جاري تحميل جدول البث المباشر...</div>}>
+              <LiveSessionsHub
+                mode={isAdminOrTeacher ? 'teacher' : 'student'}
+                currentUser={currentUser}
+                courses={[course]}
+                filterCourseId={course.id}
+                onRequireAuth={onOpenAuth}
+                compact
+              />
+            </Suspense>
+          )}
+
+          {/* INLINE SKELETON WHILE COURSE LESSONS HYDRATE FROM SUMMARY */}
+          {course._isCatalogSummary && !hasLessons && (
+            <div className="space-y-3 py-2" aria-busy="true">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-16 w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-800/50 animate-pulse"
+                />
+              ))}
+            </div>
           )}
 
           {/* VIEW 1: INTEGRATED LESSONS VIEW */}
@@ -3035,7 +3100,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="font-black text-slate-900 text-base sm:text-lg flex items-center gap-2">
-                      <Layers className="w-5 h-5 text-indigo-600" />
+                      <Layers className="w-5 h-5 text-[#E31B23]" />
                       <span>فهرس دروس الكورس</span>
                     </h3>
                   </div>
@@ -3061,10 +3126,10 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                           !isUnlocked
                             ? 'bg-slate-50/90 border-slate-200 opacity-80'
                             : isExpanded
-                            ? 'bg-white border-blue-900 shadow-xl ring-2 ring-blue-900/20'
+                            ? 'bg-white border-[#27272A] shadow-xl ring-2 ring-[#27272A]/20'
                             : isCompleted
                             ? 'bg-white border-emerald-300 hover:border-emerald-500 shadow-xs'
-                            : 'bg-white border-slate-200 hover:border-blue-900/40 hover:shadow-sm'
+                            : 'bg-white border-slate-200 hover:border-[#E31B23]/40 hover:shadow-sm'
                         }`}
                       >
                         {/* 1. LESSON HEADER ROW (يظهر اسم الدرس بوضوح ومعلوماته الأساسية) */}
@@ -3079,7 +3144,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             }
                           }}
                           className={`px-3.5 py-2.5 sm:px-4 sm:py-3 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-2.5 transition-all select-none ${
-                            isExpanded ? 'bg-blue-50/50 border-b border-blue-100' : 'hover:bg-slate-50/70'
+                            isExpanded ? 'bg-[#F3F4F6]/50 border-b border-[#E4E4E7]' : 'hover:bg-slate-50/70'
                           }`}
                         >
                           {/* Title & Info */}
@@ -3091,8 +3156,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                   : isCompleted
                                   ? 'bg-emerald-600 text-white'
                                   : isExpanded
-                                  ? 'bg-blue-950 text-white shadow-md shadow-blue-950/20'
-                                  : 'bg-blue-100 text-blue-950'
+                                  ? 'bg-[#0D0D0F] text-white shadow-md shadow-black/20'
+                                  : 'bg-[#F3F4F6] dark:bg-[#27272A] text-[#151515] dark:text-[#FFFFFF]'
                               }`}
                             >
                               {!isUnlocked ? (
@@ -3123,12 +3188,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               <div className="text-left space-y-0.5 w-28 md:w-36">
                                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
                                   <span>الإنجاز:</span>
-                                  <span className="font-black text-blue-950">{stats.percentage}%</span>
+                                  <span className="font-black text-[#151515]">{stats.percentage}%</span>
                                 </div>
                                 <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
                                   <div
                                     className={`h-full transition-all duration-300 ${
-                                      isCompleted ? 'bg-emerald-500' : 'bg-blue-900'
+                                      isCompleted ? 'bg-emerald-500' : 'bg-[#0D0D0F]'
                                     }`}
                                     style={{ width: `${stats.percentage}%` }}
                                   />
@@ -3141,8 +3206,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 !isUnlocked
                                   ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
                                   : isExpanded
-                                  ? 'bg-blue-950 text-white shadow-blue-950/20'
-                                  : 'bg-slate-100 text-slate-700 hover:bg-blue-950 hover:text-white'
+                                  ? 'bg-[#0D0D0F] text-white shadow-black/20'
+                                  : 'bg-slate-100 text-slate-700 hover:bg-[#0D0D0F] hover:text-white'
                               }`}
                             >
                               {!isUnlocked ? (
@@ -3174,7 +3239,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <h4 className="font-black text-slate-900 text-xs sm:text-sm flex items-center gap-1.5">
-                                  <Video className="w-3.5 h-3.5 text-blue-900" />
+                                  <Video className="w-3.5 h-3.5 text-[#151515]" />
                                   <span>فيديوهات الشرح والكويزات التابعة لها ({lesson.videos?.length || 0}):</span>
                                 </h4>
                               </div>
@@ -3204,12 +3269,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                           !isVidUnlocked
                                             ? 'border-slate-200 opacity-75'
                                             : isTopPlaying
-                                            ? 'border-blue-900 shadow-md ring-2 ring-blue-900/20 bg-blue-50/40'
+                                            ? 'border-[#27272A] shadow-md ring-2 ring-[#27272A]/20 bg-[#F3F4F6]/40'
                                             : isDueVideo
-                                            ? 'border-blue-900/60 shadow-sm bg-blue-50/25'
+                                            ? 'border-[#27272A]/60 shadow-sm bg-[#F3F4F6]/25'
                                             : isVidCompleted && (!quiz || isQuizPassed)
                                             ? 'border-emerald-200 bg-emerald-50/20'
-                                            : 'border-slate-200 hover:border-blue-900/40'
+                                            : 'border-slate-200 hover:border-[#E31B23]/40'
                                         }`}
                                       >
                                         {/* 1. Video Row */}
@@ -3222,10 +3287,10 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                   : isVidCompleted
                                                   ? 'bg-emerald-600 text-white'
                                                   : isTopPlaying
-                                                  ? 'bg-blue-950 text-white shadow-md shadow-blue-950/30 animate-pulse ring-2 ring-blue-700'
+                                                  ? 'bg-[#0D0D0F] text-white shadow-md shadow-black/30 animate-pulse ring-2 ring-[#27272A]'
                                                   : isDueVideo
-                                                  ? 'bg-blue-900 text-white shadow-md shadow-blue-900/30'
-                                                  : 'bg-blue-950 text-white shadow-xs'
+                                                  ? 'bg-[#0D0D0F] text-white shadow-md shadow-black/30'
+                                                  : 'bg-[#0D0D0F] text-white shadow-xs'
                                               }`}
                                             >
                                               {!isVidUnlocked ? (
@@ -3239,7 +3304,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                                             <div className="space-y-0.5 min-w-0 flex-1">
                                                 <div className="flex items-center gap-1 flex-wrap">
-                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-blue-950/10 text-blue-950">
+                                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-[#0D0D0F]/10 text-[#151515]">
                                                     فيديو {vidIdx + 1} من {lesson.videos.length}
                                                   </span>
                                                   {(() => {
@@ -3250,12 +3315,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                         <span
                                                           className={`text-[10px] font-black px-1.5 py-0.5 rounded-md border ${
                                                             rowLiveInfo.effectiveStatus === 'live'
-                                                              ? 'bg-rose-100 text-rose-700 border-rose-200 animate-pulse'
+                                                              ? 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 animate-pulse'
                                                               : rowLiveInfo.effectiveStatus === 'ended'
                                                               ? 'bg-slate-100 text-slate-600 border-slate-200'
                                                               : rowLiveInfo.isAwaitingTeacherStart
                                                               ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
-                                                              : 'bg-blue-100 text-blue-800 border-blue-200'
+                                                              : 'bg-[#F3F4F6] dark:bg-[#27272A] text-[#151515] dark:text-[#FFFFFF] border-[#E4E4E7] dark:border-[#27272A]'
                                                           }`}
                                                         >
                                                           {rowLiveInfo.effectiveStatus === 'live'
@@ -3288,7 +3353,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                       <span>تمت المشاهدة ✅</span>
                                                     </span>
                                                   ) : (
-                                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-950 border border-blue-200">
+                                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]">
                                                       متاح للمشاهدة الآن
                                                     </span>
                                                   )}
@@ -3342,12 +3407,12 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                       onClick={() => handlePlayVideoInTopArea(vid, lesson)}
                                                       className={`px-2.5 py-1.5 rounded-lg font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer shadow-xs shrink-0 whitespace-nowrap ${
                                                         isTopPlaying
-                                                          ? 'bg-blue-950 text-white ring-2 ring-blue-700 shadow-md'
+                                                          ? 'bg-[#0D0D0F] text-white ring-2 ring-[#27272A] shadow-md'
                                                           : rowLive.isAgora && rowLive.effectiveStatus === 'live'
-                                                          ? 'bg-rose-600 hover:bg-rose-700 text-white font-black shadow-md shadow-rose-600/25'
+                                                          ? 'bg-[#E31B23] hover:bg-[#B5121B] text-white font-black shadow-md shadow-[#E31B23]/25'
                                                           : isDueVideo
-                                                          ? 'bg-blue-900 hover:bg-blue-950 text-white font-black ring-2 ring-blue-600 shadow-md shadow-blue-900/20'
-                                                          : 'bg-blue-900 hover:bg-blue-950 text-white shadow-md shadow-blue-900/20'
+                                                          ? 'bg-[#0D0D0F] hover:bg-[#0D0D0F] text-white font-black ring-2 ring-[#27272A] shadow-md shadow-black/20'
+                                                          : 'bg-[#0D0D0F] hover:bg-[#0D0D0F] text-white shadow-md shadow-black/20'
                                                       }`}
                                                     >
                                                       <Play className="w-3 h-3 fill-current shrink-0" />
@@ -3381,10 +3446,10 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                             <div className="pt-1 border-t border-slate-100 flex flex-col gap-0.5">
                                               <div className="flex items-center justify-between text-[10px] font-bold">
                                                 <span className="text-slate-600 flex items-center gap-1">
-                                                  <Clock className="w-3 h-3 text-blue-900" />
+                                                  <Clock className="w-3 h-3 text-[#151515]" />
                                                   <span>شريط التقدم في المشاهدة:</span>
                                                 </span>
-                                                <span className={isFinished ? 'text-emerald-600 font-black' : percent > 0 ? 'text-blue-900 font-black' : 'text-slate-400 font-medium'}>
+                                                <span className={isFinished ? 'text-emerald-600 font-black' : percent > 0 ? 'text-[#151515] font-black' : 'text-slate-400 font-medium'}>
                                                   {isFinished
                                                     ? 'تمت المشاهدة بالكامل (100%) ✅'
                                                     : percent > 0
@@ -3398,9 +3463,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 <div
                                                   className={`h-full rounded-full transition-all duration-500 ${
                                                     isFinished
-                                                      ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                                                      ? 'bg-gradient-to-r from-emerald-500 to-emerald-500'
                                                       : percent > 0
-                                                      ? 'bg-gradient-to-r from-blue-700 via-indigo-600 to-blue-500'
+                                                      ? 'bg-gradient-to-r from-[#27272A] via-[#E31B23] to-[#151515]'
                                                       : 'bg-slate-200'
                                                   }`}
                                                   style={{ width: `${isFinished ? 100 : Math.max(percent > 0 ? 3 : 0, percent)}%` }}
@@ -3420,7 +3485,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 ? 'bg-slate-100/80 border-slate-200 text-slate-500'
                                                 : isQuizPassed
                                                 ? 'bg-emerald-50 border-emerald-300'
-                                                : 'bg-blue-50/60 border-blue-900/25'
+                                                : 'bg-[#F3F4F6]/60 border-[#27272A]/25'
                                             }`}
                                           >
                                             <div className="flex items-center gap-2">
@@ -3430,7 +3495,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                     ? 'bg-slate-200 text-slate-500'
                                                     : isQuizPassed
                                                     ? 'bg-emerald-500 text-white'
-                                                    : 'bg-blue-900 text-white shadow-sm shadow-blue-900/20'
+                                                    : 'bg-[#0D0D0F] text-white shadow-sm shadow-black/20'
                                                 }`}
                                               >
                                                 {!isQuizUnlocked ? (
@@ -3464,11 +3529,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                       <span>تم الاجتياز بنجاح ({quizResult?.percentage}%)</span>
                                                     </span>
                                                   ) : attemptsCount > 0 ? (
-                                                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                                                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-[#E31B23]/10 text-[#E31B23]">
                                                       لم يُجتز بعد ({quizResult?.percentage}% - المطلوب {quiz.passingPercentage}%)
                                                     </span>
                                                   ) : (
-                                                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-950 font-bold border border-blue-200">
+                                                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-[#F3F4F6] text-[#151515] font-bold border border-[#E4E4E7]">
                                                       مطلوب اجتيازه لفتح الفيديو التالي 🔓
                                                     </span>
                                                   )}
@@ -3510,9 +3575,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                   {attemptsCount > 0 && !isStaffPreview && (
                                                     <button
                                                       onClick={() => openExamScreen(quiz, true)}
-                                                      className="px-3 py-2 rounded-xl bg-white border border-blue-900/20 hover:bg-blue-50 text-blue-950 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                                                      className="px-3 py-2 rounded-xl bg-white border border-[#27272A]/20 hover:bg-[#E4E4E7] text-[#151515] font-bold text-xs flex items-center gap-1 cursor-pointer"
                                                     >
-                                                      <Eye className="w-3.5 h-3.5 text-blue-900" />
+                                                      <Eye className="w-3.5 h-3.5 text-[#151515]" />
                                                       <span>{hasExhaustedAttempts ? 'عرض الدرجة' : 'مراجعة النتيجة'}</span>
                                                     </button>
                                                   )}
@@ -3525,7 +3590,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                       className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ${
                                                         isQuizPassed && !isStaffPreview
                                                           ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                                          : 'bg-blue-900 hover:bg-blue-950 text-white shadow-md shadow-blue-900/25 ring-1 ring-blue-800'
+                                                          : 'bg-[#0D0D0F] hover:bg-[#0D0D0F] text-white shadow-md shadow-black/25 ring-1 ring-[#27272A]'
                                                       }`}
                                                     >
                                                       <Play className="w-3.5 h-3.5 fill-current" />
@@ -3561,7 +3626,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             {lesson.pdfs && lesson.pdfs.length > 0 && (
                               <div className="space-y-4 pt-4 border-t border-slate-200/80">
                                 <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
-                                  <FileText className="w-4 h-4 text-rose-600" />
+                                  <FileText className="w-4 h-4 text-[#E31B23]" />
                                   <span>المذكرات وملفات الـ PDF والملخصات بالدرس ({lesson.pdfs.length}):</span>
                                 </h4>
 
@@ -3572,7 +3637,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                       className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 transition-all flex flex-col justify-between space-y-3"
                                     >
                                       <div className="flex items-start gap-3">
-                                        <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                                        <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center shrink-0">
                                           <FileText className="w-5 h-5" />
                                         </div>
                                         <div className="min-w-0 flex-1">
@@ -3587,7 +3652,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                       <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                                         <button
                                           onClick={() => handleOpenPdfInTopArea(pdf, lesson.title, lesson.id)}
-                                          className="flex-1 py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-black text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                                          className="flex-1 py-2 px-2.5 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                                         >
                                           <Eye className="w-3.5 h-3.5" />
                                           <span>فتح ومعاينة بالمنطقة العلوية</span>
@@ -3622,7 +3687,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                             {lesson.exams && lesson.exams.length > 0 && (
                               <div className="space-y-3 pt-4 border-t border-slate-200/80">
                                 <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
-                                  <BookOpen className="w-4 h-4 text-indigo-600" />
+                                  <BookOpen className="w-4 h-4 text-[#E31B23]" />
                                   <span>امتحانات شاملة لهذا الدرس ({lesson.exams.length}):</span>
                                 </h4>
 
@@ -3637,7 +3702,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     return (
                                       <div
                                         key={lexam.id}
-                                        className="p-4 rounded-2xl border border-indigo-100 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                        className="p-4 rounded-2xl border border-[#E31B23]/20 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                       >
                                         <div className="space-y-1.5">
                                           <h5 className="font-black text-xs sm:text-sm text-slate-900">{lexam.title}</h5>
@@ -3646,7 +3711,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                           </span>
                                           {examResult && (
                                             <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-                                              <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 font-black font-mono border border-indigo-100">
+                                              <span className="px-2 py-0.5 rounded-lg bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] font-black font-mono border border-[#E31B23]/20">
                                                 الدرجة: {examResult.score}/{examResult.maxScore} (%{examResult.percentage})
                                               </span>
                                               <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">
@@ -3665,7 +3730,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                               onClick={() => openExamScreen(lexam, true)}
                                               className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-slate-200"
                                             >
-                                              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                              <Eye className="w-3.5 h-3.5 text-[#E31B23]" />
                                               <span>{hasExhausted ? 'عرض الدرجة' : 'مراجعة النتيجة'}</span>
                                             </button>
                                           )}
@@ -3675,7 +3740,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                               className={`px-4 py-2 rounded-xl font-black text-xs transition-all flex items-center gap-1.5 shadow-xs cursor-pointer ${
                                                 isExamPassed && !isStaffPreview
                                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200'
+                                                  : 'bg-[#E31B23] hover:bg-[#B5121B] text-white shadow-[#E31B23]/20'
                                               }`}
                                             >
                                               <Play className="w-3.5 h-3.5 fill-current" />
@@ -3703,7 +3768,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
                             {/* Celebration Banner when Lesson is 100% Completed */}
                             {isCompleted && idx < (course.lessons?.length || 0) - 1 && (
-                              <div className="p-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md space-y-2 animate-fadeIn">
+                              <div className="p-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white shadow-md space-y-2 animate-fadeIn">
                                 <div className="flex items-center gap-2">
                                   <Award className="w-5 h-5 text-amber-300" />
                                   <h4 className="font-black text-sm">أحسنت صنعاً! لقد أتممت هذا الدرس بنجاح بنسبة 100% 🎉</h4>
@@ -3738,11 +3803,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           )}
 
           {/* VIEW 2: GLOBAL SEQUENTIAL EXAMS TIMELINE */}
-          {(activeViewTab === 'exams' || !hasLessons) && (
+          {!(course._isCatalogSummary && !hasLessons) && (activeViewTab === 'exams' || !hasLessons) && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg sm:text-xl font-black text-slate-900 flex items-center gap-2">
-                  <BookOpen className="w-5 h-5 text-indigo-600" />
+                  <BookOpen className="w-5 h-5 text-[#E31B23]" />
                   <span>مسار الامتحانات التسلسلي للكورس:</span>
                 </h3>
               </div>
@@ -3763,7 +3828,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                         key={exam.id}
                         className={`bg-white border rounded-[30px] p-6 shadow-xs transition-all ${
                           unlocked
-                            ? 'border-slate-200 hover:border-indigo-300'
+                            ? 'border-slate-200 hover:border-[#E31B23]'
                             : 'border-slate-200 opacity-75 bg-slate-50/70'
                         }`}
                       >
@@ -3775,7 +3840,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 isPassed
                                   ? 'bg-emerald-500 text-white shadow-md shadow-emerald-200'
                                   : unlocked
-                                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
+                                  ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
                                   : 'bg-slate-200 text-slate-500'
                               }`}
                             >
@@ -3809,7 +3874,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 <span
                                   className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
                                     hasExhaustedAttempts
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      ? 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20'
                                       : attemptsCount > 0
                                       ? 'bg-amber-50 text-amber-800 border-amber-200'
                                       : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -3841,7 +3906,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 <div className="mt-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                                   <div className="p-2 rounded-xl bg-white border border-slate-100">
                                     <span className="text-[10px] font-bold text-slate-400 block">درجة الطالب في الامتحان:</span>
-                                    <span className="font-mono font-black text-indigo-700">
+                                    <span className="font-mono font-black text-[#E31B23]">
                                       {isUnderReview
                                         ? `قيد التصحيح ⏳ (الاختياري: ${result.score}/${result.maxScore})`
                                         : `${result.score} / ${result.maxScore} (%${result.percentage})`}
@@ -3873,7 +3938,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     onClick={() => openExamScreen(exam, true)}
                                     className="w-full sm:w-auto px-5 py-3 rounded-2xl font-black text-xs sm:text-sm text-slate-700 bg-slate-100 hover:bg-slate-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200"
                                   >
-                                    <Eye className="w-4 h-4 text-indigo-600" />
+                                    <Eye className="w-4 h-4 text-[#E31B23]" />
                                     <span>{hasExhaustedAttempts ? 'عرض الدرجة المسجلة' : 'عرض النتيجة'}</span>
                                   </button>
                                 )}
@@ -3883,7 +3948,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     onClick={() => {
                                       handleRequestExamConfirmation(exam, exam.lessonTitle);
                                     }}
-                                    className="w-full sm:w-auto px-6 py-3.5 rounded-2xl font-black text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200"
+                                    className="w-full sm:w-auto px-6 py-3.5 rounded-2xl font-black text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer bg-[#E31B23] hover:bg-[#B5121B] text-white shadow-[#E31B23]/20"
                                   >
                                     <Play className="w-4 h-4 fill-current" />
                                     <span>
@@ -3929,7 +3994,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-5xl h-[88vh] shadow-2xl flex flex-col overflow-hidden">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-rose-600" />
+                <FileText className="w-5 h-5 text-[#E31B23]" />
                 <h3 className="font-black text-slate-900 text-sm truncate max-w-md">{previewPdf.title}</h3>
               </div>
               <div className="flex items-center gap-2">
@@ -3965,31 +4030,37 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       {/* Fullscreen Interactive Live Studio Room Overlay */}
       {activeLiveStudioSession && currentUser && (
         <div className="fixed inset-0 z-[9990] bg-slate-950 flex flex-col">
-          <LiveStudioRoom
-            key={`fullscreen_${activeLiveStudioSession.id}`}
-            session={activeLiveStudioSession}
-            currentUser={currentUser}
-            onBack={() => setActiveLiveStudioSession(null)}
-            onSessionUpdated={(updated) => {
-              setActiveLiveStudioSession(updated);
-              setCourseLiveSessions((prev) =>
-                prev.map((s) => (s.id === updated.id ? updated : s))
-              );
-            }}
-          />
+          <Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل القاعة المباشرة...</div>}>
+            <LiveStudioRoom
+              key={`fullscreen_${activeLiveStudioSession.id}`}
+              session={activeLiveStudioSession}
+              currentUser={currentUser}
+              onBack={() => setActiveLiveStudioSession(null)}
+              onSessionUpdated={(updated) => {
+                setActiveLiveStudioSession(updated);
+                setCourseLiveSessions((prev) =>
+                  prev.map((s) => (s.id === updated.id ? updated : s))
+                );
+              }}
+            />
+          </Suspense>
         </div>
       )}
 
       {/* Printable PDF Certificate Modal */}
-      <CertificateModal
-        isOpen={showCertificateModal}
-        onClose={() => setShowCertificateModal(false)}
-        studentName={currentUser?.name || 'طالب متفوق'}
-        studentGrade={currentUser?.grade || course.schoolYear}
-        courseTitle={course.title}
-        scorePercentage={Math.max(courseOverallProgress, 95)}
-        instructorName={course.instructor || 'أ/ سوزان كريم فهمي'}
-      />
+      {showCertificateModal && (
+        <Suspense fallback={null}>
+          <CertificateModal
+            isOpen={showCertificateModal}
+            onClose={() => setShowCertificateModal(false)}
+            studentName={currentUser?.name || 'طالب متفوق'}
+            studentGrade={currentUser?.grade || course.schoolYear}
+            courseTitle={course.title}
+            scorePercentage={Math.max(courseOverallProgress, 95)}
+            instructorName={course.instructor || 'أ/ سوزان كريم فهمي'}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

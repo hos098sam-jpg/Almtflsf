@@ -64,11 +64,18 @@ export function setSecureCache<T>(key: string, data: T, ttlMs: number = 6 * 60 *
       }
     };
 
-    // Critical session keys write immediately; heavy arrays (courses, users, exams) debounce off the UI frame
+    // Critical session keys write immediately; heavy arrays (courses, users, exams) defer off the UI frame via idle callback
     if (key.includes('current_user') || key.includes('enrolled')) {
       persistNow();
     } else {
-      const timer = setTimeout(persistNow, 40);
+      const ric = typeof window !== 'undefined' ? (window as any).requestIdleCallback : undefined;
+      const timer = setTimeout(() => {
+        if (typeof ric === 'function') {
+          ric(() => persistNow(), { timeout: 1000 });
+        } else {
+          persistNow();
+        }
+      }, 120);
       pendingStorageTimers.set(key, timer);
     }
 

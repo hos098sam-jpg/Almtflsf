@@ -48,8 +48,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             <div
               className={`w-9 h-9 rounded-2xl flex items-center justify-center ${
                 variant === 'danger'
-                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                  : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                  ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23]'
+                  : 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />
@@ -85,8 +85,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={onConfirm}
             className={`px-5 py-2.5 rounded-xl text-white text-xs font-black shadow-sm transition-colors cursor-pointer ${
               variant === 'danger'
-                ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-indigo-600 hover:bg-indigo-700'
+                ? 'bg-[#E31B23] hover:bg-[#B5121B]'
+                : 'bg-[#E31B23] hover:bg-[#B5121B]'
             }`}
           >
             {confirmLabel}

@@ -30,21 +30,21 @@ class PlatformErrorBoundary extends React.Component<{ children: React.ReactNode 
       return (
         <div
           dir="rtl"
-          className="min-h-screen bg-[#0c091d] text-[#f8f6f0] flex items-center justify-center p-6 font-sans"
+          className="min-h-screen bg-[#0D0D0F] text-[#FFFFFF] flex items-center justify-center p-6 font-sans"
         >
-          <div className="max-w-md w-full rounded-3xl bg-[#15112c] border border-[#d4af37]/40 p-8 text-center space-y-5 shadow-2xl">
+          <div className="max-w-md w-full rounded-3xl bg-[#16161A] border border-[#27272A] p-8 text-center space-y-5 shadow-2xl">
             <img
               src="/logo.png"
               alt="شعار منصة المتفلسفة"
-              className="w-20 h-20 mx-auto rounded-2xl object-contain bg-[#0c091d] p-2 border border-[#d4af37]/40"
+              className="w-20 h-20 mx-auto rounded-2xl object-contain bg-[#0D0D0F] p-2 border border-[#27272A]"
             />
             <div className="space-y-2">
-              <h1 className="text-xl font-black text-[#d4af37]">منصة المتفلسفة التعليمية</h1>
-              <p className="text-sm text-slate-300 leading-relaxed">
+              <h1 className="text-xl font-black text-[#FFFFFF]">منصة المتفلسفة التعليمية</h1>
+              <p className="text-sm text-[#A1A1AA] leading-relaxed">
                 حدث تعارض مؤقت أثناء تحميل الصفحة. اضغط على زر التحديث لإعادة تشغيل المنصة بأمان.
               </p>
               {this.state.message && (
-                <p className="text-[11px] font-mono text-amber-300/80 bg-black/30 rounded-xl p-2 break-words" dir="ltr">
+                <p className="text-[11px] font-mono text-[#D97706] bg-black/30 rounded-xl p-2 break-words" dir="ltr">
                   {this.state.message}
                 </p>
               )}
@@ -52,7 +52,7 @@ class PlatformErrorBoundary extends React.Component<{ children: React.ReactNode 
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full py-3 px-6 rounded-2xl bg-[#d4af37] hover:bg-[#e5c158] text-[#0c091d] font-black text-sm cursor-pointer transition-colors"
+              className="w-full py-3 px-6 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] font-black text-sm cursor-pointer transition-colors"
             >
               تحديث وإعادة فتح المنصة
             </button>

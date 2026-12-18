@@ -260,7 +260,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
       // Determine level badge
       let level: 'excellent' | 'very_good' | 'average' | 'needs_attention' = 'needs_attention';
       let levelLabel = 'يحتاج متابعة وتنبيه ⚠️';
-      let levelColor = 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950 dark:text-rose-300';
+      let levelColor = 'text-[#E31B23] bg-[#E31B23]/10 border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]';
 
       if (relevantExams.length === 0 && completedVideosCount === 0) {
         level = 'needs_attention';
@@ -277,7 +277,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
       } else if (overallScore >= 60) {
         level = 'average';
         levelLabel = 'مستوى متوسط 👍';
-        levelColor = 'text-indigo-600 bg-indigo-50 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300';
+        levelColor = 'text-[#E31B23] bg-[#E31B23]/10 border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]';
       }
 
       return {
@@ -336,7 +336,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
 
         <button
           onClick={() => onNavigate('teacher_students')}
-          className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-black cursor-pointer hover:bg-indigo-100 transition-all"
+          className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/35 text-xs font-black cursor-pointer hover:bg-[#E31B23]/15 transition-all"
         >
           <Users className="w-4 h-4" />
           <span>قائمة وأسماء الطلاب المشتركين</span>
@@ -348,7 +348,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
           className={`p-3.5 rounded-2xl border text-xs font-black flex items-center justify-between gap-2 ${
             grantNotice.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-[#E31B23]/10 border-[#E31B23]/20 text-[#B5121B] dark:text-[#FFFFFF]'
           }`}
         >
           <span>{grantNotice.text}</span>
@@ -359,9 +359,9 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
       )}
 
       {/* Header Banner */}
-      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-600/40 border border-indigo-400/30 flex items-center justify-center text-white shrink-0 shadow-lg">
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/40 border border-[#E31B23]/30 flex items-center justify-center text-white shrink-0 shadow-lg">
             <TrendingUp className="w-8 h-8 text-emerald-400" />
           </div>
           <div>
@@ -391,9 +391,9 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
               {studentProgressList.filter((s) => s.level === 'excellent' || s.level === 'very_good').length}
             </p>
           </div>
-          <div className="px-3.5 py-2 rounded-2xl bg-rose-500/20 backdrop-blur-md border border-rose-400/30 text-center">
-            <p className="text-[10px] text-rose-300 font-bold">يحتاج متابعة</p>
-            <p className="text-lg font-black text-rose-200">
+          <div className="px-3.5 py-2 rounded-2xl bg-[#E31B23]/20 backdrop-blur-md border border-[#E31B23]/30 text-center">
+            <p className="text-[10px] text-[#E4E4E7] font-bold">يحتاج متابعة</p>
+            <p className="text-lg font-black text-[#FFFFFF]">
               {studentProgressList.filter((s) => s.level === 'needs_attention').length}
             </p>
           </div>
@@ -411,7 +411,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث باسم الطالب أو رقم الهاتف..."
-              className="w-full pr-10 pl-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full pr-10 pl-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#E31B23] text-right"
             />
           </div>
 
@@ -420,7 +420,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
             <select
               value={selectedCourseId}
               onChange={(e) => setSelectedCourseId(e.target.value)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#E31B23] text-right"
             >
               <option value="all">كافة الكورسات الخاصة بي ({myCourses.length})</option>
               {myCourses.map((c) => (
@@ -436,7 +436,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
             <select
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as any)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#E31B23] text-right"
             >
               <option value="all">جميع المستويات</option>
               <option value="excellent">مستوى متميز 🏆 (90%+)</option>
@@ -491,7 +491,7 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                 {/* Header: Student Name, Level Badge, and Overall Score */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-black text-base shrink-0 shadow-inner">
+                    <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center font-black text-base shrink-0 shadow-inner">
                       {student.name ? student.name.charAt(0) : 'ط'}
                     </div>
                     <div>
@@ -530,16 +530,16 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-indigo-600" />
+                        <CheckCircle2 className="w-4 h-4 text-[#E31B23]" />
                         <span>نسبة مشاهدة الفيديوهات والدروس</span>
                       </span>
-                      <span className="font-mono font-black text-indigo-600 dark:text-indigo-400">
+                      <span className="font-mono font-black text-[#E31B23] dark:text-[#E31B23]">
                         {item.videoPercentage}% ({item.completedVideosCount} من {item.totalVideosCount})
                       </span>
                     </div>
                     <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-indigo-600 to-blue-500 rounded-full transition-all duration-300"
+                        className="h-full bg-gradient-to-r from-[#E31B23] to-[#151515] rounded-full transition-all duration-300"
                         style={{ width: `${item.videoPercentage}%` }}
                       />
                     </div>
@@ -560,10 +560,10 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${
                           item.averageExamScore >= 75
-                            ? 'bg-gradient-to-r from-emerald-600 to-teal-500'
+                            ? 'bg-gradient-to-r from-emerald-600 to-emerald-500'
                             : item.averageExamScore >= 60
                             ? 'bg-gradient-to-r from-amber-500 to-yellow-400'
-                            : 'bg-gradient-to-r from-rose-600 to-rose-400'
+                            : 'bg-gradient-to-r from-[#E31B23] to-[#E31B23]/20'
                         }`}
                         style={{ width: `${item.averageExamScore}%` }}
                       />
@@ -586,14 +586,14 @@ export const TeacherStudentProgressPage: React.FC<TeacherStudentProgressPageProp
                               {ex.examTitle}
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="font-mono font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded">
+                              <span className="font-mono font-black text-[#E31B23] dark:text-[#FFFFFF] bg-[#E31B23]/10 dark:bg-[#E31B23]/15 px-2 py-0.5 rounded">
                                 {ex.score}/{ex.maxScore}
                               </span>
                               <span
                                 className={`font-mono font-black px-1.5 py-0.5 rounded ${
                                   ex.passed
                                     ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                                    : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                                    : 'bg-[#E31B23]/10 text-[#B5121B] dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]'
                                 }`}
                               >
                                 {ex.percentage}%

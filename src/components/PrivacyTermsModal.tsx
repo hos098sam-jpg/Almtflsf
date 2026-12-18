@@ -39,7 +39,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 sm:px-8 py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shadow-xs">
+            <div className="w-10 h-10 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center shadow-xs">
               <Scale className="w-5 h-5" />
             </div>
             <div>
@@ -66,7 +66,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
             onClick={() => setActiveTab('privacy')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
               activeTab === 'privacy'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
                 : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
@@ -77,7 +77,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
             onClick={() => setActiveTab('terms')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
               activeTab === 'terms'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
                 : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
             }`}
           >
@@ -93,8 +93,8 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
             /* 1. PRIVACY POLICY */
             /* ========================================================================= */
             <div className="space-y-6 animate-fadeIn">
-              <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 text-indigo-900 dark:text-indigo-200 flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/40 text-[#151515] dark:text-[#FFFFFF] flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-[#E31B23] shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm leading-relaxed font-medium">
                   نحن في <strong>منصة المتفلسفة  التعليمية</strong> نضع خصوصية وأمان بيانات الطلاب وأولياء الأمور والمعلمين في مقدمة أولوياتنا. توضح هذه الوثيقة كيف نقوم بجمع، واستخدام، وحماية بياناتكم وفقاً لأعلى معايير الأمن السيبراني.
                 </p>
@@ -103,7 +103,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Section 1 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">1</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">1</span>
                   البيانات التي نجمعها
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400">
@@ -121,7 +121,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Section 2 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">2</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">2</span>
                   كيفية استخدام البيانات
                 </h3>
                 <ul className="list-disc list-inside space-y-1.5 pr-2 text-slate-600 dark:text-slate-400">
@@ -136,7 +136,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Section 3 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">3</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">3</span>
                   حماية البيانات وعدم مشاركتها مع أطراف ثالثة
                 </h3>
                 <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/40 text-emerald-900 dark:text-emerald-200">
@@ -152,7 +152,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Section 4 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">4</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">4</span>
                   حقوق الطالب والمستخدم
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400">
@@ -175,7 +175,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Term 1 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">1</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">1</span>
                   الملكية الفكرية وحماية المحتوى التعليمي
                 </h3>
                 <ul className="list-disc list-inside space-y-1.5 pr-2 text-slate-600 dark:text-slate-400">
@@ -188,7 +188,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Term 2 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">2</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">2</span>
                   سياسة الحساب الشخصي والجهاز الواحد (Single Device)
                 </h3>
                 <ul className="list-disc list-inside space-y-1.5 pr-2 text-slate-600 dark:text-slate-400">
@@ -201,7 +201,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Term 3 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">3</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">3</span>
                   الاشتراكات وأكواد التفعيل
                 </h3>
                 <ul className="list-disc list-inside space-y-1.5 pr-2 text-slate-600 dark:text-slate-400">
@@ -213,7 +213,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Term 4 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">4</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">4</span>
                   ضوابط الامتحانات والتقييم الإلكتروني
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400">
@@ -224,7 +224,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
               {/* Term 5 */}
               <section className="space-y-2">
                 <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 text-xs flex items-center justify-center font-bold">5</span>
+                  <span className="w-6 h-6 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] text-xs flex items-center justify-center font-bold">5</span>
                   تعديل وتحديث الشروط
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400">
@@ -237,7 +237,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
           {/* Contact / Inquiries Box */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2.5">
-              <HelpCircle className="w-4 h-4 text-indigo-500 shrink-0" />
+              <HelpCircle className="w-4 h-4 text-[#E31B23] shrink-0" />
               <span className="font-bold text-slate-700 dark:text-slate-300">
                 لديك أي استفسار حول سياسة الخصوصية أو الشروط؟
               </span>
@@ -270,7 +270,7 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all cursor-pointer shadow-xs"
+            className="px-5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all cursor-pointer shadow-xs"
           >
             إغلاق وقبول
           </button>

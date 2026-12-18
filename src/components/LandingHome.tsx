@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   Sparkles,
   Award,
@@ -47,7 +47,7 @@ import courseCoverFallback from '../assets/images/course_cover_fallback_17953400
 import { PlatformSettings, Course, AppView, User, HomeSectionConfig, CustomHomeBlock, HeroExtraItem } from '../types';
 import { getStudentEnrolledCourses } from '../data/initialData';
 import { compressImageFile } from '../utils/imageUtils';
-import { SecureVideoPlayer } from './SecureVideoPlayer';
+const SecureVideoPlayer = lazy(() => import('./SecureVideoPlayer').then((m) => ({ default: m.SecureVideoPlayer })));
 import {
   THEME_PRESETS,
   applyPlatformThemeColors,
@@ -55,6 +55,7 @@ import {
 } from '../utils/themeEngine';
 
 import { toCleanUrlId } from '../utils/urlRouter';
+import { CoursePostcardFrame } from './CoursePostcardFrame';
 
 interface LandingHomeProps {
   platformSettings: PlatformSettings;
@@ -105,37 +106,61 @@ const WHY_CHOOSE_FEATURES = [
   {
     number: '01',
     title: 'شروحات وافية ومفصلة من الصفر',
-    description: 'تغطية شاملة لكل أجزاء المنهج خطوة بخطوة من المفاهيم الأساسية حتى أعمق تفاصيل أسئلة الفهم ونواتج التعلم الحديثة.',
+    descBefore: 'تغطية شاملة لكل أجزاء المنهج ',
+    descHighlight: 'خطوة بخطوة',
+    descAfter: ' من المفاهيم الأساسية حتى أعمق تفاصيل أسئلة الفهم ونواتج التعلم الحديثة.',
+    ctaLabel: 'استكشف الشرح',
+    ctaAction: 'courses' as const,
     icon: BookOpen,
   },
   {
     number: '02',
     title: 'بنك أسئلة وتدريبات تفاعلية ضخمة',
-    description: 'آلاف الأسئلة المتدرجة والمصنفة حسب مستويات التفكير مع حل وتفسير بالفيديو لأصعب الأفكار والتريكات.',
+    descBefore: 'آلاف الأسئلة المتدرجة والمصنفة حسب مستويات التفكير مع ',
+    descHighlight: 'حل وتفسير بالفيديو',
+    descAfter: ' لأصعب الأفكار والتريكات.',
+    ctaLabel: 'اتدرّب الآن',
+    ctaAction: 'courses' as const,
     icon: Sparkles,
   },
   {
     number: '03',
     title: 'متابعة مباشرة وتقارير لولي الأمر',
-    description: 'إرسال تقارير دورية عبر واتساب تتضمن درجات الامتحانات، نسب حضور الحصص، ومستوى التطور الدراسي.',
+    descBefore: 'إرسال ',
+    descHighlight: 'تقارير دورية عبر واتساب',
+    descAfter: ' تتضمن درجات الامتحانات، نسب حضور الحصص، ومستوى التطور الدراسي.',
+    ctaLabel: 'بوابة ولي الأمر',
+    ctaAction: 'parent' as const,
     icon: UserCheck,
   },
   {
     number: '04',
     title: 'مذكرات وملخصات PDF شاملة',
-    description: 'مذكرات ملونة وخرائط ذهنية منسقة بدقة فائقة تغنيك تماماً عن أي كتب خارجية أو ملازم مشتتة.',
+    descBefore: '',
+    descHighlight: 'مذكرات ملونة وخرائط ذهنية',
+    descAfter: ' منسقة بدقة فائقة تغنيك تماماً عن أي كتب خارجية أو ملازم مشتتة.',
+    ctaLabel: 'تصفّح الكورسات',
+    ctaAction: 'courses' as const,
     icon: FileText,
   },
   {
     number: '05',
     title: 'حصص بث مباشر تفاعلية دورية',
-    description: 'لايفات أسبوعية تفاعلية لحل أسئلة الطلاب، المراجعة السريعة، وتثبيت نقاط الصعوبة في المنهج صوت وصورة.',
+    descBefore: '',
+    descHighlight: 'لايفات أسبوعية تفاعلية',
+    descAfter: ' لحل أسئلة الطلاب، المراجعة السريعة، وتثبيت نقاط الصعوبة في المنهج صوت وصورة.',
+    ctaLabel: 'شاهد الحصص',
+    ctaAction: 'courses' as const,
     icon: Radio,
   },
   {
     number: '06',
     title: 'فريق دعم علمي ومساعدين متاحين 24/7',
-    description: 'متابعة يومية وشات مخصص للرد الفوري على كل ما يواجهك في المذاكرة وحل الواجبات والاستفسارات العلمية.',
+    descBefore: 'متابعة يومية وشات مخصص ',
+    descHighlight: 'للرد الفوري',
+    descAfter: ' على كل ما يواجهك في المذاكرة وحل الواجبات والاستفسارات العلمية.',
+    ctaLabel: 'ابدأ رحلتك',
+    ctaAction: 'courses' as const,
     icon: Headphones,
   },
 ];
@@ -168,9 +193,9 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const [draftSettings, setDraftSettings] = useState<PlatformSettings>(platformSettings);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [showColorPickerModal, setShowColorPickerModal] = useState(false);
-  const [customPrimaryColor, setCustomPrimaryColor] = useState(() => localStorage.getItem('sozan_primary_color') || '#d4af37');
-  const [customBgColor, setCustomBgColor] = useState(() => localStorage.getItem('sozan_bg_color') || '#0d0824');
-  const [customTextColor, setCustomTextColor] = useState(() => localStorage.getItem('sozan_text_color') || '#ffffff');
+  const [customPrimaryColor, setCustomPrimaryColor] = useState(() => localStorage.getItem('sozan_primary_color') || '#E31B23');
+  const [customBgColor, setCustomBgColor] = useState(() => localStorage.getItem('sozan_bg_color') || '#0D0D0F');
+  const [customTextColor, setCustomTextColor] = useState(() => localStorage.getItem('sozan_text_color') || '#FFFFFF');
 
   const applyColors = (pColor: string, bColor: string, tColor: string) => {
     if (!isVisualEditMode) return;
@@ -350,11 +375,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const renderHeroExtraItemCard = (item: HeroExtraItem) => (
     <div
       key={item.id}
-      className="rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 p-4 sm:p-5 space-y-3 shadow-xl relative overflow-hidden"
+      className="rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 p-4 sm:p-5 space-y-3 shadow-xl relative overflow-hidden dark:bg-[#F3F4F6]/90 dark:border-neutral-200"
     >
       {isVisualEditMode && (
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/15">
-          <span className="text-[10px] font-black text-amber-300 flex items-center gap-1">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/15 dark:border-neutral-200">
+          <span className="text-[10px] font-black text-amber-300 dark:text-amber-600 flex items-center gap-1">
             <Sparkles className="w-3 h-3" />
             <span>عنصر مضاف في هذه المنطقة</span>
           </span>
@@ -362,7 +387,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <button
               type="button"
               onClick={() => handleOpenEditHeroItem(item)}
-              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
             >
               <Edit3 className="w-3 h-3" />
               <span>تعديل ✏️</span>
@@ -370,7 +395,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <button
               type="button"
               onClick={() => handleDeleteHeroExtraItem(item.id)}
-              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
             >
               <Trash2 className="w-3 h-3" />
               <span>حذف</span>
@@ -382,12 +407,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
       {(item.badge || item.title || item.subtitle) && (
         <div className="space-y-1.5">
           {item.badge && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30 text-[10px] font-black">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-700 dark:border-amber-500/30 text-[10px] font-black">
               {item.badge}
             </span>
           )}
-          {item.title && <h3 className="text-base sm:text-lg font-black text-white">{item.title}</h3>}
-          {item.subtitle && <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-line leading-relaxed">{item.subtitle}</p>}
+          {item.title && <h3 className="text-base sm:text-lg font-black text-white dark:text-[#151515]">{item.title}</h3>}
+          {item.subtitle && <p className="text-xs sm:text-sm text-slate-200 dark:text-neutral-600 whitespace-pre-line leading-relaxed">{item.subtitle}</p>}
         </div>
       )}
 
@@ -404,17 +429,19 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
       {item.videoUrl && (
         <div className="rounded-2xl overflow-hidden border border-slate-700 bg-black shadow-lg">
-          <SecureVideoPlayer
-            video={{
-              id: `hero_extra_vid_${item.id}`,
-              title: item.title || 'فيديو المنطقة الترحيبية',
-              url: item.videoUrl,
-              sourceType: item.videoUrl.startsWith('vcdn:') ? 'vcdn' : 'url',
-              duration: '',
-              order: 1,
-            }}
-            currentUser={currentUser}
-          />
+          <Suspense fallback={<div className="aspect-video w-full flex items-center justify-center bg-slate-950 text-white text-xs font-bold">جاري تحميل المشغل...</div>}>
+            <SecureVideoPlayer
+              video={{
+                id: `hero_extra_vid_${item.id}`,
+                title: item.title || 'فيديو المنطقة الترحيبية',
+                url: item.videoUrl,
+                sourceType: item.videoUrl.startsWith('vcdn:') ? 'vcdn' : 'url',
+                duration: '',
+                order: 1,
+              }}
+              currentUser={currentUser}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -609,8 +636,8 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
     ? activeSettings.customStats
     : [
         { label: 'الكورسات التعليمية والاختبارات', value: `${publishedCourses.length}` },
-        { label: 'الامتحانات المتاحة بالكورسات', value: `${publishedCourses.reduce((acc, c) => acc + c.exams.length, 0)}` },
-        { label: 'الحصص والدروس المسجلة', value: `${publishedCourses.reduce((acc, c) => acc + c.lessons.length, 0)}` },
+        { label: 'الامتحانات المتاحة بالكورسات', value: `${publishedCourses.reduce((acc, c) => acc + ((c.exams?.length || 0) || (c.examsCount || 0)), 0)}` },
+        { label: 'الحصص والدروس المسجلة', value: `${publishedCourses.reduce((acc, c) => acc + ((c.lessons?.length || 0) || (c.lessonsCount || 0)), 0)}` },
         { label: 'متابعة وتقييم فوري بالدرجات', value: '100%' },
       ];
 
@@ -639,7 +666,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
         <button
           type="button"
           onClick={() => handleOpenAddModalAtPosition(positionIdx)}
-          className="px-5 py-2.5 rounded-2xl bg-indigo-600/90 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-2 shadow-md border border-indigo-400/40 cursor-pointer transition-all hover:scale-105"
+          className="px-5 py-2.5 rounded-2xl bg-[#E31B23]/90 hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 shadow-md border border-[#E31B23]/40 cursor-pointer transition-all hover:scale-105"
         >
           <Plus className="w-4 h-4 text-amber-300" />
           <span>+ أضف هنا في هذا الجزء (نص / صورة / فيديو) 🖼️🎬📝</span>
@@ -652,14 +679,14 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const renderCustomMediaBlock = (block: CustomHomeBlock) => {
     const themeClasses =
       block.themeColor === 'emerald'
-        ? 'from-emerald-950 via-teal-900 to-slate-900 border-emerald-500/30 text-white'
+        ? 'from-emerald-950 via-emerald-900 to-slate-900 border-emerald-500/30 text-white'
         : block.themeColor === 'amber'
-        ? 'from-amber-950 via-orange-950 to-slate-900 border-amber-500/30 text-white'
+        ? 'from-amber-950 via-amber-950 to-slate-900 border-amber-500/30 text-white'
         : block.themeColor === 'rose'
-        ? 'from-rose-950 via-pink-950 to-slate-900 border-rose-500/30 text-white'
+        ? 'from-[#151515] via-[#0D0D0F] to-slate-900 border-[#E31B23]/30 text-white'
         : block.themeColor === 'slate'
         ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white'
-        : 'from-indigo-950 via-blue-950 to-slate-900 border-indigo-500/30 text-white';
+        : 'from-[#151515] via-[#0D0D0F] to-slate-900 border-[#E31B23]/30 text-white';
 
     const isLight = block.themeColor === 'slate';
 
@@ -679,7 +706,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenEditBlockModal(block)}
-                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="px-3.5 py-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>تعديل المحتوى أو الصورة أو الفيديو ✏️</span>
@@ -687,7 +714,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => handleDeleteCustomBlock(block.id)}
-                className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="px-3.5 py-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>حذف هذا القسم نهائياً</span>
@@ -733,17 +760,19 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
         {/* Video Display if present (plays in platform's SecureVideoPlayer!) */}
         {block.videoUrl && (
           <div className="rounded-3xl overflow-hidden border border-slate-700 bg-black shadow-2xl">
-            <SecureVideoPlayer
-              video={{
-                id: `home_vid_${block.id}`,
-                title: block.title || 'فيديو الصفحة الرئيسية',
-                url: block.videoUrl,
-                sourceType: block.videoUrl.startsWith('vcdn:') ? 'vcdn' : 'url',
-                duration: '',
-                order: 1,
-              }}
-              currentUser={currentUser}
-            />
+            <Suspense fallback={<div className="aspect-video w-full flex items-center justify-center bg-slate-950 text-white text-xs font-bold">جاري تحميل المشغل...</div>}>
+              <SecureVideoPlayer
+                video={{
+                  id: `home_vid_${block.id}`,
+                  title: block.title || 'فيديو الصفحة الرئيسية',
+                  url: block.videoUrl,
+                  sourceType: block.videoUrl.startsWith('vcdn:') ? 'vcdn' : 'url',
+                  duration: '',
+                  order: 1,
+                }}
+                currentUser={currentUser}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -770,8 +799,8 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
     const wrapperClass = isVisualEditMode
       ? `relative rounded-[44px] border-2 transition-all p-2 sm:p-4 ${
           sectionConfig.visible
-            ? 'border-indigo-500/50 bg-indigo-950/5'
-            : 'border-rose-400/60 bg-rose-950/10 opacity-60'
+            ? 'border-[#E31B23]/50 bg-[#0D0D0F]/5'
+            : 'border-[#E31B23]/60 bg-[#0D0D0F]/10 opacity-60'
         }`
       : '';
 
@@ -781,12 +810,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
       return (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-4 py-2.5 rounded-2xl border border-slate-700 shadow-md z-30">
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-[11px] font-black">
+            <span className="px-2.5 py-0.5 rounded-lg bg-[#E31B23] text-[11px] font-black">
               ترتيب #{sectionIndex + 1}
             </span>
             <span className="text-xs sm:text-sm font-black text-amber-300">{sectionConfig.label}</span>
             {!sectionConfig.visible && (
-              <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black">
+              <span className="px-2 py-0.5 rounded-md bg-[#E31B23] text-white text-[10px] font-black">
                 مخفي عن الطلاب
               </span>
             )}
@@ -824,7 +853,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <button
                 type="button"
                 onClick={() => handleDeleteCustomBlock(sectionConfig.id)}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
+                className="px-3 py-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>حذف القسم</span>
@@ -835,7 +864,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 onClick={() => handleToggleSectionVisibility(sectionConfig.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
                   sectionConfig.visible
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    ? 'bg-[#E31B23] hover:bg-[#B5121B] text-white'
                     : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 }`}
               >
@@ -939,7 +968,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   <div>
                     <label className="block font-bold text-slate-300 mb-1">صورة المشرف / الأيقونة في البطاقة الجانبية:</label>
                     <div className="flex items-center gap-2">
-                      <label className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs cursor-pointer flex items-center gap-1.5 shrink-0">
+                      <label className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer flex items-center gap-1.5 shrink-0">
                         <Upload className="w-3.5 h-3.5" />
                         <span>رفع صورة للمشرف 🖼️</span>
                         <input
@@ -960,7 +989,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         <button
                           type="button"
                           onClick={() => commitHeroSettings({ ...draftSettings, supervisorImage: '' })}
-                          className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-xl bg-[#E31B23] text-white text-[10px] font-bold cursor-pointer"
                         >
                           إزالة الصورة ✕
                         </button>
@@ -993,7 +1022,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                         <button
                           type="button"
                           onClick={() => commitHeroSettings({ ...draftSettings, heroSideImage: '' })}
-                          className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-xl bg-[#E31B23] text-white text-[10px] font-bold cursor-pointer"
                         >
                           حذف الصورة ✕
                         </button>
@@ -1059,11 +1088,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   </div>
                 )}
 
-                <section className="relative overflow-hidden rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-gradient-to-br from-[#121217] via-[#181820] to-[#0D0D11] px-6 pt-8 pb-6 text-white transition-colors sm:px-8 sm:pt-10 sm:pb-8 lg:px-10">
+                <section className="relative overflow-hidden rounded-2xl border border-[#27272A] bg-gradient-to-br from-[#151515] via-[#16161A] to-[#0D0D0F] px-6 pt-8 pb-6 text-white transition-colors dark:border-[#E4E4E7] dark:from-[#FFFFFF] dark:via-[#F3F4F6] dark:to-[#F3F4F6] dark:text-[#151515] sm:px-8 sm:pt-10 sm:pb-8 lg:px-10">
                   <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-[1fr_auto]">
                     <div className="min-w-0 space-y-4 text-center md:text-right">
                       <h1
-                        className="font-display font-black leading-[1.2] tracking-tight text-white"
+                        className="font-display font-black leading-[1.2] tracking-tight text-white dark:text-[#151515]"
                         style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.75rem)', textWrap: 'balance' }}
                       >
                         {activeSettings.heroTitle || (
@@ -1091,8 +1120,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               else if (currentUser.role === 'parent') onNavigate('parent_portal');
                               else onNavigate('student_dashboard');
                             }}
-                            className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#bcbcbc] bg-[#bcbcbc] px-5 text-xs font-bold text-slate-900 transition-colors hover:bg-[#a8a8a8] sm:text-sm"
-                            style={{ backgroundColor: '#bcbcbc' }}
+                            className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#FFFFFF] bg-[#FFFFFF] px-5 text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:border-[#151515] dark:bg-[#151515] dark:text-[#FFFFFF] dark:hover:bg-[#27272A] sm:text-sm"
                           >
                             <span>الانتقال إلى لوحة الحساب</span>
                           </button>
@@ -1101,22 +1129,21 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             <button
                               type="button"
                               onClick={() => !isVisualEditMode && onOpenAuth('signup')}
-                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#bcbcbc] bg-[#bcbcbc] px-5 text-xs font-bold text-slate-900 transition-colors hover:bg-[#a8a8a8] sm:text-sm"
-                              style={{ backgroundColor: '#bcbcbc' }}
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#FFFFFF] bg-[#FFFFFF] px-5 text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:border-[#151515] dark:bg-[#151515] dark:text-[#FFFFFF] dark:hover:bg-[#27272A] sm:text-sm"
                             >
                               <span>إنشاء حساب جديد</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => !isVisualEditMode && onOpenAuth('login')}
-                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border border-white/20 bg-white/5 px-4 text-xs font-bold text-neutral-200 transition-colors hover:bg-white/15 dark:border-neutral-300 dark:bg-neutral-100 dark:text-[#151515] dark:hover:bg-neutral-200 sm:text-sm"
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white transition-colors hover:bg-white/20 dark:border-[#E4E4E7] dark:bg-[#FFFFFF] dark:text-[#151515] dark:hover:border-[#E31B23] sm:text-sm"
                             >
                               <span>تسجيل الدخول</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => !isVisualEditMode && onOpenAuth('parent')}
-                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap px-3 text-xs font-bold text-amber-300 underline-offset-4 hover:text-white hover:underline dark:text-[#1769D2] dark:hover:text-[#151515] sm:text-sm"
+                              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap px-3 text-xs font-bold text-white/85 underline-offset-4 hover:text-[#E31B23] hover:underline dark:text-[#151515] dark:hover:text-[#E31B23] sm:text-sm"
                             >
                               <span>متابعة ولي الأمر</span>
                             </button>
@@ -1178,10 +1205,9 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     aria-label="السابق"
                     className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
                       !canScrollCarouselPrev
-                        ? 'border-[#ff0000]/40 bg-[#ff0000]/40 text-white/50 opacity-40 cursor-not-allowed'
-                        : 'border-[#ff0000] bg-[#ff0000] text-white hover:bg-[#e60000] cursor-pointer shadow-sm'
+                        ? 'border-[#E31B23]/40 bg-[#E31B23]/40 text-white/60 opacity-50 cursor-not-allowed'
+                        : 'border-[#E31B23] bg-[#E31B23] text-white hover:bg-[#B5121B] hover:border-[#B5121B] cursor-pointer shadow-sm'
                     }`}
-                    style={{ backgroundColor: '#ff0000' }}
                   >
                     <ChevronRight className="h-5 w-5" />
                   </button>
@@ -1194,10 +1220,9 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     aria-label="التالي"
                     className={`h-10 w-10 shrink-0 rounded-xl border flex items-center justify-center transition-all ${
                       !canScrollCarouselNext
-                        ? 'border-[#ea0000]/40 bg-[#ea0000]/40 text-white/50 opacity-40 cursor-not-allowed'
-                        : 'border-[#ea0000] bg-[#ea0000] text-white hover:bg-[#c90000] cursor-pointer shadow-sm'
+                        ? 'border-[#E31B23]/40 bg-[#E31B23]/40 text-white/60 opacity-50 cursor-not-allowed'
+                        : 'border-[#E31B23] bg-[#E31B23] text-white hover:bg-[#B5121B] hover:border-[#B5121B] cursor-pointer shadow-sm'
                     }`}
-                    style={{ backgroundColor: '#ea0000' }}
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
@@ -1210,18 +1235,21 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 <div
                   ref={coursesCarouselRef}
                   onScroll={checkCarouselScroll}
-                  className="flex gap-4 overflow-x-auto pb-4 pt-1 snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex gap-6 overflow-x-auto pb-6 pt-6 px-3 sm:px-4 snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {publishedCourses.map((course, idx) => {
                     const enrolled = isCourseEnrolled(course.id);
-                    const totalLessonsCount = course.lessons?.length || 0;
-                    const totalVideosCount =
+                    const totalLessonsCount = (course.lessons?.length || 0) || (course.lessonsCount || 0);
+                    const computedVideosCount =
                       course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
-                    const totalFilesCount =
+                    const totalVideosCount = computedVideosCount || (course.videosCount || 0);
+                    const computedFilesCount =
                       course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0;
-                    const totalExamsCount =
+                    const totalFilesCount = computedFilesCount || (course.pdfsCount || 0);
+                    const computedExamsCount =
                       (course.exams?.length || 0) +
                       (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
+                    const totalExamsCount = computedExamsCount || (course.examsCount || 0);
                     const hasDiscount =
                       typeof course.originalPrice === 'number' &&
                       course.originalPrice > course.price &&
@@ -1237,12 +1265,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     const courseEnrollUrl = `/course/${cleanId}?tab=enroll`;
 
                     return (
-                      <div
+                      <CoursePostcardFrame
                         key={course.id}
-                        data-course-carousel-card
-                        className="w-[320px] sm:w-[400px] shrink-0 snap-start flex flex-col justify-between h-auto rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] overflow-hidden shadow-xs hover:border-[#E31B23] transition-colors duration-200"
+                        carouselCard
+                        className="w-[320px] sm:w-[400px] shrink-0 snap-start h-auto"
                       >
-                        <div>
+                        <div className="relative z-10 p-1">
                           {/* Course Cover Link */}
                           <a
                             href={courseStandaloneUrl}
@@ -1251,12 +1279,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 e.preventDefault();
                               }
                             }}
-                            className="block relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer group"
+                            className="block relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md cursor-pointer group/cover"
                           >
                             <img
                               src={course.coverImage || courseCoverFallback}
                               alt={`كورس ${course.title} - ${course.schoolYear}`}
-                              className="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
+                              className="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover/cover:scale-105"
                               referrerPolicy="no-referrer"
                               loading="lazy"
                               onError={(e) => {
@@ -1266,29 +1294,29 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 }
                               }}
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
-                            {/* Top Status Badges */}
-                            <div className="absolute inset-x-3.5 top-3.5 z-10 flex items-center justify-end gap-2">
+                            {/* Top Status Badges (Right in RTL to stay clear of the top-left stamp) */}
+                            <div className="absolute inset-x-3 top-3 z-10 flex items-center justify-start gap-2 pl-10">
                               <div className="flex items-center gap-1.5">
                                 {enrolled ? (
-                                  <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-600/95 px-3 py-1 text-xs font-black text-white shadow-md">
+                                  <span className="inline-flex items-center gap-1 rounded-xl bg-[#16A34A] px-3 py-1 text-xs font-black text-[#FFFFFF] shadow-md">
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                     <span>مشترك</span>
                                   </span>
                                 ) : course.price === 0 ? (
-                                  <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-xs font-black text-white shadow-md">
+                                  <span className="inline-flex items-center gap-1 rounded-xl bg-[#16A34A] px-3 py-1 text-xs font-black text-[#FFFFFF] shadow-md">
                                     <Sparkles className="h-3.5 w-3.5" />
                                     <span>كورس مجاني</span>
                                   </span>
                                 ) : (
-                                  <span className="font-mono-num rounded-xl bg-[#E31B23] px-3 py-1 text-xs font-black text-white shadow-md">
+                                  <span className="font-mono-num rounded-xl bg-[#151515]/90 border border-[#FFFFFF]/25 px-3 py-1 text-xs font-black text-[#FFFFFF] shadow-md">
                                     {course.price} {course.priceCurrency || 'ج.م'}
                                   </span>
                                 )}
 
                                 {hasDiscount && !enrolled && (
-                                  <span className="rounded-lg bg-black/80 backdrop-blur-md px-2 py-0.5 text-[10px] font-extrabold text-amber-300 border border-amber-400/30">
+                                  <span className="rounded-lg bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-black text-[#E31B23] shadow-sm">
                                     خصم {discountPercent}%
                                   </span>
                                 )}
@@ -1296,15 +1324,15 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             </div>
 
                             {/* Central Hover Play Icon */}
-                            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
-                              <div className="h-12 w-12 rounded-full bg-[#E31B23]/90 text-white flex items-center justify-center shadow-lg shadow-[#E31B23]/40 transform scale-75 group-hover:scale-100 transition-transform duration-300">
-                                <Play className="h-5 w-5 fill-white pr-0.5" />
+                            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition-opacity duration-300 pointer-events-none">
+                              <div className="h-12 w-12 rounded-full bg-[#E31B23]/95 border border-[#FFFFFF]/40 text-[#FFFFFF] flex items-center justify-center shadow-lg transform scale-75 group-hover/cover:scale-100 transition-transform duration-300">
+                                <Play className="h-5 w-5 fill-current pr-0.5" />
                               </div>
                             </div>
                           </a>
 
                           {/* Body Information */}
-                          <div className="p-5 space-y-3">
+                          <div className="pt-4 px-1.5 space-y-3">
                             {/* Title */}
                             <a
                               href={courseStandaloneUrl}
@@ -1313,27 +1341,28 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                   e.preventDefault();
                                 }
                               }}
-                              className="block font-display line-clamp-2 text-base font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white cursor-pointer"
+                              className="block font-display line-clamp-2 text-base font-black leading-snug text-[#FFFFFF] transition-colors hover:text-[#FFE4E4] cursor-pointer"
                             >
+                              <span className="ml-1.5 text-[#FFFFFF]/85 font-black">»</span>
                               {course.title}
                             </a>
 
                             {/* Academic Composition Badges Strip */}
                             <div className="grid grid-cols-3 gap-1.5 pt-1">
-                              <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
-                                <Video className="h-3 w-3 text-[#E31B23] shrink-0" />
+                              <div className="flex items-center gap-1 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2 py-1.5 text-[10px] font-bold text-[#FFFFFF]">
+                                <Video className="h-3 w-3 text-[#FFFFFF] shrink-0" />
                                 <span className="truncate">
                                   {totalVideosCount > 0 ? `${totalVideosCount} فيديو` : `${totalLessonsCount} حصة`}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
-                                <FileText className="h-3 w-3 text-[#1769D2] shrink-0" />
+                              <div className="flex items-center gap-1 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2 py-1.5 text-[10px] font-bold text-[#FFFFFF]">
+                                <FileText className="h-3 w-3 text-[#FFFFFF] shrink-0" />
                                 <span className="truncate">
                                   {totalFilesCount > 0 ? `${totalFilesCount} مذكرة` : 'مذكرة PDF'}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2 py-1.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
-                                <ClipboardCheck className="h-3 w-3 text-emerald-500 shrink-0" />
+                              <div className="flex items-center gap-1 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2 py-1.5 text-[10px] font-bold text-[#FFFFFF]">
+                                <ClipboardCheck className="h-3 w-3 text-[#FFFFFF] shrink-0" />
                                 <span className="truncate">
                                   {totalExamsCount > 0 ? `${totalExamsCount} كويز` : 'امتحان'}
                                 </span>
@@ -1342,26 +1371,10 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                           </div>
                         </div>
 
-                        {/* Footer Action Links (Dedicated Standalone Course Pages) */}
-                        <div className="border-t border-neutral-100 dark:border-neutral-800 p-4 space-y-2.5">
-                          {enrolled ? (
-                            <a
-                              href={courseStandaloneUrl}
-                              onClick={(e) => {
-                                if (isVisualEditMode) {
-                                  e.preventDefault();
-                                }
-                              }}
-                              className="w-full flex items-center justify-between rounded-xl bg-emerald-600/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 px-4 py-2.5 text-xs font-black cursor-pointer hover:bg-emerald-600/25 transition-colors"
-                            >
-                              <span className="flex items-center gap-1.5">
-                                <Check className="h-4 w-4" />
-                                <span>فتح صفحة الحصص والمحاضرات</span>
-                              </span>
-                              <ArrowLeft className="h-4 w-4" />
-                            </a>
-                          ) : course.price === 0 ? (
-                            <div className="grid grid-cols-2 gap-2">
+                        {/* Dashed Divider + Footer Action Links */}
+                        <div className="relative z-10 mt-4 px-2.5 pb-1.5">
+                          <div className="border-t border-dashed border-[#FFFFFF]/55 pt-3.5 space-y-2.5">
+                            {enrolled ? (
                               <a
                                 href={courseStandaloneUrl}
                                 onClick={(e) => {
@@ -1369,39 +1382,15 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                     e.preventDefault();
                                   }
                                 }}
-                                className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                                className="w-full flex items-center justify-between rounded-xl bg-[#FFFFFF] text-[#15803D] px-4 py-2.5 text-xs font-black cursor-pointer hover:bg-[#F3F4F6] shadow-sm transition-colors"
                               >
-                                <Eye className="h-3.5 w-3.5" />
-                                <span>الدخول للكورس</span>
+                                <span className="flex items-center gap-1.5">
+                                  <Check className="h-4 w-4" />
+                                  <span>فتح صفحة الحصص والمحاضرات</span>
+                                </span>
+                                <ArrowLeft className="h-4 w-4" />
                               </a>
-                              <a
-                                href={courseEnrollUrl}
-                                onClick={(e) => {
-                                  if (isVisualEditMode) {
-                                    e.preventDefault();
-                                  }
-                                }}
-                                className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black shadow-sm transition-colors cursor-pointer"
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />
-                                <span>دخول مجاني !</span>
-                              </a>
-                            </div>
-                          ) : (
-                            <div className="space-y-2.5">
-                              <div className="flex items-center justify-between text-xs px-1">
-                                <span className="font-bold text-neutral-500 dark:text-neutral-400">سعر الاشتراك:</span>
-                                <div className="flex items-center gap-2">
-                                  {hasDiscount && (
-                                    <span className="font-mono-num text-[11px] text-neutral-400 line-through">
-                                      {course.originalPrice} ج.م
-                                    </span>
-                                  )}
-                                  <span className="font-mono-num font-black text-sm text-[#E31B23]">
-                                    {course.price} {course.priceCurrency || 'ج.م'}
-                                  </span>
-                                </div>
-                              </div>
+                            ) : course.price === 0 ? (
                               <div className="grid grid-cols-2 gap-2">
                                 <a
                                   href={courseStandaloneUrl}
@@ -1410,7 +1399,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                       e.preventDefault();
                                     }
                                   }}
-                                  className="flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 py-2.5 text-xs font-black hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                                  className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                   <span>الدخول للكورس</span>
@@ -1422,15 +1411,57 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                       e.preventDefault();
                                     }
                                   }}
-                                  className="flex items-center justify-center gap-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white py-2.5 text-xs font-black transition-colors cursor-pointer"
+                                  className="flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
                                 >
-                                  <span>الاشتراك في الكورس !</span>
+                                  <Sparkles className="h-3.5 w-3.5 text-[#4ADE80]" />
+                                  <span>دخول مجاني !</span>
                                 </a>
                               </div>
-                            </div>
-                          )}
+                            ) : (
+                              <div className="space-y-2.5">
+                                <div className="flex items-center justify-between text-xs px-0.5">
+                                  <span className="font-bold text-[#FFFFFF]/90">سعر الاشتراك:</span>
+                                  <div className="flex items-center gap-2">
+                                    {hasDiscount && (
+                                      <span className="font-mono-num text-[11px] text-[#FFFFFF]/70 line-through">
+                                        {course.originalPrice} ج.م
+                                      </span>
+                                    )}
+                                    <span className="font-mono-num font-black text-sm text-[#FFFFFF]">
+                                      {course.price} {course.priceCurrency || 'ج.م'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <a
+                                    href={courseStandaloneUrl}
+                                    onClick={(e) => {
+                                      if (isVisualEditMode) {
+                                        e.preventDefault();
+                                      }
+                                    }}
+                                    className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    <span>الدخول للكورس</span>
+                                  </a>
+                                  <a
+                                    href={courseEnrollUrl}
+                                    onClick={(e) => {
+                                      if (isVisualEditMode) {
+                                        e.preventDefault();
+                                      }
+                                    }}
+                                    className="flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
+                                  >
+                                    <span>الاشتراك في الكورس !</span>
+                                  </a>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      </CoursePostcardFrame>
                     );
                   })}
                 </div>
@@ -1457,53 +1488,215 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 </p>
               </div>
 
-              {/* 6 Features Grid (Khaled Sakr Style) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
+              {/* 6 Features Grid — Light-Red Postcard Style with Connecting Arrows */}
+              <div className="relative grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-10 gap-y-12 sm:gap-y-14 lg:gap-y-16 w-full pt-4 px-2 sm:px-3">
                 {WHY_CHOOSE_FEATURES.map((feat, idx) => {
                   const IconComp = feat.icon;
-                  const pStyle: React.CSSProperties = {
-                    color: '#ffffff',
-                    fontWeight: 'bold',
-                    fontSize: idx === 3 ? '15px' : idx === 1 ? '14px' : '13px',
-                    ...(idx === 4
-                      ? {
-                          fontStyle: 'normal',
-                          textDecorationLine: 'none',
-                          textAlign: 'justify',
-                          lineHeight: '23.5px',
-                        }
-                      : {}),
+                  const showLgHorizArrow = idx === 0 || idx === 1 || idx === 3 || idx === 4;
+                  const showSmHorizArrow = idx === 0 || idx === 2 || idx === 4;
+                  const showLgRowDrop = idx === 2;
+                  const showSmRowDrop = idx === 1 || idx === 3;
+                  const showMobileDownArrow = idx < WHY_CHOOSE_FEATURES.length - 1;
+                  const maskId = `feature-stamp-mask-${feat.number}`;
+                  const handleFeatureCta = () => {
+                    if (feat.ctaAction === 'parent' && !currentUser) {
+                      onOpenAuth('parent');
+                      return;
+                    }
+                    const coursesEl = document.getElementById('courses');
+                    if (coursesEl) {
+                      coursesEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else {
+                      onNavigate('courses');
+                    }
                   };
+
                   return (
                     <div
                       key={feat.number}
-                      className="group relative flex flex-col justify-between rounded-2xl border border-[#fc4040] bg-[#fc4040] p-5 shadow-xs transition-all duration-300 hover:shadow-xl hover:-translate-y-1 text-white"
-                      style={{ backgroundColor: '#fc4040' }}
+                      className="group relative flex flex-col justify-between rounded-2xl border border-[#FCA5A5] bg-gradient-to-br from-[#FFF2F2] via-[#FFE4E4] to-[#FFD8D8] p-6 pt-7 text-[#151515] shadow-[0_12px_26px_-10px_rgba(227,27,35,0.28),0_2px_6px_rgba(21,21,21,0.08)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_32px_-10px_rgba(227,27,35,0.38)] dark:border-[#F87171]/40 dark:from-[#2C1516] dark:via-[#241112] dark:to-[#1D0E0F] dark:text-[#FFFFFF]"
                     >
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          {idx >= 3 && (
-                            <div
-                              className="h-10 w-10 rounded-xl bg-white text-[#fc4040] flex items-center justify-center transition-colors shadow-xs"
-                              style={{ backgroundColor: '#ffffff' }}
+                      {/* Subtle Horizontal Paper Grain */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-2xl bg-[repeating-linear-gradient(to_bottom,transparent_0px,transparent_6px,rgba(227,27,35,0.035)_6px,rgba(227,27,35,0.035)_7px)] dark:bg-[repeating-linear-gradient(to_bottom,transparent_0px,transparent_6px,rgba(248,113,113,0.05)_6px,rgba(248,113,113,0.05)_7px)]"
+                      />
+
+                      {/* Inner Postcard Hairline Frame */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-2.5 rounded-xl border-[1.5px] border-[#F87171]/65 dark:border-[#F87171]/45"
+                      />
+
+                      {/* Top-Left Scalloped Postage Stamp */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-4 -left-3 z-20 h-14 w-14 rotate-[7deg] drop-shadow-[0_4px_6px_rgba(21,21,21,0.22)] transition-transform duration-300 group-hover:rotate-[11deg]"
+                      >
+                        <svg viewBox="0 0 60 60" className="h-full w-full">
+                          <defs>
+                            <mask id={maskId}>
+                              <rect x="4" y="4" width="52" height="52" rx="1" fill="#FFFFFF" />
+                              {[10, 20, 30, 40, 50].map((pos) => (
+                                <React.Fragment key={pos}>
+                                  <circle cx={pos} cy="4" r="3" fill="#000000" />
+                                  <circle cx={pos} cy="56" r="3" fill="#000000" />
+                                  <circle cx="4" cy={pos} r="3" fill="#000000" />
+                                  <circle cx="56" cy={pos} r="3" fill="#000000" />
+                                </React.Fragment>
+                              ))}
+                            </mask>
+                          </defs>
+                          <rect
+                            x="4"
+                            y="4"
+                            width="52"
+                            height="52"
+                            className="fill-[#FFFFFF] dark:fill-[#FFE4E4]"
+                            mask={`url(#${maskId})`}
+                          />
+                          <rect x="14" y="14" width="32" height="32" className="fill-[#EF4444]" />
+                          <polygon
+                            points="30,22 38,30 30,38 22,30"
+                            fill="none"
+                            stroke="#FEE2E2"
+                            strokeWidth="2.4"
+                          />
+                        </svg>
+                      </span>
+
+                      {/* Card Content */}
+                      <div className="relative z-10 flex flex-1 flex-col gap-3.5 px-1.5">
+                        {/* Header Row: Faceted Medallion (Right) + Title */}
+                        <div className="flex items-start gap-3 pl-9">
+                          <span className="relative mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center drop-shadow-[0_2px_0_rgba(181,18,27,0.65)] transition-transform duration-300 group-hover:scale-105">
+                            <svg
+                              viewBox="0 0 60 60"
+                              aria-hidden="true"
+                              className="absolute inset-0 h-full w-full"
                             >
-                              <IconComp className="h-5 w-5" />
-                            </div>
-                          )}
-                          <span className="font-mono text-xs font-black text-white/80">
+                              <polygon
+                                points="30,3 44,6 54,16 57,30 54,44 44,54 30,57 16,54 6,44 3,30 6,16 16,6"
+                                className="fill-[#F87171] stroke-[#DC2626] dark:fill-[#EF4444] dark:stroke-[#FCA5A5]/60"
+                                strokeWidth="2.5"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                            <IconComp className="relative z-10 h-5 w-5 text-[#151515]" strokeWidth={2.4} />
+                          </span>
+                          <h3 className="font-display text-base sm:text-lg font-black leading-snug text-[#151515] dark:text-[#FFFFFF] pt-1">
+                            {feat.title}
+                          </h3>
+                        </div>
+
+                        {/* Description with » marker & soft light-red highlighter */}
+                        <p className="text-sm font-semibold leading-loose text-[#27272A] dark:text-[#F3F4F6] pr-1">
+                          <span className="ml-1.5 font-black text-[#E31B23] dark:text-[#F87171] text-base leading-none">
+                            »
+                          </span>
+                          {feat.descBefore}
+                          <mark className="rounded-md bg-[#FCA5A5]/80 px-1.5 py-0.5 font-extrabold text-[#151515] dark:bg-[#EF4444]/40 dark:text-[#FFFFFF]">
+                            {feat.descHighlight}
+                          </mark>
+                          {feat.descAfter}
+                        </p>
+                      </div>
+
+                      {/* Dashed Divider + Slanted Cut-Paper Tag */}
+                      <div className="relative z-10 mt-5 px-1.5">
+                        <div className="border-t border-dashed border-[#F87171]/70 dark:border-[#F87171]/45 pt-3.5 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={handleFeatureCta}
+                            className="inline-flex items-center justify-center bg-[#151515] hover:bg-[#E31B23] dark:bg-[#EF4444] dark:hover:bg-[#E31B23] text-[#FFFFFF] text-xs font-black px-4 py-1.5 -rotate-1 hover:rotate-0 [clip-path:polygon(5%_0%,100%_0%,95%_100%,0%_100%)] shadow-xs transition-all cursor-pointer"
+                          >
+                            {feat.ctaLabel}
+                          </button>
+                          <span className="font-mono text-xs font-black text-[#B5121B]/75 dark:text-[#FCA5A5]/80">
                             {feat.number}
                           </span>
                         </div>
-                        <h3 className="font-display text-base font-extrabold text-white transition-colors">
-                          {feat.title}
-                        </h3>
-                        <p
-                          className="leading-relaxed"
-                          style={pStyle}
-                        >
-                          {feat.description}
-                        </p>
                       </div>
+
+                      {/* Horizontal Connecting Arrow (RTL: points LEFT into next card) */}
+                      {(showLgHorizArrow || showSmHorizArrow) && (
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute -left-10 top-1/2 -translate-y-1/2 z-20 h-8 w-10 items-center justify-center ${
+                            showLgHorizArrow && showSmHorizArrow
+                              ? 'hidden sm:flex'
+                              : showLgHorizArrow
+                              ? 'hidden lg:flex'
+                              : 'hidden sm:flex lg:hidden'
+                          }`}
+                        >
+                          <svg viewBox="0 0 40 24" className="h-6 w-10 overflow-visible">
+                            <path
+                              d="M 40 12 Q 24 8 8 12"
+                              fill="none"
+                              stroke="#EF4444"
+                              strokeWidth="2.6"
+                              strokeDasharray="4 3"
+                              strokeLinecap="round"
+                              className="dark:stroke-[#F87171]"
+                            />
+                            <polygon
+                              points="0,12 10,6 8,12 10,18"
+                              className="fill-[#EF4444] dark:fill-[#F87171]"
+                            />
+                          </svg>
+                        </span>
+                      )}
+
+                      {/* Desktop Row-to-Row Arrow (03 -> 04 across the 3-column RTL gutter) */}
+                      {showLgRowDrop && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none hidden lg:block absolute -bottom-16 left-1/2 w-[calc(200%+5rem)] h-16 z-10"
+                        >
+                          <span className="absolute top-0 left-0 w-5 h-8 border-l-[2.5px] border-b-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171] rounded-bl-2xl" />
+                          <span className="absolute top-[29.5px] left-5 right-5 border-t-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171]" />
+                          <span className="absolute top-[29.5px] right-0 w-5 h-[26px] border-t-[2.5px] border-r-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171] rounded-tr-2xl" />
+                          <span className="absolute bottom-[1px] right-[-5px] w-0 h-0 border-x-[6px] border-x-transparent border-t-[10px] border-t-[#EF4444] dark:border-t-[#F87171]" />
+                        </span>
+                      )}
+
+                      {/* Tablet Row-to-Row Arrow (02 -> 03 and 04 -> 05 across the 2-column RTL gutter) */}
+                      {showSmRowDrop && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none hidden sm:block lg:hidden absolute -bottom-14 left-1/2 w-[calc(100%+2.5rem)] h-14 z-10"
+                        >
+                          <span className="absolute top-0 left-0 w-4 h-7 border-l-[2.5px] border-b-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171] rounded-bl-xl" />
+                          <span className="absolute top-[25.5px] left-4 right-4 border-t-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171]" />
+                          <span className="absolute top-[25.5px] right-0 w-4 h-[22px] border-t-[2.5px] border-r-[2.5px] border-dashed border-[#EF4444] dark:border-[#F87171] rounded-tr-xl" />
+                          <span className="absolute bottom-[1px] right-[-5px] w-0 h-0 border-x-[6px] border-x-transparent border-t-[10px] border-t-[#EF4444] dark:border-t-[#F87171]" />
+                        </span>
+                      )}
+
+                      {/* Mobile Downward Arrow (01 -> 02 -> 03 -> 04 -> 05 -> 06) */}
+                      {showMobileDownArrow && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none flex sm:hidden absolute -bottom-12 left-1/2 -translate-x-1/2 z-20 h-12 w-6 items-center justify-center"
+                        >
+                          <svg viewBox="0 0 24 48" className="h-12 w-6 overflow-visible">
+                            <path
+                              d="M 12 0 L 12 39"
+                              fill="none"
+                              stroke="#EF4444"
+                              strokeWidth="2.6"
+                              strokeDasharray="4 3"
+                              strokeLinecap="round"
+                              className="dark:stroke-[#F87171]"
+                            />
+                            <polygon
+                              points="12,47 6,37 12,39 18,37"
+                              className="fill-[#EF4444] dark:fill-[#F87171]"
+                            />
+                          </svg>
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -1561,7 +1754,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModalAtPosition(1)}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
+              className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>+ إضافة قسم (نص / صورة / فيديو) 🎬</span>
@@ -1570,7 +1763,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <button
               type="button"
               onClick={() => setShowColorPickerModal(true)}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-amber-500 hover:to-orange-600 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/30 transition-all border border-amber-300 animate-pulse"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/30 transition-all border border-amber-300 animate-pulse"
             >
               <Sparkles className="w-3.5 h-3.5 text-slate-950" />
               <span>🎨 تخصيص ألوان المنصة</span>
@@ -1579,7 +1772,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <button
               type="button"
               onClick={handleSaveAllChanges}
-              className="px-4 py-2 rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
+              className="px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
             >
               <Save className="w-3.5 h-3.5" />
               <span>حفظ التغييرات ✅</span>
@@ -1678,7 +1871,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     <button
                       type="button"
                       onClick={() => setHeroItemImageUrl('')}
-                      className="px-3 py-2.5 rounded-xl bg-rose-100 text-rose-700 font-bold text-xs cursor-pointer"
+                      className="px-3 py-2.5 rounded-xl bg-[#E31B23]/10 text-[#E31B23] font-bold text-xs cursor-pointer"
                     >
                       مسح
                     </button>
@@ -1785,7 +1978,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[32px] w-full max-w-3xl p-6 sm:p-8 space-y-5 shadow-2xl my-auto">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black">
+                <div className="w-10 h-10 rounded-2xl bg-[#E31B23] text-white flex items-center justify-center font-black">
                   <Plus className="w-5 h-5" />
                 </div>
                 <div>
@@ -1810,7 +2003,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-black text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                    <FileText className="w-3.5 h-3.5 text-[#E31B23]" />
                     <span>العنوان الرئيسي (اختياري):</span>
                   </label>
                   <input
@@ -1885,7 +2078,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     <button
                       type="button"
                       onClick={() => setNewBlockImageUrl('')}
-                      className="px-3 py-2.5 rounded-xl bg-rose-100 text-rose-700 font-bold text-xs cursor-pointer"
+                      className="px-3 py-2.5 rounded-xl bg-[#E31B23]/10 text-[#E31B23] font-bold text-xs cursor-pointer"
                     >
                       مسح الصورة
                     </button>
@@ -1899,9 +2092,9 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               </div>
 
               {/* Video URL or Upload */}
-              <div className="p-4 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 space-y-2">
-                <label className="block font-black text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-                  <Video className="w-4 h-4 text-indigo-600" />
+              <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/35 space-y-2">
+                <label className="block font-black text-[#151515] dark:text-[#FFFFFF] flex items-center gap-1.5">
+                  <Video className="w-4 h-4 text-[#E31B23]" />
                   <span>إضافة فيديو يعمل بمشغل المنصة (رابط يوتيوب / VCDN / Google Drive / MP4):</span>
                 </label>
                 <input
@@ -1909,7 +2102,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   value={newBlockVideoUrl}
                   onChange={(e) => setNewBlockVideoUrl(e.target.value)}
                   placeholder="مثال: https://www.youtube.com/watch?v=... أو vcdn:... أو رابط الفيديو"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-[11px]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E31B23]/20 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-[11px]"
                   dir="ltr"
                 />
               </div>
@@ -1964,7 +2157,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black cursor-pointer shadow-md"
+                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black cursor-pointer shadow-md"
                 >
                   {editingBlockId ? 'حفظ تعديلات القسم ✅' : 'إضافة القسم في الصفحة الرئيسية الآن +'}
                 </button>
@@ -1999,19 +2192,19 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
             <div className="space-y-4">
               {/* Primary Accent Color */}
               <div className="space-y-1.5">
-                <label className="text-xs font-black text-amber-300">لون الأزرار والعناصر الرئيسية (Gold/Accent)</label>
+                <label className="text-xs font-black text-[#E31B23]">لون الأزرار والعناصر الرئيسية</label>
                 <div className="flex items-center gap-3">
                   <input
                     type="color"
-                    value={customPrimaryColor ?? '#d4af37'}
+                    value={customPrimaryColor ?? '#E31B23'}
                     onChange={(e) => setCustomPrimaryColor(e.target.value)}
-                    className="w-12 h-10 rounded-xl cursor-pointer bg-slate-800 border border-slate-700"
+                    className="w-12 h-10 rounded-xl cursor-pointer bg-[#0D0D0F] border border-[#27272A]"
                   />
                   <input
                     type="text"
-                    value={customPrimaryColor ?? '#d4af37'}
+                    value={customPrimaryColor ?? '#E31B23'}
                     onChange={(e) => setCustomPrimaryColor(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 font-mono text-xs text-white"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[#0D0D0F] border border-[#27272A] font-mono text-xs text-white"
                   />
                 </div>
               </div>
@@ -2022,22 +2215,22 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 <div className="flex items-center gap-3">
                   <input
                     type="color"
-                    value={customBgColor ?? '#0d0824'}
+                    value={customBgColor ?? '#0D0D0F'}
                     onChange={(e) => setCustomBgColor(e.target.value)}
-                    className="w-12 h-10 rounded-xl cursor-pointer bg-slate-800 border border-slate-700"
+                    className="w-12 h-10 rounded-xl cursor-pointer bg-[#0D0D0F] border border-[#27272A]"
                   />
                   <input
                     type="text"
-                    value={customBgColor ?? '#0d0824'}
+                    value={customBgColor ?? '#0D0D0F'}
                     onChange={(e) => setCustomBgColor(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 font-mono text-xs text-white"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[#0D0D0F] border border-[#27272A] font-mono text-xs text-white"
                   />
                 </div>
               </div>
 
               {/* Quick Presets */}
               <div className="space-y-2 pt-2">
-                <label className="text-xs font-black text-slate-400">نماذج ألوان جاهزة بضغطة زر:</label>
+                <label className="text-xs font-black text-[#A1A1AA]">نماذج ألوان جاهزة بضغطة زر:</label>
                 <div className="grid grid-cols-2 gap-2">
                   {THEME_PRESETS.map((preset) => (
                     <button
@@ -2065,7 +2258,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   applyColors(customPrimaryColor, customBgColor, customTextColor);
                   setShowColorPickerModal(false);
                 }}
-                className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 cursor-pointer"
+                className="flex-1 py-3 px-4 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-sm shadow-lg shadow-[#E31B23]/25 cursor-pointer transition-colors"
               >
                 تطبيق وحفظ الألوان الآن ✅
               </button>

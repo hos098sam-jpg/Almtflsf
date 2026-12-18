@@ -1089,19 +1089,38 @@ export const onRequest = async (context) => {
     if (secondary) return { auth: secondary, idx: fallbackIdx };
     throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID_1 و MUX_TOKEN_SECRET_1 في متغيرات البيئة على Pages.dev.');
   };
+  const muxFetchWithTimeout = async (urlStr, fetchOptions = {}, timeoutMs = 4000) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const externalSignal = fetchOptions.signal;
+    const onExternalAbort = () => controller?.abort();
+    if (externalSignal && controller) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(urlStr, {
+        ...fetchOptions,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal && controller) externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  };
   const muxFetch = async (urlStr, options = {}) => {
     const { auth, idx } = await muxAuthPrimary();
-    const res = await fetch(urlStr, {
+    const res = await muxFetchWithTimeout(urlStr, {
       ...options,
       headers: { ...(options.headers || {}), Authorization: auth },
-    });
+    }, 4000);
     const otherIdx = idx === 1 ? 2 : 1;
     const otherAuth = muxAuthFor(otherIdx);
     if (!res.ok && otherAuth && [400, 402, 403, 404, 429].includes(res.status)) {
-      const retryRes = await fetch(urlStr, {
+      const retryRes = await muxFetchWithTimeout(urlStr, {
         ...options,
         headers: { ...(options.headers || {}), Authorization: otherAuth },
-      });
+      }, 4000);
       return { res: retryRes, accountUsed: otherIdx };
     }
     return { res, accountUsed: idx };
@@ -1517,26 +1536,36 @@ export const onRequest = async (context) => {
     let playbackId = requestedPlaybackId;
     const courseId = url.searchParams.get('courseId') || '';
     if (!playbackId || !courseId) return muxJson({ success: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' }, 400);
-    // Some legacy lessons saved the Mux Asset ID where the Playback ID was
-    // expected. Resolve it server-side as well, so playback does not depend
-    // on the browser having a complete copy of the lesson metadata.
-    if (playbackId.length >= 30) {
-      try {
-        const { res: assetResponse } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(playbackId));
-        const assetPayload = await assetResponse.json().catch(() => ({}));
-        const assetPlaybackIds = assetPayload?.data?.playback_ids || [];
-        const resolvedId =
-          assetPlaybackIds.find(p => p.policy === 'signed')?.id ||
-          assetPlaybackIds.find(p => p.policy === 'public')?.id ||
-          assetPlaybackIds[0]?.id || '';
-        if (assetResponse.ok && resolvedId) playbackId = String(resolvedId).trim();
-      } catch {}
-    }
-    const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle();
+    const phone = extractPhoneFromAuthUser(auth.user);
+    // Fetch course catalog, protected media, staff status, and Mux signing key in parallel
+    const [courseRes, mediaRes, staff, signingKey] = await Promise.all([
+      serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle(),
+      serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle(),
+      isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone),
+      loadMuxSigningKey().catch(() => null),
+    ]);
     if (courseRes.error || !courseRes.data) return muxJson({ success: false, error: 'الكورس غير موجود.' }, 404);
     const courseData = courseRes.data.catalog_data || {};
-    const mediaRes = await serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle();
     const mediaVideos = mediaRes.data?.media_payload?.videos || {};
+    const allMediaObjects = [];
+    for (const lesson of (courseData.lessons || [])) {
+      for (const video of (lesson.videos || [])) {
+        if (video) allMediaObjects.push(video);
+        const mv = video?.id ? mediaVideos[video.id] : null;
+        if (mv) allMediaObjects.push(mv);
+      }
+    }
+    for (const mv of Object.values(mediaVideos)) {
+      if (mv) allMediaObjects.push(mv);
+    }
+    const matchesAsPlaybackId = (obj, candidate) => {
+      if (!obj || !candidate) return false;
+      const urlStr = typeof obj.url === 'string' ? obj.url : '';
+      return (
+        obj.muxPlaybackId === candidate ||
+        urlStr.includes(`stream.mux.com/${candidate}`)
+      );
+    };
     const matchesTargetMux = (obj) => {
       if (!obj) return false;
       const urlStr = typeof obj.url === 'string' ? obj.url : '';
@@ -1549,46 +1578,84 @@ export const onRequest = async (context) => {
         (requestedPlaybackId && urlStr.includes(requestedPlaybackId))
       );
     };
-    const playbackBelongsToCourse =
-      (courseData.lessons || []).some((lesson) =>
-        (lesson.videos || []).some((video) => {
-          const mv = video?.id ? mediaVideos[video.id] : null;
-          return matchesTargetMux(video) || matchesTargetMux(mv);
-        })
-      ) ||
-      Object.values(mediaVideos).some((mv) => matchesTargetMux(mv));
+    // Only call Mux /assets/:id when the requested ID does not already match a stored playbackId (saves a wasted Mux API call on every standard 43-char playback ID)
+    const alreadyKnownPlaybackId = allMediaObjects.some((obj) => matchesAsPlaybackId(obj, requestedPlaybackId));
+    if (!alreadyKnownPlaybackId && playbackId.length >= 30) {
+      try {
+        const { res: assetResponse } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(playbackId));
+        const assetPayload = await assetResponse.json().catch(() => ({}));
+        const assetPlaybackIds = assetPayload?.data?.playback_ids || [];
+        const resolvedId =
+          assetPlaybackIds.find(p => p.policy === 'signed')?.id ||
+          assetPlaybackIds.find(p => p.policy === 'public')?.id ||
+          assetPlaybackIds[0]?.id || '';
+        if (assetResponse.ok && resolvedId) playbackId = String(resolvedId).trim();
+      } catch {}
+    }
+    const playbackBelongsToCourse = allMediaObjects.some((obj) => matchesTargetMux(obj));
     if (!playbackBelongsToCourse) return muxJson({ success: false, error: 'الفيديو غير مرتبط بهذا الكورس.' }, 403);
-    const phone = extractPhoneFromAuthUser(auth.user);
-    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     const sessionCheck = await verifySingleDeviceSession(request, serverSupabase, auth.user, staff);
     if (!sessionCheck.valid) {
       return muxJson({ success: false, code: 'FORCE_LOGOUT', forceLogout: true, error: sessionCheck.error }, 401);
     }
     const isFreeCourse = Number(courseData.price || 0) === 0;
     if (!staff.isStaff && !isFreeCourse) {
-      let studentRow = sessionCheck.userRow || null;
-      let studentNorm = sessionCheck.normUser || null;
-      if (!studentNorm) {
-        studentRow = await findPlatformUserRow(serverSupabase, {
-          id: auth.user.id,
-          authUid: auth.user.id,
-          email: auth.user.email,
-          phone,
-        });
-        studentNorm = normalizePlatformUserRow(studentRow);
+      const studentRow = sessionCheck.userRow || null;
+      const studentNorm = sessionCheck.normUser || null;
+      const candidateStudentId = studentRow?.id || studentNorm?.id || auth.user.id;
+      const rowEnrolled = Array.isArray(studentNorm?.enrolledCourseIds) ? studentNorm.enrolledCourseIds : [];
+      let isSubscribed = rowEnrolled.includes(courseId);
+      if (!isSubscribed) {
+        // Fast direct subscription lookup before falling back to full student record scan
+        const isUuidAuth = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(auth.user.id || ''));
+        const [byStudentRes, byAuthRes] = await Promise.all([
+          serverSupabase
+            .from('course_subscriptions')
+            .select('id')
+            .eq('course_id', courseId)
+            .eq('status', 'active')
+            .eq('student_id', candidateStudentId)
+            .maybeSingle()
+            .then((r) => r, () => ({ data: null })),
+          isUuidAuth
+            ? serverSupabase
+                .from('course_subscriptions')
+                .select('id')
+                .eq('course_id', courseId)
+                .eq('status', 'active')
+                .eq('auth_uid', auth.user.id)
+                .maybeSingle()
+                .then((r) => r, () => ({ data: null }))
+            : Promise.resolve({ data: null }),
+        ]);
+        if (byStudentRes?.data?.id || byAuthRes?.data?.id) {
+          isSubscribed = true;
+        }
       }
-      const enrolled = await getStudentActiveSubscribedCourseIds(serverSupabase, {
-        studentId: studentRow?.id || studentNorm?.id || auth.user.id,
-        authUid: auth.user.id,
-        rowEnrolled: Array.isArray(studentNorm?.enrolledCourseIds) ? studentNorm.enrolledCourseIds : [],
-      });
-      if (!enrolled.includes(courseId)) {
+      if (!isSubscribed) {
+        let resolvedRow = studentRow;
+        let resolvedNorm = studentNorm;
+        if (!resolvedNorm) {
+          resolvedRow = await findPlatformUserRow(serverSupabase, {
+            id: auth.user.id,
+            authUid: auth.user.id,
+            email: auth.user.email,
+            phone,
+          });
+          resolvedNorm = normalizePlatformUserRow(resolvedRow);
+        }
+        const enrolled = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+          studentId: resolvedRow?.id || resolvedNorm?.id || auth.user.id,
+          authUid: auth.user.id,
+          rowEnrolled: Array.isArray(resolvedNorm?.enrolledCourseIds) ? resolvedNorm.enrolledCourseIds : [],
+        });
+        isSubscribed = enrolled.includes(courseId);
+      }
+      if (!isSubscribed) {
         return muxJson({ success: false, error: 'هذا الفيديو متاح للمشتركين في الكورس فقط.' }, 403);
       }
     }
     try {
-      const signingKey = await loadMuxSigningKey();
-
       // Check if playback ID on Mux is public (a JWT token on a public playback ID breaks playback with 400/403)
       let isExplicitPublic = false;
       try {
@@ -1601,7 +1668,16 @@ export const onRequest = async (context) => {
         }
       } catch {}
 
-      if (isExplicitPublic || !signingKey) {
+      if (isExplicitPublic) {
+        return muxJson({
+          success: true,
+          publicPlayback: true,
+          playbackId,
+          playbackUrl: `https://stream.mux.com/${playbackId}.m3u8`,
+          expiresIn: null,
+        });
+      }
+      if (!signingKey) {
         const publicPlayback = await ensurePublicPlaybackForPlaybackId(playbackId);
         return muxJson({
           success: true,
@@ -1720,7 +1796,12 @@ export const onRequest = async (context) => {
           return muxJson({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' }, 403);
         }
         if (!staff.isStaff && liveSession.status !== 'live') {
-          return muxJson({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' }, 403);
+          const isEnded = liveSession.status === 'ended';
+          return muxJson({
+            success: false,
+            ...(isEnded ? { sessionEnded: true } : {}),
+            error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
+          }, 403);
         }
         if (courseData.deliveryMode !== 'live') {
           return muxJson({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' }, 403);
@@ -2183,10 +2264,13 @@ export const onRequest = async (context) => {
 
       if (actionName === 'hand') {
         const action = body?.action === 'cancel' ? 'cancel' : 'raise';
-        const requestType = body?.requestType === 'av' ? 'av' : 'audio';
+        const requestType = 'audio';
         const prevReqs = Array.isArray(session.raiseHandRequests) ? session.raiseHandRequests : [];
         const filtered = prevReqs.filter((r) => String(r?.studentId) !== callerId && String(r?.studentId) !== String(auth.user.id));
-        if (action === 'raise') {
+        let nextApproved = Array.isArray(session.approvedSpeakerIds) ? session.approvedSpeakerIds.map(String) : [];
+        if (action === 'cancel') {
+          nextApproved = nextApproved.filter((sid) => sid !== callerId && sid !== String(auth.user.id));
+        } else {
           filtered.unshift({
             studentId: callerId,
             studentName: String(normCaller?.name || auth.user.user_metadata?.name || 'طالب'),
@@ -2196,7 +2280,12 @@ export const onRequest = async (context) => {
             status: 'pending',
           });
         }
-        sessions[idx] = { ...session, raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
+        sessions[idx] = {
+          ...session,
+          raiseHandRequests: filtered,
+          approvedSpeakerIds: nextApproved,
+          updatedAt: new Date().toISOString(),
+        };
         await saveLiveSessionsStore(sessions);
         return muxJson({ success: true });
       }
@@ -2284,15 +2373,16 @@ export const onRequest = async (context) => {
         staffCheck = authRes.staff;
       }
 
-      const coursesRes = await serverSupabase.from('courses').select('*');
+      const [coursesRes, settingsRes, examsRes, deletedDoc] = await Promise.all([
+        serverSupabase.from('courses').select('id, catalog_data, updated_at'),
+        serverSupabase.from('platform_store').select('data').eq('key', 'settings').maybeSingle(),
+        serverSupabase.from('platform_store').select('data').eq('key', 'exams').maybeSingle(),
+        readPlatformStoreDoc(serverSupabase, 'deleted_ids', {}),
+      ]);
       if (coursesRes.error) throw new Error(coursesRes.error.message);
-
-      const settingsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'settings').maybeSingle();
-      const examsRes = await serverSupabase.from('platform_store').select('*').eq('key', 'exams').maybeSingle();
 
       let usersList = [];
       let enrolledCourseIds = [];
-      const deletedDoc = await readPlatformStoreDoc(serverSupabase, 'deleted_ids', {});
       const deletedUserSet = new Set(
         (Array.isArray(deletedDoc?.users) ? deletedDoc.users : []).map((v) => String(v || '').trim().toLowerCase()).filter(Boolean)
       );
@@ -3333,12 +3423,17 @@ export const onRequest = async (context) => {
     }
     try {
       const phone = extractPhoneFromAuthUser(auth.user);
-      const deleted = await isDeletedUserAccount(serverSupabase, {
+      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, auth.token) || serverSupabase);
+      const lookupIdentity = {
         id: auth.user.id,
         authUid: auth.user.id,
         email: auth.user.email,
         phone,
-      });
+      };
+      const [deleted, row] = await Promise.all([
+        isDeletedUserAccount(serverSupabase, lookupIdentity),
+        findPlatformUserRow(dbClient, lookupIdentity),
+      ]);
       if (deleted) {
         return new Response(JSON.stringify({
           success: false,
@@ -3347,13 +3442,6 @@ export const onRequest = async (context) => {
           error: 'تم حذف هذا الحساب نهائياً من المنصة.',
         }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
-      const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, auth.token) || serverSupabase);
-      const row = await findPlatformUserRow(dbClient, {
-        id: auth.user.id,
-        authUid: auth.user.id,
-        email: auth.user.email,
-        phone,
-      });
       if (!row) {
         return new Response(JSON.stringify({ success: false, notFound: true, user: null }), {
           status: 404,

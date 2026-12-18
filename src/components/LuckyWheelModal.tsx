@@ -67,18 +67,18 @@ const PRESET_PRIZES = [
 ];
 
 const WHEEL_PALETTE = [
-  '#4f46e5', // indigo-600
-  '#059669', // emerald-600
-  '#d97706', // amber-600
-  '#2563eb', // blue-600
-  '#dc2626', // red-600
-  '#7c3aed', // violet-600
-  '#0d9488', // teal-600
-  '#ea580c', // orange-600
-  '#0284c7', // sky-600
-  '#db2777', // pink-600
-  '#16a34a', // green-600
-  '#9333ea', // purple-600
+  '#E31B23',
+  '#151515',
+  '#B5121B',
+  '#27272A',
+  '#52525B',
+  '#0D0D0F',
+  '#E31B23',
+  '#151515',
+  '#B5121B',
+  '#27272A',
+  '#52525B',
+  '#16161A',
 ];
 
 export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
@@ -261,7 +261,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
     ctx.save();
     ctx.beginPath();
     ctx.arc(centerX, centerY, 38, 0, 2 * Math.PI);
-    ctx.fillStyle = '#1e1b4b'; // Dark indigo
+    ctx.fillStyle = '#151515'; // Dark indigo
     ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
     ctx.shadowBlur = 10;
     ctx.fill();
@@ -284,7 +284,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
     ctx.lineTo(centerX + 16, centerY - radius - 10);
     ctx.lineTo(centerX, centerY - radius + 18);
     ctx.closePath();
-    ctx.fillStyle = '#dc2626'; // Bright Red
+    ctx.fillStyle = '#E31B23'; // Bright Red
     ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
     ctx.shadowBlur = 6;
     ctx.fill();
@@ -445,7 +445,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-md animate-fadeIn overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[32px] w-full max-w-4xl shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="p-5 sm:p-6 bg-gradient-to-r from-indigo-900 via-indigo-800 to-indigo-950 text-white flex items-center justify-between shrink-0">
+        <div className="p-5 sm:p-6 bg-gradient-to-r from-[#151515] via-[#16161A] to-[#151515] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black text-2xl shadow-lg shadow-amber-400/20">
               🎡
@@ -457,7 +457,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   سحب حصري 🎉
                 </span>
               </div>
-              <p className="text-xs text-indigo-200 font-medium">
+              <p className="text-xs text-[#FFFFFF] font-medium">
                 سحب عشوائي تفاعلي لتكريم واختيار طالب فائز من طلاب المرحلة المحددة
               </p>
             </div>
@@ -515,7 +515,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-400">{item.winnerGrade}</div>
-                      <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-400">
+                      <div className="text-[11px] font-bold text-[#E31B23] dark:text-[#E31B23]">
                         الجائزة: {item.prize}
                       </div>
                     </div>
@@ -529,10 +529,10 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-indigo-600" />
+                <Users className="w-4 h-4 text-[#E31B23]" />
                 <span>اختر المرحلة الدراسية لحصر طلابها في العجلة:</span>
               </label>
-              <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
+              <span className="text-xs font-black text-[#E31B23] dark:text-[#E31B23]">
                 المرشحون المؤهلون: {candidateStudents.length} طالب
               </span>
             </div>
@@ -544,7 +544,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                 disabled={isSpinning}
                 className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all ${
                   selectedGrade === 'all'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
+                    ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
                 }`}
               >
@@ -565,7 +565,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                     disabled={isSpinning}
                     className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
                       isSelected
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20 ring-2 ring-indigo-300'
+                        ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20 ring-2 ring-[#E31B23]/25'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
@@ -588,7 +588,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
             {/* Filter */}
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
               <label className="text-xs font-black text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#E31B23]" />
                 <span>شروط ومعايير دخول السحب:</span>
               </label>
 
@@ -599,7 +599,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   disabled={isSpinning}
                   className={`p-2 rounded-xl text-center font-bold border transition-all ${
                     eligibilityFilter === 'all'
-                      ? 'bg-indigo-50 dark:bg-indigo-950 border-indigo-300 text-indigo-900 dark:text-indigo-200 font-black'
+                      ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/35 text-[#151515] dark:text-[#FFFFFF] font-black'
                       : 'bg-white dark:bg-slate-800 border-slate-200 text-slate-600'
                   }`}
                 >
@@ -611,7 +611,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   disabled={isSpinning}
                   className={`p-2 rounded-xl text-center font-bold border transition-all ${
                     eligibilityFilter === 'with_exams'
-                      ? 'bg-indigo-50 dark:bg-indigo-950 border-indigo-300 text-indigo-900 dark:text-indigo-200 font-black'
+                      ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/35 text-[#151515] dark:text-[#FFFFFF] font-black'
                       : 'bg-white dark:bg-slate-800 border-slate-200 text-slate-600'
                   }`}
                 >
@@ -623,7 +623,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   disabled={isSpinning}
                   className={`p-2 rounded-xl text-center font-bold border transition-all ${
                     eligibilityFilter === 'high_scorers'
-                      ? 'bg-indigo-50 dark:bg-indigo-950 border-indigo-300 text-indigo-900 dark:text-indigo-200 font-black'
+                      ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/35 text-[#151515] dark:text-[#FFFFFF] font-black'
                       : 'bg-white dark:bg-slate-800 border-slate-200 text-slate-600'
                   }`}
                 >
@@ -635,7 +635,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   disabled={isSpinning}
                   className={`p-2 rounded-xl text-center font-bold border transition-all ${
                     eligibilityFilter === 'active_only'
-                      ? 'bg-indigo-50 dark:bg-indigo-950 border-indigo-300 text-indigo-900 dark:text-indigo-200 font-black'
+                      ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/35 text-[#151515] dark:text-[#FFFFFF] font-black'
                       : 'bg-white dark:bg-slate-800 border-slate-200 text-slate-600'
                   }`}
                 >
@@ -686,7 +686,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
           {/* Wheel Stage Area */}
           <div className="flex flex-col items-center justify-center p-4 sm:p-6 rounded-3xl bg-slate-900 text-white shadow-inner relative overflow-hidden">
             {/* Background ambient lighting */}
-            <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-indigo-600/20 blur-3xl pointer-events-none"></div>
+            <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#E31B23]/20 blur-3xl pointer-events-none"></div>
             <div className="absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-amber-500/20 blur-3xl pointer-events-none"></div>
 
             {/* Canvas Wheel */}
@@ -730,7 +730,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                 <h2 className="text-2xl sm:text-3xl font-black text-slate-950 dark:text-white">
                   {winner.user.name}
                 </h2>
-                <div className="text-sm font-bold text-indigo-700 dark:text-indigo-400 flex items-center justify-center gap-2">
+                <div className="text-sm font-bold text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center gap-2">
                   <span>{winner.user.schoolYear}</span>
                   {winner.user.division && <span>• {winner.user.division}</span>}
                 </div>
@@ -758,7 +758,7 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
 
                 <div className="p-3 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
                   <span className="text-[11px] font-bold text-slate-500 block">مجموع الدرجات</span>
-                  <span className="text-base font-black text-indigo-600 dark:text-indigo-400">
+                  <span className="text-base font-black text-[#E31B23] dark:text-[#E31B23]">
                     {winner.stats.totalScore} / {winner.stats.totalMaxScore || 100}
                   </span>
                 </div>
@@ -796,8 +796,8 @@ export const LuckyWheelModal: React.FC<LuckyWheelModalProps> = ({
                   disabled={broadcastSent}
                   className={`px-5 py-3 rounded-2xl font-black text-xs transition-all flex items-center gap-2 ${
                     broadcastSent
-                      ? 'bg-indigo-100 text-indigo-700 border border-indigo-200'
-                      : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-600/30'
+                      ? 'bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20'
+                      : 'bg-[#E31B23] hover:bg-[#B5121B] text-white shadow-md shadow-[#E31B23]/30'
                   }`}
                 >
                   <Bell className="w-4 h-4" />

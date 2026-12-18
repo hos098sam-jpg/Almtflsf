@@ -47,8 +47,6 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
   onOpenHomeVisualEditor,
   onOpenThemeCustomizer,
 }) => {
-  if (!currentUser) return null;
-
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(COLLAPSED_KEY) === '1';
@@ -59,23 +57,30 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
+    if (!currentUser) {
+      document.documentElement.style.setProperty('--motafalsifa-sidebar-width', '0px');
+      return;
+    }
     try {
       window.localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
     } catch {
       // Ignore storage errors.
     }
     document.documentElement.style.setProperty('--motafalsifa-sidebar-width', collapsed ? '76px' : '268px');
-  }, [collapsed]);
+  }, [collapsed, currentUser]);
 
   useEffect(() => {
     setMobileOpen(false);
-  }, [currentView]);
+  }, [currentView, currentUser]);
 
   useEffect(() => {
+    if (!currentUser) return;
     const openSidebar = () => setMobileOpen(true);
     window.addEventListener('open-motafalsifa-sidebar', openSidebar);
     return () => window.removeEventListener('open-motafalsifa-sidebar', openSidebar);
-  }, []);
+  }, [currentUser]);
+
+  if (!currentUser) return null;
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.email === 'hos098sam@gmail.com' || currentUser?.email === 'ho1029ssam@gmail.com';
   const isTeacher = currentUser?.role === 'teacher' || currentUser?.email?.toLowerCase() === 'almtflsft@gmail.com';
@@ -90,7 +95,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
     ...(currentUser && !isTeacher ? [{ id: 'my_account', label: 'حسابي', icon: <User className="h-5 w-5 shrink-0" /> }] : []),
     ...(isAdmin ? [
       { id: 'admin', label: 'لوحة الكنترول الرئيسية', icon: <ShieldCheck className="h-5 w-5 shrink-0 text-amber-400" /> },
-      { id: 'admin_students', label: 'إدارة الطلاب', icon: <Users className="h-4 w-4 shrink-0 text-indigo-400" />, isSubAdmin: true, adminTab: 'students' },
+      { id: 'admin_students', label: 'إدارة الطلاب', icon: <Users className="h-4 w-4 shrink-0 text-[#E31B23]" />, isSubAdmin: true, adminTab: 'students' },
       { id: 'admin_courses', label: 'إدارة الكورسات', icon: <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />, isSubAdmin: true, adminTab: 'courses' },
       { id: 'admin_sales', label: 'مبيعات الكورسات 💰', icon: <BarChart3 className="h-4 w-4 shrink-0 text-emerald-300" />, isSubAdmin: true, adminTab: 'weekly_sales' },
       { id: 'admin_analytics', label: 'الإحصائيات والتحليلات', icon: <BarChart3 className="h-4 w-4 shrink-0 text-amber-400" />, isSubAdmin: true, adminTab: 'analytics' },
@@ -115,16 +120,11 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
     return (
       <div className="flex h-full flex-col overflow-y-auto px-3 py-4 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]">
         <div className="flex flex-1 flex-col gap-5">
-          <div className="flex flex-col items-center gap-2">
+          <div className={`flex items-center ${compact ? 'justify-center' : 'justify-center px-1'}`}>
             {!compact ? (
-              <>
-                <button type="button" onClick={() => navigate('home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
-                  <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-16 w-auto max-w-full rounded-xl object-contain shadow-md" />
-                </button>
-                <div className="mt-1 w-full text-center px-1">
-                  <span className="text-[11px] font-black tracking-wider text-amber-400/90 dark:text-amber-600">أقسام المنصة</span>
-                </div>
-              </>
+              <button type="button" onClick={() => navigate('home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
+                <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-16 w-auto max-w-full rounded-xl object-contain shadow-md" />
+              </button>
             ) : (
               <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-10 w-12 rounded-xl object-contain shadow-md" />
             )}
@@ -172,7 +172,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
                     }
                   }}
                   title={item.label}
-                  className={`flex h-11 w-full items-center rounded-xl text-right text-sm font-bold transition-all ${compact ? 'justify-center px-0' : item.isSubAdmin ? 'gap-2.5 px-3 mr-3 w-[calc(100%-12px)] text-xs border-r-2 border-amber-400/60 bg-slate-800/40 hover:bg-slate-800/80' : 'gap-3 px-3.5'} ${active ? 'bg-white text-indigo-700 shadow-sm dark:bg-[#E31B23] dark:text-white' : 'text-white/85 hover:bg-white/10 hover:text-white dark:text-neutral-700 dark:hover:bg-neutral-100 dark:hover:text-[#151515]'}`}
+                  className={`flex h-11 w-full items-center rounded-xl text-right text-sm font-bold transition-all ${compact ? 'justify-center px-0' : item.isSubAdmin ? 'gap-2.5 px-3 mr-3 w-[calc(100%-12px)] text-xs border-r-2 border-[#E31B23]/70 bg-white/5 hover:bg-white/10 dark:bg-[#F3F4F6] dark:hover:bg-[#E4E4E7]' : 'gap-3 px-3.5'} ${active ? 'bg-[#FFFFFF] text-[#E31B23] shadow-sm dark:bg-[#E31B23] dark:text-[#FFFFFF]' : 'text-white/85 hover:bg-white/10 hover:text-white dark:text-[#52525B] dark:hover:bg-[#F3F4F6] dark:hover:text-[#151515]'}`}
                 >
                   {item.icon}
                   {!compact && <span className="truncate">{item.label}</span>}
@@ -194,7 +194,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
                 type="button"
                 onClick={() => { onOpenAuth('login'); setMobileOpen(false); }}
                 title="تسجيل الدخول"
-                className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-xs font-black text-white transition hover:bg-indigo-700 ${compact ? 'px-0' : 'px-3.5'}`}
+                className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] text-xs font-black text-[#151515] transition hover:bg-[#F3F4F6] dark:bg-[#151515] dark:text-[#FFFFFF] dark:hover:bg-[#27272A] ${compact ? 'px-0' : 'px-3.5'}`}
               >
                 <LogIn className="h-4 w-4 shrink-0" />
                 {!compact && <span>تسجيل الدخول</span>}
@@ -231,8 +231,8 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-[10001] flex bg-slate-950/60 backdrop-blur-sm md:hidden" onClick={() => setMobileOpen(false)}>
-          <aside className="h-full w-[min(86vw,320px)] bg-slate-950 text-white shadow-2xl dark:bg-[#FFFFFF] dark:text-[#151515]" onClick={(event) => event.stopPropagation()} dir="rtl">
+        <div className="fixed inset-0 z-[10001] flex bg-[#0D0D0F]/60 backdrop-blur-sm md:hidden" onClick={() => setMobileOpen(false)}>
+          <aside className="h-full w-[min(86vw,320px)] bg-[#151515] text-white shadow-2xl dark:bg-[#FFFFFF] dark:text-[#151515]" onClick={(event) => event.stopPropagation()} dir="rtl">
             {sidebarContent(true)}
           </aside>
         </div>

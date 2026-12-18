@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import {
   X,
   BookOpen,
@@ -33,7 +33,7 @@ import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion,
 import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId, syncCoursesToServer, getLastServerCoursesSyncError } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile } from '../utils/imageUtils';
-import { SecureVideoPlayer } from './SecureVideoPlayer';
+const SecureVideoPlayer = lazy(() => import('./SecureVideoPlayer').then((m) => ({ default: m.SecureVideoPlayer })));
 import {
   uploadVideoToVcdn,
   fetchVcdnVideoStatus,
@@ -1701,7 +1701,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         {/* Full Page Top Header */}
         <div className={`${standalonePage ? '' : 'sticky top-0 z-30 '}p-4 sm:px-8 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-slate-900 shadow-xs shrink-0`}>
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black shadow-md shadow-indigo-200">
+            <div className="w-11 h-11 rounded-2xl bg-[#E31B23] text-white flex items-center justify-center font-black shadow-md shadow-[#E31B23]/20">
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
@@ -1732,15 +1732,15 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         {/* Full Page Body */}
         <div className="max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-6 flex-1 text-xs">
           {courseSaveError && (
-            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 font-bold flex items-center justify-between gap-3">
+            <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#B5121B] dark:text-[#FFFFFF] font-bold flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-[#E31B23] shrink-0" />
                 <span>{courseSaveError}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setCourseSaveError(null)}
-                className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-[11px] font-black cursor-pointer shrink-0"
+                className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#B5121B] dark:text-[#FFFFFF] text-[11px] font-black cursor-pointer shrink-0"
               >
                 إغلاق
               </button>
@@ -1748,20 +1748,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           )}
 
           {/* Top Bar: Add Lesson Trigger & Stats */}
-          <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-[#E31B23]/10 border border-[#E31B23]/20 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
-              <div className="font-black text-indigo-950 text-sm flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-indigo-600" />
+              <div className="font-black text-[#151515] text-sm flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#E31B23]" />
                 <span>إجمالي دروس الكورس: {lessons.length} درس</span>
               </div>
-              <p className="text-[11px] text-indigo-700">
+              <p className="text-[11px] text-[#E31B23]">
                 يمكنك إضافة عدد لا نهائي من الفيديوهات، ملفات الـ PDF، والامتحانات داخل كل درس
               </p>
             </div>
 
             <button
               onClick={() => setIsAddingLesson(true)}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md shadow-[#E31B23]/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة درس جديد ➕</span>
@@ -1772,7 +1772,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           {isAddingLesson && (
             <form
               onSubmit={handleCreateLesson}
-              className="p-5 rounded-2xl bg-white border-2 border-indigo-400 shadow-lg space-y-3 animate-fadeIn"
+              className="p-5 rounded-2xl bg-white border-2 border-[#E31B23]/35 shadow-lg space-y-3 animate-fadeIn"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                 <span className="font-black text-slate-900">إضافة درس جديد للكورس:</span>
@@ -1793,7 +1793,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                   placeholder="اكتب عنوان الدرس..."
                   value={newLessonTitle}
                   onChange={(e) => setNewLessonTitle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                 />
               </div>
 
@@ -1804,7 +1804,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                   placeholder="نبذة عن محاور الشرح والمسائل المتناولة في هذا الدرس..."
                   value={newLessonDesc}
                   onChange={(e) => setNewLessonDesc(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                 />
               </div>
 
@@ -1818,7 +1818,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black shadow-xs"
+                  className="px-5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black shadow-xs"
                 >
                   حفظ وإضافة الدرس ✅
                 </button>
@@ -1829,7 +1829,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           {/* Lessons List Accordion */}
           {lessons.length === 0 ? (
             <div className="text-center py-12 px-4 rounded-3xl border-2 border-dashed border-slate-200 bg-slate-50/50 space-y-3">
-              <div className="w-14 h-14 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto text-xl font-black">
+              <div className="w-14 h-14 rounded-full bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center mx-auto text-xl font-black">
                 📚
               </div>
               <h4 className="text-sm font-black text-slate-800">لا توجد دروس مضافة في هذا الكورس حتى الآن</h4>
@@ -1838,7 +1838,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
               </p>
               <button
                 onClick={() => setIsAddingLesson(true)}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-black hover:bg-indigo-700 transition-all shadow-sm"
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black hover:bg-[#B5121B] transition-all shadow-sm"
               >
                 إضافة أول درس الآن
               </button>
@@ -1859,7 +1859,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                     {/* Lesson Accordion Header */}
                     <div className="p-4 bg-slate-50/80 flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                        <span className="w-7 h-7 rounded-xl bg-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0">
+                        <span className="w-7 h-7 rounded-xl bg-[#E31B23] text-white font-black text-xs flex items-center justify-center shrink-0">
                           {index + 1}
                         </span>
 
@@ -1895,7 +1895,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   setEditingLessonId(lesson.id);
                                   setEditLessonTitle(lesson.title || '');
                                 }}
-                                className="text-slate-400 hover:text-indigo-600 p-1"
+                                className="text-slate-400 hover:text-[#B5121B] p-1"
                                 title="تعديل عنوان الدرس"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
@@ -1910,13 +1910,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
                       <div className="flex items-center gap-2 shrink-0">
                         {/* Summary Badges */}
-                        <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[10px] flex items-center gap-1 border border-indigo-100">
-                          <Video className="w-3 h-3 text-indigo-600" />
+                        <span className="px-2 py-0.5 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[10px] flex items-center gap-1 border border-[#E31B23]/20">
+                          <Video className="w-3 h-3 text-[#E31B23]" />
                           <span>{totalVideos} فيديوهات</span>
                         </span>
 
-                        <span className="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10px] flex items-center gap-1 border border-rose-100">
-                          <FileText className="w-3 h-3 text-rose-600" />
+                        <span className="px-2 py-0.5 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[10px] flex items-center gap-1 border border-[#E31B23]/20">
+                          <FileText className="w-3 h-3 text-[#E31B23]" />
                           <span>{totalPdfs} مذكرات PDF</span>
                         </span>
 
@@ -1935,7 +1935,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
                         <button
                           onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
-                          className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          className="p-1.5 rounded-xl text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15"
                           title="حذف الدرس كاملاً"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1950,7 +1950,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                         <div className="space-y-3">
                           <div className="flex items-center justify-between">
                             <h4 className="font-black text-slate-800 text-xs flex items-center gap-1.5">
-                              <Video className="w-4 h-4 text-indigo-600" />
+                              <Video className="w-4 h-4 text-[#E31B23]" />
                               <span>فيديوهات الشرح بالدرس ({totalVideos})</span>
                             </h4>
 
@@ -1959,7 +1959,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               onClick={() =>
                                 setAddingVideoLessonId(addingVideoLessonId === lesson.id ? null : lesson.id)
                               }
-                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] flex items-center gap-1 border border-indigo-200 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-bold text-[11px] flex items-center gap-1 border border-[#E31B23]/20 cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               <span>إضافة فيديو 🎥</span>
@@ -1970,10 +1970,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                           {addingVideoLessonId === lesson.id && (
                             <form
                               onSubmit={(e) => handleAddVideo(lesson.id, e)}
-                              className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-4 animate-fadeIn"
+                              className="p-4 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 space-y-4 animate-fadeIn"
                             >
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-indigo-200/60">
-                                <span className="font-black text-indigo-950 block text-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#E31B23]/60">
+                                <span className="font-black text-[#151515] block text-xs">
                                   🎥 إضافة فيديو جديد للدرس:
                                 </span>
                               </div>
@@ -2001,7 +2001,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   }}
                                   className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
                                     videoSourceMode === 'mux'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                      ? 'bg-[#E31B23] text-white border-[#E31B23] shadow-sm'
                                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                   }`}
                                 >
@@ -2019,7 +2019,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   }}
                                   className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
                                     videoSourceMode === 'agora'
-                                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                      ? 'bg-[#E31B23] text-white border-[#E31B23] shadow-sm'
                                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                   }`}
                                 >
@@ -2045,7 +2045,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
                               {videoSourceMode === 'mux' && (
                                 <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
-                                  <div className="flex items-center gap-2 text-xs font-black text-indigo-900">
+                                  <div className="flex items-center gap-2 text-xs font-black text-[#151515]">
                                     <ShieldCheck className="w-4 h-4 text-emerald-600" />
                                     <span>رفع الحصص المسجلة على سحابة Mux (تعمل بحماية وتبديل تلقائي بين الحسابين)</span>
                                   </div>
@@ -2064,32 +2064,32 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     type="button"
                                     disabled={isUploadingGhHls}
                                     onClick={() => ghHlsFileInputRef.current?.click()}
-                                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
+                                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#E31B23] to-[#151515] hover:from-[#B5121B] hover:to-[#27272A] disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
                                   >
                                     <CloudUpload className="w-4 h-4" />
                                     <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى Mux...' : '📤 اختر ملف الفيديو من الجهاز للرفع على Mux'}</span>
                                   </button>
                                   {ghHlsProgress && (
-                                    <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
-                                      <div className="flex items-center justify-between gap-2 text-[11px] font-black text-blue-950">
+                                    <div className="p-3 rounded-xl bg-[#F3F4F6]/70 border border-[#E4E4E7] space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 text-[11px] font-black text-[#151515]">
                                         <span>{ghHlsProgress.statusText}</span>
                                         <div className="flex items-center gap-2 shrink-0">
                                           <span>{ghHlsProgress.percentage}%</span>
                                           <button
                                             type="button"
                                             onClick={handleCancelMuxUpload}
-                                            className="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-black cursor-pointer"
+                                            className="px-2 py-0.5 rounded bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#E31B23] text-[10px] font-black cursor-pointer"
                                           >
                                             إلغاء الرفع ✕
                                           </button>
                                         </div>
                                       </div>
-                                      <div className="w-full h-2.5 rounded-full bg-blue-100 overflow-hidden">
-                                        <div className="h-full bg-blue-600 transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
+                                      <div className="w-full h-2.5 rounded-full bg-[#F3F4F6] overflow-hidden">
+                                        <div className="h-full bg-[#151515] transition-all duration-300" style={{ width: `${ghHlsProgress.percentage}%` }} />
                                       </div>
                                     </div>
                                   )}
-                                  {ghHlsError && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">⚠️ {ghHlsError}</div>}
+                                  {ghHlsError && <div className="p-2.5 rounded-lg bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#E31B23] text-[11px] font-bold">⚠️ {ghHlsError}</div>}
                                   {ghHlsSuccessMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">{ghHlsSuccessMsg}</div>}
                                   {videoUrl && videoUrl.includes('stream.mux.com') && !isUploadingGhHls && (
                                     <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold">
@@ -2100,16 +2100,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               )}
 
                               {videoSourceMode === 'agora' && (
-                                <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-rose-200 animate-fadeIn">
+                                <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-[#E31B23]/20 animate-fadeIn">
                                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <div className="flex items-center gap-2 text-xs font-black text-rose-900">
-                                      <Radio className="w-4 h-4 text-rose-600 animate-pulse" />
+                                    <div className="flex items-center gap-2 text-xs font-black text-[#B5121B] dark:text-[#FFFFFF]">
+                                      <Radio className="w-4 h-4 text-[#E31B23] animate-pulse" />
                                       <span>إنشاء غرفة بث مباشر تفاعلي عبر Agora.io داخل مشغل المنصة الموحد</span>
                                     </div>
                                     <button
                                       type="button"
                                       onClick={() => setAgoraChannelInput(`live_${course.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}_${Date.now().toString(36)}`)}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-black border border-rose-200 cursor-pointer"
+                                      className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-[11px] font-black border border-[#E31B23]/20 cursor-pointer"
                                     >
                                       توليد اسم قناة جديد
                                     </button>
@@ -2117,7 +2117,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-1">
                                       <label className="font-bold text-slate-700 block text-[11px] flex items-center gap-1">
-                                        <Calendar className="w-3.5 h-3.5 text-rose-600" />
+                                        <Calendar className="w-3.5 h-3.5 text-[#E31B23]" />
                                         <span>تاريخ وموعد عرض البث المباشر للطلاب</span>
                                       </label>
                                       <input
@@ -2125,7 +2125,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         dir="ltr"
                                         value={agoraScheduledAt}
                                         onChange={(e) => setAgoraScheduledAt(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-lg border border-rose-200 text-xs font-bold text-slate-900 bg-rose-50/40"
+                                        className="w-full px-3 py-2 rounded-lg border border-[#E31B23]/20 text-xs font-bold text-slate-900 bg-[#E31B23]/10"
                                       />
                                     </div>
                                     <div className="space-y-1">
@@ -2145,7 +2145,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       type="checkbox"
                                       checked={agoraIsLiveNow}
                                       onChange={(e) => setAgoraIsLiveNow(e.target.checked)}
-                                      className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                                      className="rounded border-slate-300 text-[#E31B23] focus:ring-[#E31B23]"
                                     />
                                     <span>بدء البث مباشر الآن فوراً (اتركه غير محدد ليظهر الموعد للطلاب قبل البث)</span>
                                   </label>
@@ -2155,7 +2155,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               {videoSourceMode === 'url' && (
                                 <div className="space-y-2.5 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
                                   <div className="flex items-center gap-2 text-xs font-black text-slate-900">
-                                    <Globe className="w-4 h-4 text-indigo-600" />
+                                    <Globe className="w-4 h-4 text-[#E31B23]" />
                                     <span>تشغيل جميع الروابط الخارجية (YouTube, Google Drive, OneDrive, Streamtape, Pixeldrain, AVCaption, HLS/MP4) داخل المشغل الموحد</span>
                                   </div>
                                   <input
@@ -2209,7 +2209,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         setVideoQuizQuestions([createManualQuestion('mcq')]);
                                       }
                                     }}
-                                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                    className="w-4 h-4 rounded text-[#E31B23] focus:ring-[#E31B23]"
                                   />
                                   <span>إضافة كويز يدوي لهذا الفيديو (تقوم بكتابة الأسئلة بنفسك) 📝</span>
                                 </label>
@@ -2234,7 +2234,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         <button
                                           type="button"
                                           onClick={() => setVideoQuizQuestions((prev) => [...prev, createManualQuestion('mcq')])}
-                                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] cursor-pointer"
+                                          className="px-2.5 py-1 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-[11px] cursor-pointer"
                                         >
                                           + إضافة سؤال اختياري
                                         </button>
@@ -2276,7 +2276,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                               <button
                                                 type="button"
                                                 onClick={() => setVideoQuizQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                                                className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                                                className="text-[10px] font-bold text-[#E31B23] hover:underline cursor-pointer"
                                               >
                                                 حذف السؤال ✕
                                               </button>
@@ -2297,7 +2297,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                 placeholder="اكتب نص السؤال هنا (أو ارفع صورة للسؤال بالزر المجاور)..."
                                                 className="flex-1 rounded-lg border border-slate-200 p-2 text-xs text-slate-900"
                                               />
-                                              <label className="px-3 py-2 rounded-lg border-2 border-dashed border-indigo-300 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-black text-[11px] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all">
+                                              <label className="px-3 py-2 rounded-lg border-2 border-dashed border-[#E31B23]/35 bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-[11px] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all">
                                                 <Upload className="w-3.5 h-3.5" />
                                                 <span>{q.questionImage ? 'تغيير صورة السؤال 🖼️' : 'إضافة صورة للسؤال 🖼️'}</span>
                                                 <input
@@ -2319,7 +2319,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                             </div>
 
                                             {q.questionImage && (
-                                              <div className="relative rounded-xl border border-indigo-200 bg-slate-50 p-2 flex items-center justify-between gap-2">
+                                              <div className="relative rounded-xl border border-[#E31B23]/20 bg-slate-50 p-2 flex items-center justify-between gap-2">
                                                 <img
                                                   src={q.questionImage}
                                                   alt="صورة السؤال"
@@ -2332,7 +2332,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                       prev.map((item, i) => (i === qIdx ? { ...item, questionImage: '' } : item))
                                                     )
                                                   }
-                                                  className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-black shrink-0 cursor-pointer"
+                                                  className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#E31B23] text-[10px] font-black shrink-0 cursor-pointer"
                                                 >
                                                   حذف صورة السؤال ✕
                                                 </button>
@@ -2394,7 +2394,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                           }`}
                                                           className="min-w-0 flex-1 text-xs outline-none bg-transparent text-slate-900 font-bold"
                                                         />
-                                                        <label className="px-2 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1 transition-all">
+                                                        <label className="px-2 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#151515] dark:text-[#FFFFFF] text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1 transition-all">
                                                           <Upload className="w-3 h-3" />
                                                           <span>{optImg ? 'تغيير الصورة 🖼️' : '+ صورة للإجابة 🖼️'}</span>
                                                           <input
@@ -2443,7 +2443,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                                 })
                                                               )
                                                             }
-                                                            className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-bold cursor-pointer"
+                                                            className="px-2 py-0.5 rounded bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-[10px] font-bold cursor-pointer"
                                                           >
                                                             حذف الصورة ✕
                                                           </button>
@@ -2509,7 +2509,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                       )
                                                     )
                                                   }
-                                                  className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold cursor-pointer"
+                                                  className="px-2 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[10px] font-bold cursor-pointer"
                                                 >
                                                   حذف صورة الحل ✕
                                                 </button>
@@ -2537,7 +2537,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 </button>
                                 <button
                                   type="submit"
-                                  className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer shadow-xs"
+                                  className="px-4 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer shadow-xs"
                                 >
                                   حفظ الفيديو ✅
                                 </button>
@@ -2561,29 +2561,29 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   >
                                     <div className="flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-2 min-w-0">
-                                        <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 font-black text-xs">
+                                        <div className="w-8 h-8 rounded-lg bg-[#E31B23] text-white flex items-center justify-center shrink-0 font-black text-xs">
                                           {vidIdx + 1}
                                         </div>
                                         <div className="min-w-0">
                                           <div className="font-bold text-slate-900 text-xs truncate flex items-center gap-1.5 flex-wrap">
                                             <span>{vid.title}</span>
                                             {(vid.sourceType === 'agora' || safeVidUrl.startsWith('agora://')) && (
-                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20 shrink-0">
                                                 🔴 بث مباشر Agora
                                               </span>
                                             )}
                                             {(vid.sourceType === 'mux' || safeVidUrl.includes('stream.mux.com')) && (
-                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] border border-[#E31B23]/20 shrink-0">
                                                 🎬 Mux مسجل
                                               </span>
                                             )}
                                             {isVidVcdn && (
-                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-indigo-100 text-indigo-700 border border-indigo-200 shrink-0">
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20 shrink-0">
                                                 ☁️ VCDN HLS
                                               </span>
                                             )}
                                             {(vid.sourceType === 'avcaption' || safeVidUrl.includes('avcaption')) && (
-                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-purple-100 text-purple-800 border border-purple-200 shrink-0">
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7] shrink-0">
                                                 🔒 AVCaption
                                               </span>
                                             )}
@@ -2624,7 +2624,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                               </span>
                                             )}
                                             {(vid.sourceType === 'agora' || safeVidUrl.startsWith('agora://')) && vid.liveScheduledAt && (
-                                              <span className="font-bold text-rose-700 flex items-center gap-1">
+                                              <span className="font-bold text-[#E31B23] flex items-center gap-1">
                                                 <span>• 📅 موعد البث:</span>
                                                 <span>
                                                   {new Date(vid.liveScheduledAt).toLocaleString('ar-EG', {
@@ -2648,8 +2648,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                           onClick={() => setPreviewingVideo(previewingVideo?.id === vid.id ? null : vid)}
                                           className={`px-2.5 py-1 rounded-lg font-black text-[10px] flex items-center gap-1 transition-all cursor-pointer shadow-2xs ${
                                             previewingVideo?.id === vid.id
-                                              ? 'bg-rose-600 text-white'
-                                              : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                              ? 'bg-[#E31B23] text-white'
+                                              : 'bg-[#E31B23] hover:bg-[#B5121B] text-white'
                                           }`}
                                           title="تشغيل ومعاينة الفيديو الآن داخل لوحة التحكم"
                                         >
@@ -2661,7 +2661,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                             href={vid.url}
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="p-1.5 text-slate-400 hover:text-indigo-600"
+                                            className="p-1.5 text-slate-400 hover:text-[#B5121B]"
                                             title="فتح الرابط الأصلي"
                                           >
                                             <ExternalLink className="w-3.5 h-3.5" />
@@ -2669,7 +2669,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         )}
                                         <button
                                           onClick={() => handleDeleteVideo(lesson.id, vid.id)}
-                                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                          className="p-1.5 text-slate-400 hover:text-[#B5121B] cursor-pointer"
                                           title="حذف الفيديو"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
@@ -2680,12 +2680,14 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     {/* Inline Video Player Preview inside Lesson Manager */}
                                     {previewingVideo?.id === vid.id && (
                                       <div className="pt-2 animate-fadeIn">
-                                        <div className="rounded-xl overflow-hidden border-2 border-indigo-600 bg-black shadow-lg">
-                                          <SecureVideoPlayer
-                                            key={vid.id}
-                                            video={{ ...vid, courseId: course.id }}
-                                            currentUser={effectiveStaffUser}
-                                          />
+                                        <div className="rounded-xl overflow-hidden border-2 border-[#E31B23] bg-black shadow-lg">
+                                          <Suspense fallback={<div className="aspect-video w-full flex items-center justify-center bg-slate-950 text-white text-xs font-bold">جاري تحميل المشغل...</div>}>
+                                            <SecureVideoPlayer
+                                              key={vid.id}
+                                              video={{ ...vid, courseId: course.id }}
+                                              currentUser={effectiveStaffUser}
+                                            />
+                                          </Suspense>
                                         </div>
                                       </div>
                                     )}
@@ -2714,14 +2716,14 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                     setExistingVideoQuizPassing(vid.quiz?.passingPercentage || 60);
                                                   }
                                                 }}
-                                                className="text-indigo-700 hover:text-indigo-900 font-black cursor-pointer"
+                                                className="text-[#E31B23] hover:text-[#151515] font-black cursor-pointer"
                                               >
                                                 {editingQuizVideoId === vid.id ? 'إغلاق ✕' : 'تعديل الأسئلة ✏️'}
                                               </button>
                                               <button
                                                 type="button"
                                                 onClick={() => handleRemoveQuizFromVideo(lesson.id, vid.id)}
-                                                className="text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
+                                                className="text-[#E31B23] hover:text-[#B5121B] font-bold cursor-pointer"
                                                 title="إلغاء كويز هذا الفيديو"
                                               >
                                                 حذف ✕
@@ -2742,7 +2744,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                   setExistingVideoQuizPassing(60);
                                                 }
                                               }}
-                                              className="text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer"
+                                              className="text-[#E31B23] hover:text-[#151515] font-bold flex items-center gap-1 cursor-pointer"
                                             >
                                               <span>{editingQuizVideoId === vid.id ? 'إلغاء ✕' : '➕ إنشاء كويز يدوي لهذا الفيديو'}</span>
                                             </button>
@@ -2770,7 +2772,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                               <button
                                                 type="button"
                                                 onClick={() => setExistingVideoQuizQuestions((prev) => [...prev, createManualQuestion('mcq')])}
-                                                className="px-2 py-1 rounded bg-indigo-600 text-white text-[10px] font-black cursor-pointer"
+                                                className="px-2 py-1 rounded bg-[#E31B23] text-white text-[10px] font-black cursor-pointer"
                                               >
                                                 + سؤال اختياري
                                               </button>
@@ -2793,7 +2795,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                 <button
                                                   type="button"
                                                   onClick={() => setExistingVideoQuizQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                                                  className="text-rose-600 font-bold text-[10px] cursor-pointer"
+                                                  className="text-[#E31B23] font-bold text-[10px] cursor-pointer"
                                                 >
                                                   حذف السؤال ✕
                                                 </button>
@@ -2813,7 +2815,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                     placeholder="اكتب نص السؤال (أو ارفع صورة للسؤال)..."
                                                     className="flex-1 rounded-lg border border-slate-200 p-1.5 text-xs text-slate-900"
                                                   />
-                                                  <label className="px-2.5 py-1.5 rounded-lg border border-dashed border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-[10px] cursor-pointer flex items-center justify-center gap-1 shrink-0">
+                                                  <label className="px-2.5 py-1.5 rounded-lg border border-dashed border-[#E31B23]/35 bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-[10px] cursor-pointer flex items-center justify-center gap-1 shrink-0">
                                                     <Upload className="w-3 h-3" />
                                                     <span>{q.questionImage ? 'تغيير صورة السؤال 🖼️' : '+ صورة للسؤال 🖼️'}</span>
                                                     <input
@@ -2835,7 +2837,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                 </div>
 
                                                 {q.questionImage && (
-                                                  <div className="flex items-center justify-between gap-2 bg-slate-50 p-1.5 rounded-lg border border-indigo-200">
+                                                  <div className="flex items-center justify-between gap-2 bg-slate-50 p-1.5 rounded-lg border border-[#E31B23]/20">
                                                     <img
                                                       src={q.questionImage}
                                                       alt="صورة السؤال"
@@ -2848,7 +2850,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                           prev.map((item, i) => (i === qIdx ? { ...item, questionImage: '' } : item))
                                                         )
                                                       }
-                                                      className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold cursor-pointer"
+                                                      className="px-2 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[10px] font-bold cursor-pointer"
                                                     >
                                                       حذف الصورة ✕
                                                     </button>
@@ -2904,7 +2906,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                             }`}
                                                             className="min-w-0 flex-1 text-xs outline-none bg-transparent text-slate-900 font-bold"
                                                           />
-                                                          <label className="px-2 py-0.5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-800 text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1">
+                                                          <label className="px-2 py-0.5 rounded bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#151515] dark:text-[#FFFFFF] text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1">
                                                             <Upload className="w-2.5 h-2.5" />
                                                             <span>{optImg ? 'تغيير الصورة 🖼️' : '+ صورة للإجابة 🖼️'}</span>
                                                             <input
@@ -2953,7 +2955,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                                   })
                                                                 )
                                                               }
-                                                              className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[9px] font-bold cursor-pointer"
+                                                              className="px-1.5 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[9px] font-bold cursor-pointer"
                                                             >
                                                               حذف الصورة ✕
                                                             </button>
@@ -3017,7 +3019,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                           )
                                                         )
                                                       }
-                                                      className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-bold cursor-pointer"
+                                                      className="px-1.5 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[9px] font-bold cursor-pointer"
                                                     >
                                                       حذف ✕
                                                     </button>
@@ -3061,13 +3063,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                         <div className="space-y-3 pt-4 border-t border-slate-100">
                           <div className="flex items-center justify-between">
                             <h4 className="font-black text-slate-800 text-xs flex items-center gap-1.5">
-                              <FileText className="w-4 h-4 text-rose-600" />
+                              <FileText className="w-4 h-4 text-[#E31B23]" />
                               <span>مذكرات وملفات الـ PDF والملخصات ({totalPdfs})</span>
                             </h4>
 
                             <button
                               onClick={() => setAddingPdfLessonId(addingPdfLessonId === lesson.id ? null : lesson.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] flex items-center gap-1 border border-rose-200 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-bold text-[11px] flex items-center gap-1 border border-[#E31B23]/20 cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               <span>إضافة مذكرة PDF 📄</span>
@@ -3078,9 +3080,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                           {addingPdfLessonId === lesson.id && (
                             <form
                               onSubmit={(e) => handleAddPdf(lesson.id, e)}
-                              className="p-4 rounded-xl bg-rose-50/50 border border-rose-200 space-y-3 animate-fadeIn"
+                              className="p-4 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 space-y-3 animate-fadeIn"
                             >
-                              <span className="font-black text-rose-950 block">إضافة مذكرة أو ملف PDF:</span>
+                              <span className="font-black text-[#B5121B] dark:text-[#FFFFFF] block">إضافة مذكرة أو ملف PDF:</span>
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div className="space-y-1">
@@ -3109,9 +3111,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     />
                                     <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
                                       {isUploadingPdf ? (
-                                        <Loader2 className="w-3 h-3 text-rose-600 animate-spin" />
+                                        <Loader2 className="w-3 h-3 text-[#E31B23] animate-spin" />
                                       ) : (
-                                        <Upload className="w-3 h-3 text-rose-600" />
+                                        <Upload className="w-3 h-3 text-[#E31B23]" />
                                       )}
                                       <span>{isUploadingPdf ? 'جاري رفع ملف الـ PDF...' : 'أو ارفع ملف PDF من جهازك'}</span>
                                       <input
@@ -3123,7 +3125,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       />
                                     </label>
                                     {pdfUploadError && (
-                                      <p className="text-[11px] font-bold text-rose-700 bg-rose-100/80 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                                      <p className="text-[11px] font-bold text-[#E31B23] bg-[#E31B23]/10 border border-[#E31B23]/20 rounded-lg px-2.5 py-1.5">
                                         ⚠️ {pdfUploadError}
                                       </p>
                                     )}
@@ -3170,7 +3172,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 <button
                                   type="submit"
                                   disabled={isUploadingPdf}
-                                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black"
+                                  className="px-4 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-50 text-white font-black"
                                 >
                                   {isUploadingPdf ? 'جاري الرفع...' : 'حفظ المذكرة ✅'}
                                 </button>
@@ -3187,7 +3189,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2 hover:bg-slate-50"
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <div className="w-8 h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                                    <div className="w-8 h-8 rounded-lg bg-[#E31B23] text-white flex items-center justify-center shrink-0">
                                       <FileText className="w-3.5 h-3.5" />
                                     </div>
                                     <div className="min-w-0">
@@ -3206,14 +3208,14 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       href={pdf.fileUrl}
                                       target="_blank"
                                       rel="noreferrer"
-                                      className="p-1.5 text-slate-400 hover:text-rose-600"
+                                      className="p-1.5 text-slate-400 hover:text-[#B5121B]"
                                       title="فتح الملف"
                                     >
                                       <ExternalLink className="w-3.5 h-3.5" />
                                     </a>
                                     <button
                                       onClick={() => handleDeletePdf(lesson.id, pdf.id)}
-                                      className="p-1.5 text-slate-400 hover:text-rose-600"
+                                      className="p-1.5 text-slate-400 hover:text-[#B5121B]"
                                       title="حذف الملف"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -3307,16 +3309,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               </div>
 
                               {/* Manual Questions Section */}
-                              <div className="rounded-2xl border border-indigo-200 bg-white p-3 space-y-3">
+                              <div className="rounded-2xl border border-[#E31B23]/20 bg-white p-3 space-y-3">
                                 <div className="flex items-center justify-between">
-                                  <span className="font-black text-indigo-950 text-sm">
+                                  <span className="font-black text-[#151515] text-sm">
                                     أسئلة الامتحان ({manualQuestions.length})
                                   </span>
                                   <div className="flex gap-2">
                                     <button
                                       type="button"
                                       onClick={() => setManualQuestions((current) => [...current, createManualQuestion('mcq')])}
-                                      className="rounded-lg bg-indigo-100 px-2.5 py-1 text-[11px] font-black text-indigo-800 hover:bg-indigo-200"
+                                      className="rounded-lg bg-[#E31B23]/10 px-2.5 py-1 text-[11px] font-black text-[#151515] dark:text-[#FFFFFF] hover:bg-[#E31B23]/25"
                                     >
                                       + سؤال اختيار من متعدد
                                     </button>
@@ -3343,7 +3345,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       <button
                                         type="button"
                                         onClick={() => setManualQuestions((current) => current.filter((_, index) => index !== questionIndex))}
-                                        className="text-[10px] font-bold text-rose-600 hover:underline"
+                                        className="text-[10px] font-bold text-[#E31B23] hover:underline"
                                       >
                                         حذف السؤال
                                       </button>
@@ -3357,7 +3359,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         placeholder="نص السؤال..."
                                         className="w-full rounded-lg border border-slate-200 p-2 text-xs"
                                       />
-                                      <label className="rounded-lg border border-dashed border-indigo-300 p-2 text-center text-[10px] font-bold text-indigo-700 cursor-pointer hover:bg-indigo-50 flex items-center justify-center">
+                                      <label className="rounded-lg border border-dashed border-[#E31B23]/35 p-2 text-center text-[10px] font-bold text-[#E31B23] cursor-pointer hover:bg-[#E31B23]/15 flex items-center justify-center">
                                         <span>{question.questionImage ? 'تغيير صورة السؤال 🖼️' : '+ إرفاق صورة للسؤال 🖼️'}</span>
                                         <input
                                           type="file"
@@ -3371,12 +3373,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       </label>
                                     </div>
                                     {question.questionImage && (
-                                      <div className="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border border-indigo-200">
+                                      <div className="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border border-[#E31B23]/20">
                                         <img src={question.questionImage} alt="صورة السؤال" className="max-h-28 rounded object-contain" />
                                         <button
                                           type="button"
                                           onClick={() => updateManualQuestion(questionIndex, { questionImage: '' })}
-                                          className="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[10px] font-bold cursor-pointer"
+                                          className="px-2 py-1 rounded bg-[#E31B23]/10 text-[#E31B23] text-[10px] font-bold cursor-pointer"
                                         >
                                           حذف صورة السؤال ✕
                                         </button>
@@ -3446,7 +3448,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                   placeholder={`الخيار ${optionIndex + 1}`}
                                                   className="min-w-0 flex-1 text-xs outline-none bg-transparent"
                                                 />
-                                                <label className="cursor-pointer px-2 py-0.5 rounded bg-indigo-100 text-[10px] font-black text-indigo-800 hover:bg-indigo-200">
+                                                <label className="cursor-pointer px-2 py-0.5 rounded bg-[#E31B23]/10 text-[10px] font-black text-[#151515] dark:text-[#FFFFFF] hover:bg-[#E31B23]/25">
                                                   <span>{optImg ? 'تغيير الصورة 🖼️' : '+ صورة للإجابة 🖼️'}</span>
                                                   <input
                                                     type="file"
@@ -3478,7 +3480,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                                         ),
                                                       })
                                                     }
-                                                    className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[9px] font-bold cursor-pointer"
+                                                    className="px-1.5 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[9px] font-bold cursor-pointer"
                                                   >
                                                     حذف ✕
                                                   </button>
@@ -3494,7 +3496,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               </div>
 
                               <div className="flex items-center justify-end gap-2">
-                                {examFormError && <p className="ml-auto text-[11px] font-bold text-rose-600">{examFormError}</p>}
+                                {examFormError && <p className="ml-auto text-[11px] font-bold text-[#E31B23]">{examFormError}</p>}
                                 <button
                                   type="button"
                                   onClick={() => setAddingExamLessonId(null)}
@@ -3539,7 +3541,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
                                   <button
                                     onClick={() => handleDeleteExam(lesson.id, exam.id)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600"
+                                    className="p-1.5 text-slate-400 hover:text-[#B5121B]"
                                     title="حذف الامتحان"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />

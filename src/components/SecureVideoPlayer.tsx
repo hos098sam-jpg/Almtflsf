@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import Hls from 'hls.js';
+import type HlsType from 'hls.js';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -37,8 +37,21 @@ import {
   Calendar,
   Bell,
 } from 'lucide-react';
-import AgoraRTC from 'agora-rtc-sdk-ng';
 import type { User } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  checkDirectCourseSubscription,
+  createAbortTimeout,
+  DEFAULT_READ_TIMEOUT_MS,
+} from '../lib/supabaseSync';
+
+let agoraRtcPromise: Promise<any> | null = null;
+const loadAgoraRTC = () => {
+  if (!agoraRtcPromise) {
+    agoraRtcPromise = import('agora-rtc-sdk-ng').then((m) => (m as any).default || m);
+  }
+  return agoraRtcPromise;
+};
 import {
   extractDegooShareHash,
   extractStreamtapeId,
@@ -323,7 +336,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const avcaptionIframeRef = useRef<HTMLIFrameElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
   const ytMountRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef<boolean>(false);
@@ -1231,6 +1244,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     const channel = (rawAgoraChannel || `course_${(video as any)?.courseId || 'main'}_live`).trim();
     const asHost = Boolean(options?.asHost && isStaffViewer);
 
+    const AgoraRTC = await loadAgoraRTC();
     // Suppress internal Agora SDK noise; handle failures cleanly in UI
     AgoraRTC.setLogLevel(4);
 
@@ -1314,10 +1328,16 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
       const headers = await getClientAuthHeaders();
       const courseId = String((video as any)?.courseId || '').trim();
-      const res = await fetch(
-        `/api/live/agora/token?channel=${encodeURIComponent(channel)}&courseId=${encodeURIComponent(courseId)}`,
-        { headers }
-      );
+      const agoraTokenTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/live/agora/token?channel=${encodeURIComponent(channel)}&courseId=${encodeURIComponent(courseId)}`,
+          { headers, ...(agoraTokenTimeout.signal ? { signal: agoraTokenTimeout.signal } : {}) }
+        );
+      } finally {
+        agoraTokenTimeout.clear();
+      }
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 && data?.forceLogout) {
         if (hostAudioTrack) { try { hostAudioTrack.stop(); hostAudioTrack.close(); } catch {} }
@@ -1477,6 +1497,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     if (!track) {
       if (!client) return;
       try {
+        const AgoraRTC = await loadAgoraRTC();
         const newMic = await AgoraRTC.createMicrophoneAudioTrack();
         agoraLocalTracksRef.current.audio = newMic;
         await client.publish([newMic]);
@@ -1505,6 +1526,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     if (!track) {
       if (!client) return;
       try {
+        const AgoraRTC = await loadAgoraRTC();
         const newCam = await AgoraRTC.createCameraVideoTrack({ encoderConfig: '720p_2' });
         agoraLocalTracksRef.current.video = newCam;
         await client.publish([newCam]);
@@ -1556,6 +1578,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         return;
       }
 
+      const AgoraRTC = await loadAgoraRTC();
       const screenResult = await AgoraRTC.createScreenVideoTrack({ encoderConfig: '1080p_1' }, 'disable');
       const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
       if (agoraLocalTracksRef.current.video) {
@@ -2304,34 +2327,54 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       // member is previewing; students resolve legacy Asset IDs directly inside
       // /api/mux/playback-token without hitting teacher-only asset endpoints.
       if (!explicitPlaybackId && storedAssetId && isStaffViewer) {
+        const assetTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
         try {
           const assetHeaders = await getClientAuthHeaders();
           const assetResponse = await fetch(
             `/api/mux/asset/${encodeURIComponent(storedAssetId)}?courseId=${encodeURIComponent(courseId)}`,
-            { headers: assetHeaders }
+            { headers: assetHeaders, ...(assetTimeout.signal ? { signal: assetTimeout.signal } : {}) }
           );
           const assetData = await assetResponse.json().catch(() => ({}));
           if (assetResponse.ok && assetData?.playbackId) {
             resolvedPlaybackId = String(assetData.playbackId).trim();
           }
-        } catch {}
+        } catch {} finally {
+          assetTimeout.clear();
+        }
       }
       const defaultSource = `https://stream.mux.com/${encodeURIComponent(resolvedPlaybackId)}.m3u8`;
       if (!courseId) {
         return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
       }
+      const directSubPromise: Promise<boolean | null> =
+        currentUser?.id && isSupabaseConfigured() && !isStaffViewer
+          ? checkDirectCourseSubscription(currentUser.id, courseId, currentUser.uid).catch(() => null)
+          : Promise.resolve(null);
+      const hasClientAccess =
+        currentUser?.role === 'admin' ||
+        currentUser?.role === 'teacher' ||
+        currentUser?.role === 'assistant' ||
+        Boolean(courseId && (currentUser?.enrolledCourseIds || []).includes(courseId));
+      const fetchMuxTokenWithTimeout = async (headers: Record<string, string>) => {
+        const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+        try {
+          return await fetch(
+            `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
+            { headers, ...(timeout.signal ? { signal: timeout.signal } : {}) }
+          );
+        } finally {
+          timeout.clear();
+        }
+      };
       try {
         let muxHeaders = await getClientAuthHeaders();
         if (currentUser?.id && !muxHeaders.Authorization) {
-          for (let attempt = 0; attempt < 5 && !muxHeaders.Authorization; attempt += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 120));
+          for (let attempt = 0; attempt < 2 && !muxHeaders.Authorization; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 80));
             muxHeaders = await getClientAuthHeaders();
           }
         }
-        let tokenResponse = await fetch(
-          `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
-          { headers: muxHeaders }
-        );
+        let tokenResponse = await fetchMuxTokenWithTimeout(muxHeaders);
         if (tokenResponse.status === 401 && currentUser?.id) {
           const currentBearer = String(muxHeaders.Authorization || '').replace(/^Bearer\s+/i, '').trim();
           const refreshedToken = await getClientAuthToken(true).catch(() => null);
@@ -2341,10 +2384,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               : await getFallbackAlternateToken(currentBearer).catch(() => null);
           if (nextToken) {
             muxHeaders = { ...muxHeaders, Authorization: `Bearer ${nextToken}` };
-            tokenResponse = await fetch(
-              `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
-              { headers: muxHeaders }
-            );
+            tokenResponse = await fetchMuxTokenWithTimeout(muxHeaders);
           }
         }
         const tokenData = await tokenResponse.json().catch(() => ({}));
@@ -2383,14 +2423,20 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           window.dispatchEvent(new CustomEvent('al_motafalsifa_session_expired', { detail: { message: msg } }));
           return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: true, error: msg };
         }
-        const hasClientAccess =
-          currentUser?.role === 'admin' ||
-          currentUser?.role === 'teacher' ||
-          currentUser?.role === 'assistant' ||
-          Boolean(courseId && (currentUser?.enrolledCourseIds || []).includes(courseId));
+        const directSub = await directSubPromise;
+        if (
+          directSub === false &&
+          !isStaffViewer &&
+          !hasClientAccess &&
+          !effectiveRawUrl.includes('stream.mux.com')
+        ) {
+          const errMsg = 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
+          setAuthBlockedMessage(errMsg);
+          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+        }
         if (
           (tokenResponse.status === 404 || tokenResponse.status >= 500 || (tokenResponse.status === 401 && isStaffViewer)) &&
-          (hasClientAccess || effectiveRawUrl.includes('stream.mux.com'))
+          (directSub === true || hasClientAccess || effectiveRawUrl.includes('stream.mux.com'))
         ) {
           return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
         }
@@ -2403,6 +2449,20 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           error: tokenData?.error || 'تعذر تشغيل فيديو Mux حالياً.',
         };
       } catch {
+        const directSub = await directSubPromise;
+        if (
+          directSub === false &&
+          !isStaffViewer &&
+          !hasClientAccess &&
+          !effectiveRawUrl.includes('stream.mux.com')
+        ) {
+          const errMsg = 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
+          setAuthBlockedMessage(errMsg);
+          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+        }
+        if (directSub === true || hasClientAccess || effectiveRawUrl.includes('stream.mux.com')) {
+          return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
+        }
         return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
       }
     };
@@ -2478,7 +2538,15 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
     let muxAuthRetryCount = 0;
 
-    if (isM3u8Stream && Hls.isSupported() && activePlayableSource) {
+    if (isM3u8Stream && activePlayableSource) {
+      (async () => {
+        let Hls: typeof HlsType | null = null;
+        try {
+          const mod = await import('hls.js');
+          Hls = mod.default;
+        } catch {}
+        if (!isEffectActive) return;
+        if (Hls && Hls.isSupported()) {
       let hlsNetworkRetried = false;
       const isProtectedPlatformHls =
         activePlayableSource.includes('/api/github-hls/') ||
@@ -2831,35 +2899,35 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           }
         }
       });
-    } else if (isM3u8Stream && activePlayableSource) {
-      // Native HLS playback (e.g. Safari on iOS / iPadOS / macOS) with sliding Mux token renewal
-      (async () => {
-        if (isMuxVideo) {
-          const resolvedMux = await refreshMuxToken(true);
-          if (!isEffectActive) return;
-          if (resolvedMux.error || !resolvedMux.source) {
-            setLoading(false);
-            setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
-            return;
-          }
-          videoEl.src = resolvedMux.source;
-          if (!resolvedMux.publicPlayback && resolvedMux.token) {
-            const nativeRenewMs = Math.max(120000, Math.min(360000, Math.floor((resolvedMux.expiresIn || 480) * 750)));
-            muxRefreshTimer = setInterval(() => {
-              if (isEffectActive) {
-                swapNativeMuxSource().catch(() => {});
-              }
-            }, nativeRenewMs);
-          }
-        } else if (activePlayableSource.includes('/api/github-hls/') || activePlayableSource.includes('/api/video/')) {
-          const signedRes = await fetchSignedVideoUrl(activePlayableSource);
-          if (!isEffectActive) return;
-          videoEl.src = signedRes.url || activePlayableSource;
         } else {
-          videoEl.src = activePlayableSource;
+          // Native HLS playback (e.g. Safari on iOS / iPadOS / macOS) with sliding Mux token renewal
+          if (isMuxVideo) {
+            const resolvedMux = await refreshMuxToken(true);
+            if (!isEffectActive) return;
+            if (resolvedMux.error || !resolvedMux.source) {
+              setLoading(false);
+              setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
+              return;
+            }
+            videoEl.src = resolvedMux.source;
+            if (!resolvedMux.publicPlayback && resolvedMux.token) {
+              const nativeRenewMs = Math.max(120000, Math.min(360000, Math.floor((resolvedMux.expiresIn || 480) * 750)));
+              muxRefreshTimer = setInterval(() => {
+                if (isEffectActive) {
+                  swapNativeMuxSource().catch(() => {});
+                }
+              }, nativeRenewMs);
+            }
+          } else if (activePlayableSource.includes('/api/github-hls/') || activePlayableSource.includes('/api/video/')) {
+            const signedRes = await fetchSignedVideoUrl(activePlayableSource);
+            if (!isEffectActive) return;
+            videoEl.src = signedRes.url || activePlayableSource;
+          } else {
+            videoEl.src = activePlayableSource;
+          }
+          videoEl.preload = 'auto';
+          videoEl.load();
         }
-        videoEl.preload = 'auto';
-        videoEl.load();
       })();
     } else {
       // Direct MP4 / WebM / Streamtape Encrypted Stream / Local VCDN Stream / Degoo Stream / AVCaption Direct Stream
@@ -3803,7 +3871,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           {doubleTapFeedback.side === 'left' ? (
             <RotateCcw className="w-8 h-8 text-amber-400 animate-spin" />
           ) : (
-            <RotateCw className="w-8 h-8 text-indigo-400 animate-spin" />
+            <RotateCw className="w-8 h-8 text-[#E31B23] animate-spin" />
           )}
           <span className="text-xs font-black mt-1 font-mono">{doubleTapFeedback.text}</span>
         </div>
@@ -3813,7 +3881,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       {/* Loading state indicator */}
       {loading && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/80 backdrop-blur-xs text-slate-200 p-6 pointer-events-none">
-          <Loader2 className="w-10 h-10 text-indigo-500 animate-spin mb-3" />
+          <Loader2 className="w-10 h-10 text-[#E31B23] animate-spin mb-3" />
           <p className="text-sm font-semibold text-slate-300 animate-pulse text-center max-w-md">
             يتم الآن تجهيز مشغل الفيديو بأعلى جودة وحماية...
           </p>
@@ -3823,7 +3891,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       {/* VCDN Processing State Presentation */}
       {isVcdn && vcdnStatus === 'processing' && !vcdnStreamUrl && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/95 text-slate-200 p-6 text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+          <div className="w-14 h-14 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E31B23]">
             <Loader2 className="w-7 h-7 animate-spin" />
           </div>
           <h4 className="text-sm font-bold text-white">الفيديو قيد التجهيز والبث (Processing) ⏳</h4>
@@ -3878,7 +3946,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     window.location.hash = '#subscription';
                   }
                 }}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-[#E31B23] hover:from-amber-600 hover:to-[#B5121B] text-white text-xs sm:text-sm font-bold shadow-lg shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>تفعيل الاشتراك الآن</span>
@@ -3891,7 +3959,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       {/* Error state presentation */}
       {error && !loading && !authBlockedMessage && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/95 text-slate-200 p-6 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-3">
+          <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E31B23] mb-3">
             <AlertCircle className="w-6 h-6" />
           </div>
           <h4 className="text-sm font-bold text-white mb-1">تعذر تشغيل الفيديو</h4>
@@ -3899,7 +3967,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={retryPlayback}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/20"
+              className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-md shadow-[#E31B23]/20"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>إعادة المحاولة</span>
@@ -3940,7 +4008,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           }}
           className="absolute inset-0 z-[999998] bg-black flex flex-col items-center justify-center p-6 text-center select-none"
         >
-          <div className="w-16 h-16 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400 mb-4 shadow-[0_0_30px_rgba(244,63,94,0.25)]">
+          <div className="w-16 h-16 rounded-full bg-[#E31B23]/15 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23] mb-4 shadow-[0_0_30px_rgba(244,63,94,0.25)]">
             <WifiOff className="w-8 h-8 animate-pulse" />
           </div>
           <p className="text-white text-base sm:text-xl font-black tracking-wide max-w-lg leading-relaxed mb-5">
@@ -3952,7 +4020,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               e.stopPropagation();
               clearNetworkBlackoutAndResume();
             }}
-            className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/30"
+            className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] active:scale-95 text-white text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer shadow-lg shadow-[#E31B23]/30"
           >
             <RefreshCw className="w-4 h-4" />
             <span>إعادة المحاولة واستئناف الفيديو</span>
@@ -3962,7 +4030,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
       {/* Subtle Staff Mode Indicator (Teacher / Admin gets clean preview without student watermark) */}
       {isStaffViewer && playerMode !== 'agora' && isControlsVisible && (
-        <div className="absolute top-3 right-3 z-30 pointer-events-none px-3 py-1 rounded-full bg-slate-950/75 border border-indigo-400/30 text-[11px] font-black text-indigo-200 flex items-center gap-1.5 backdrop-blur-md">
+        <div className="absolute top-3 right-3 z-30 pointer-events-none px-3 py-1 rounded-full bg-slate-950/75 border border-[#E31B23]/30 text-[11px] font-black text-[#FFFFFF] flex items-center gap-1.5 backdrop-blur-md">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
           <span>وضع المعلمة / الإدارة (معاينة كاملة)</span>
         </div>
@@ -4012,7 +4080,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             <div className="relative z-20 flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
               {agoraStatus === 'connecting' ? (
                 <>
-                  <Loader2 className="w-10 h-10 text-rose-500 animate-spin" />
+                  <Loader2 className="w-10 h-10 text-[#E31B23] animate-spin" />
                   <p className="text-sm font-black text-white">جاري تجهيز غرفة البث المباشر عبر Agora...</p>
                 </>
               ) : agoraError ? (
@@ -4055,7 +4123,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                             href={window.location.href}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-rose-600/30"
+                            className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-[#E31B23]/30"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             <span>فتح البث في نافذة مستقلة</span>
@@ -4064,7 +4132,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                         <button
                           type="button"
                           onClick={toggleAgoraHostScreenShare}
-                          className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                          className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
                         >
                           <MonitorUp className="w-3.5 h-3.5" />
                           <span>مشاركة الشاشة</span>
@@ -4081,7 +4149,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="w-14 h-14 rounded-full bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+                      <div className="w-14 h-14 rounded-full bg-[#E31B23]/20 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23]">
                         <Mic className="w-7 h-7 animate-pulse" />
                       </div>
                       <p className="text-sm font-black text-white">البث الصوتي المباشر نشط الآن — يمكنك فتح الكاميرا أو مشاركة الشاشة من الأسفل</p>
@@ -4089,7 +4157,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                   )
                 ) : (
                   <>
-                    <div className="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+                    <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/40 flex items-center justify-center text-[#E31B23]">
                       <Radio className="w-8 h-8" />
                     </div>
                     <p className="text-xs text-slate-300 max-w-md">
@@ -4099,7 +4167,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                       <button
                         type="button"
                         onClick={() => joinAgoraChannel({ asHost: true, audioOnly: false })}
-                        className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-lg shadow-rose-600/30"
+                        className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-lg shadow-[#E31B23]/30"
                       >
                         <VideoIcon className="w-4 h-4" />
                         <span>بدء البث (كاميرا + مايك)</span>
@@ -4107,7 +4175,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                       <button
                         type="button"
                         onClick={() => joinAgoraChannel({ asHost: true, screenOnly: true })}
-                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer"
+                        className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 cursor-pointer"
                       >
                         <MonitorUp className="w-4 h-4" />
                         <span>بث بمشاركة الشاشة</span>
@@ -4116,8 +4184,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                   </>
                 )
               ) : isWaitingForScheduledLive ? (
-                <div className="max-w-md w-full bg-slate-900/95 border border-indigo-500/40 rounded-2xl p-5 space-y-3.5 shadow-2xl">
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
+                <div className="max-w-md w-full bg-slate-900/95 border border-[#E31B23]/40 rounded-2xl p-5 space-y-3.5 shadow-2xl">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E4E4E7]">
                     <Calendar className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
@@ -4152,7 +4220,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                         });
                       }
                     }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Bell className="w-4 h-4" />
                     <span>تفعيل تنبيه الهاتف عند البدء</span>
@@ -4160,7 +4228,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="w-14 h-14 rounded-full bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
+                  <div className="w-14 h-14 rounded-full bg-[#E31B23]/20 border border-[#E31B23]/30 flex items-center justify-center text-[#E4E4E7]">
                     <Radio className="w-7 h-7 animate-pulse" />
                   </div>
                   <h4 className="text-sm sm:text-base font-black text-white">
@@ -4187,7 +4255,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                   type="button"
                   onClick={toggleAgoraHostMic}
                   className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    agoraMicEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-rose-600 text-white'
+                    agoraMicEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-[#E31B23] text-white'
                   }`}
                 >
                   {agoraMicEnabled ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4" />}
@@ -4200,14 +4268,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                     agoraCamEnabled ? 'bg-slate-800 text-white border border-white/15' : 'bg-amber-600 text-white'
                   }`}
                 >
-                  {agoraCamEnabled ? <VideoIcon className="w-4 h-4 text-indigo-400" /> : <VideoOff className="w-4 h-4" />}
+                  {agoraCamEnabled ? <VideoIcon className="w-4 h-4 text-[#E31B23]" /> : <VideoOff className="w-4 h-4" />}
                   <span>{agoraCamEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={toggleAgoraHostScreenShare}
                   className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    agoraScreenSharing ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-white border border-white/15'
+                    agoraScreenSharing ? 'bg-[#E31B23] text-white' : 'bg-slate-800 text-white border border-white/15'
                   }`}
                 >
                   <MonitorUp className="w-4 h-4" />
@@ -4216,7 +4284,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => leaveAgoraLive()}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
                 >
                   <PhoneOff className="w-4 h-4" />
                   <span>إنهاء البث</span>
@@ -4387,7 +4455,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             <div className="relative flex items-center w-full h-4 group/scrub" dir="ltr">
               <div className="w-full h-1 group-hover/scrub:h-1.5 bg-white/35 rounded-full overflow-hidden relative transition-all pointer-events-none">
                 <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-75"
+                  className="h-full bg-[#151515] rounded-full transition-all duration-75"
                   style={{ width: `${Math.min(100, Math.max(0, ((currentTime || 0) / (duration || 100)) * 100))}%` }}
                 />
               </div>
@@ -4458,7 +4526,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                           }}
                           className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all ${
                             showQualityMenu && !showSpeedMenu
-                              ? 'bg-red-600 text-white shadow-xs'
+                              ? 'bg-[#E31B23] text-white shadow-xs'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -4474,7 +4542,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                           }}
                           className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all ${
                             showSpeedMenu
-                              ? 'bg-red-600 text-white shadow-xs'
+                              ? 'bg-[#E31B23] text-white shadow-xs'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -4507,7 +4575,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                                   </span>
                                 )}
                               </div>
-                              {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
+                              {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-[#E31B23] shrink-0" />}
                             </button>
                           ))}
                         </div>
@@ -4528,7 +4596,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                               }`}
                             >
                               <span className="font-mono">{s === 1 ? '1x (عادي)' : `${s}x`}</span>
-                              {playbackSpeed === s && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
+                              {playbackSpeed === s && <Check className="w-3.5 h-3.5 text-[#E31B23] shrink-0" />}
                             </button>
                           ))}
                         </div>
@@ -4603,7 +4671,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                   setUseMirror(nextMirror);
                   setEmbedUrl(resolveEmbedUrl(nextMirror));
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-950/90 hover:bg-indigo-700 text-indigo-200 hover:text-white border border-indigo-500/30 shadow-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 text-[11px] font-bold"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0D0D0F]/90 hover:bg-[#B5121B] text-[#FFFFFF] hover:text-white border border-[#E31B23]/30 shadow-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 text-[11px] font-bold"
                 title="التبديل إلى سيرفر بديل لـ DoodStream"
               >
                 <span>تبديل السيرفر 🔄</span>
@@ -4615,7 +4683,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                 e.stopPropagation();
                 toggleFullscreenLandscape();
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-indigo-600 text-white border border-white/20 shadow-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 text-[11px] font-bold"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-[#B5121B] text-white border border-white/20 shadow-xl backdrop-blur-md transition-all cursor-pointer active:scale-95 text-[11px] font-bold"
               title={isMobileLandscapeMode ? 'الخروج من الشاشة الكاملة' : 'تكبير ملء الشاشة (مع حفظ العلامة المائية)'}
             >
             {isMobileLandscapeMode ? (
@@ -4625,7 +4693,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               </>
             ) : (
               <>
-                <Maximize className="w-4 h-4 text-indigo-300" />
+                <Maximize className="w-4 h-4 text-[#E4E4E7]" />
                 <span>ملء الشاشة</span>
               </>
             )}
@@ -4778,7 +4846,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             <div className="relative flex items-center w-full h-4 group/scrub" dir="ltr">
               <div className="w-full h-1 group-hover/scrub:h-1.5 bg-white/35 rounded-full overflow-hidden relative transition-all pointer-events-none">
                 <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-75"
+                  className="h-full bg-[#151515] rounded-full transition-all duration-75"
                   style={{ width: `${Math.min(100, Math.max(0, ((currentTime || 0) / (duration || 100)) * 100))}%` }}
                 />
               </div>
@@ -4853,7 +4921,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                           }}
                           className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all ${
                             showQualityMenu && !showSpeedMenu
-                              ? 'bg-red-600 text-white shadow-xs'
+                              ? 'bg-[#E31B23] text-white shadow-xs'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -4869,7 +4937,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                           }}
                           className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all ${
                             showSpeedMenu
-                              ? 'bg-red-600 text-white shadow-xs'
+                              ? 'bg-[#E31B23] text-white shadow-xs'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -4908,7 +4976,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
+                                {selectedQualityId === opt.id && <Check className="w-3.5 h-3.5 text-[#E31B23] shrink-0" />}
                               </button>
                             ))
                           )}
@@ -4930,7 +4998,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
                               }`}
                             >
                               <span className="font-mono">{s === 1 ? '1x (عادي)' : `${s}x`}</span>
-                              {playbackSpeed === s && <Check className="w-3.5 h-3.5 text-red-500 shrink-0" />}
+                              {playbackSpeed === s && <Check className="w-3.5 h-3.5 text-[#E31B23] shrink-0" />}
                             </button>
                           ))}
                         </div>

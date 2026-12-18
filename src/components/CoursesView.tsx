@@ -18,6 +18,7 @@ import {
   saveStudentEnrolledCourse,
 } from '../data/initialData';
 import { toCleanUrlId } from '../utils/urlRouter';
+import { CoursePostcardFrame } from './CoursePostcardFrame';
 
 interface CoursesViewProps {
   courses: Course[];
@@ -67,10 +68,10 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     <div className="space-y-8 pb-16 animate-fadeIn">
       {/* Student Grade Specific Banner */}
       {isApprovedStudent && (
-        <div className="space-y-3 rounded-[32px] border border-emerald-500/30 bg-[#0B0B0F] bg-gradient-to-l from-[#12201B] via-[#101014] to-[#0D111A] p-6 text-white shadow-lg sm:p-8">
+        <div className="space-y-3 rounded-[32px] border border-[#16A34A]/35 bg-[#0D0D0F] p-6 text-white shadow-lg sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-extrabold text-neutral-950">
+              <span className="rounded-lg bg-[#16A34A] px-3 py-1 text-xs font-extrabold text-white">
                 حساب معتمد ومفعل
               </span>
               <span className="font-mono-num text-xs text-emerald-200">
@@ -100,16 +101,22 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
       {/* Courses Cards Grid */}
       {filteredCourses.length > 0 ? (
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-7 pt-5 px-2 sm:px-3 md:grid-cols-2 lg:grid-cols-3">
           {filteredCourses.map((course) => {
-            const lessonsCount = course.lessons?.length || 0;
+            const lessonsCount = course.lessons?.length || course.lessonsCount || 0;
             const videosCount =
-              course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) || 0;
+              course.lessons?.reduce((sum, l) => sum + (l.videos?.length || 0), 0) ||
+              course.videosCount ||
+              0;
             const pdfsCount =
-              course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) || 0;
+              course.lessons?.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0) ||
+              course.pdfsCount ||
+              0;
             const examsCount =
               (course.exams?.length || 0) +
-              (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0);
+                (course.lessons?.reduce((sum, l) => sum + (l.exams?.length || 0), 0) || 0) ||
+              course.examsCount ||
+              0;
             const isEnrolled = Boolean(currentUser?.enrolledCourseIds?.includes(course.id));
             const hasDiscount = Boolean(
               course.originalPrice && Number(course.originalPrice) > Number(course.price)
@@ -128,20 +135,17 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
             const courseEnrollUrl = `/course/${cleanId}?tab=enroll`;
 
             return (
-              <div
-                key={course.id}
-                className="group flex h-full flex-col justify-between overflow-hidden rounded-[28px] border border-neutral-200 bg-white transition-all duration-300 hover:border-[#E31B23]/70 hover:shadow-xl dark:border-neutral-800 dark:bg-[#16161A] hover:-translate-y-1"
-              >
-                <div>
+              <CoursePostcardFrame key={course.id} className="h-full">
+                <div className="relative z-10 p-1">
                   {/* Cover Aspect Container */}
                   <a
                     href={courseStandaloneUrl}
-                    className="block relative aspect-[16/9] w-full overflow-hidden bg-neutral-900 cursor-pointer"
+                    className="block relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md cursor-pointer group/cover"
                   >
                     <img
                       src={course.coverImage || courseCoverFallback}
                       alt={`كورس ${course.title} - ${course.schoolYear}`}
-                      className="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
+                      className="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover/cover:scale-105"
                       referrerPolicy="no-referrer"
                       loading="lazy"
                       decoding="async"
@@ -152,105 +156,107 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         }
                       }}
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
                     {/* Center Hover Play Button */}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
-                      <div className="h-12 w-12 rounded-full bg-[#E31B23]/90 text-white flex items-center justify-center shadow-lg shadow-[#E31B23]/40 transform scale-75 group-hover:scale-100 transition-transform duration-300">
-                        <Play className="h-5 w-5 fill-white pr-0.5" />
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition-opacity duration-300 pointer-events-none">
+                      <div className="h-12 w-12 rounded-full bg-[#E31B23]/95 border border-[#FFFFFF]/40 text-[#FFFFFF] flex items-center justify-center shadow-lg transform scale-75 group-hover/cover:scale-100 transition-transform duration-300">
+                        <Play className="h-5 w-5 fill-current pr-0.5" />
                       </div>
                     </div>
                   </a>
 
                   {/* Course Body Information */}
-                  <div className="p-5 sm:p-6 space-y-3.5">
-
+                  <div className="pt-4 px-1.5 space-y-3.5">
                     {/* Title */}
                     <a
                       href={courseStandaloneUrl}
-                      className="block font-display line-clamp-2 text-base sm:text-lg font-black leading-snug text-[#151515] transition-colors hover:text-[#E31B23] dark:text-white"
+                      className="block font-display line-clamp-2 text-base sm:text-lg font-black leading-snug text-[#FFFFFF] transition-colors hover:text-[#FFE4E4]"
                     >
+                      <span className="ml-1.5 text-[#FFFFFF]/85 font-black">»</span>
                       {course.title}
                     </a>
 
                     {/* Academic Composition Badges Strip */}
                     <div className="grid grid-cols-3 gap-2 pt-1">
-                      <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
-                        <Video className="h-3.5 w-3.5 text-[#E31B23] shrink-0" />
+                      <div className="flex items-center gap-1.5 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2.5 py-2 text-[11px] font-bold text-[#FFFFFF]">
+                        <Video className="h-3.5 w-3.5 text-[#FFFFFF] shrink-0" />
                         <span className="truncate">{videosCount > 0 ? `${videosCount} فيديو` : `${lessonsCount} درس`}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
-                        <FileText className="h-3.5 w-3.5 text-[#1769D2] shrink-0" />
+                      <div className="flex items-center gap-1.5 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2.5 py-2 text-[11px] font-bold text-[#FFFFFF]">
+                        <FileText className="h-3.5 w-3.5 text-[#FFFFFF] shrink-0" />
                         <span className="truncate">{pdfsCount > 0 ? `${pdfsCount} مذكرة` : 'مذكرة PDF'}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-2 text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
-                        <ClipboardCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                      <div className="flex items-center gap-1.5 rounded-xl bg-[#151515]/25 border border-[#FFFFFF]/20 px-2.5 py-2 text-[11px] font-bold text-[#FFFFFF]">
+                        <ClipboardCheck className="h-3.5 w-3.5 text-[#FFFFFF] shrink-0" />
                         <span className="truncate">{examsCount > 0 ? `${examsCount} كويز` : 'امتحان شامل'}</span>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Footer Call to Action (CTA) */}
-                <div className="border-t border-neutral-100 dark:border-neutral-800 px-5 py-4">
-                  {isEnrolled ? (
-                    <a
-                      href={courseStandaloneUrl}
-                      className="flex items-center justify-between text-xs font-black text-emerald-600 dark:text-emerald-400 hover:opacity-85 transition-opacity"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <Check className="h-4 w-4" />
-                        <span>متابعة الحصص الآن</span>
-                      </span>
-                      <ArrowLeft className="h-4 w-4 transform group-hover:-translate-x-1 transition-transform" />
-                    </a>
-                  ) : course.price === 0 ? (
-                    <div className="grid grid-cols-2 gap-2">
+                {/* Dashed Divider + Footer Call to Action (CTA) */}
+                <div className="relative z-10 mt-4 px-2.5 pb-1.5">
+                  <div className="border-t border-dashed border-[#FFFFFF]/55 pt-3.5">
+                    {isEnrolled ? (
                       <a
                         href={courseStandaloneUrl}
-                        className="flex items-center justify-center rounded-xl border border-neutral-300 dark:border-neutral-700 py-2.5 text-xs font-black text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                        className="flex items-center justify-between rounded-xl bg-[#FFFFFF] px-4 py-2.5 text-xs font-black text-[#15803D] hover:bg-[#F3F4F6] shadow-sm transition-colors"
                       >
-                        الدخول للكورس
-                      </a>
-                      <a
-                        href={courseEnrollUrl}
-                        className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-black transition-colors shadow-sm"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>دخول مجاني !</span>
-                      </a>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        {hasDiscount && (
-                          <span className="font-mono-num text-xs text-neutral-400 line-through">
-                            {course.originalPrice} ج.م
-                          </span>
-                        )}
-                        <span className="font-mono-num font-black text-sm text-[#E31B23]">
-                          {course.price} {course.priceCurrency || 'ج.م'}
+                        <span className="flex items-center gap-1.5">
+                          <Check className="h-4 w-4" />
+                          <span>متابعة الحصص الآن</span>
                         </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
+                        <ArrowLeft className="h-4 w-4 transform group-hover:-translate-x-1 transition-transform" />
+                      </a>
+                    ) : course.price === 0 ? (
+                      <div className="grid grid-cols-2 gap-2">
                         <a
                           href={courseStandaloneUrl}
-                          className="inline-flex items-center rounded-xl border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-xs font-black text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                          className="flex items-center justify-center rounded-xl bg-[#FFFFFF] py-2.5 text-xs font-black text-[#151515] hover:bg-[#F3F4F6] shadow-xs transition-colors"
                         >
-                          الدخول
+                          الدخول للكورس
                         </a>
                         <a
                           href={courseEnrollUrl}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white px-4 py-2 text-xs font-black transition-colors shadow-sm"
+                          className="flex items-center justify-center gap-1.5 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] transition-all shadow-md"
                         >
-                          <span>الاشتراك الآن</span>
-                          <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
+                          <Sparkles className="h-3.5 w-3.5 text-[#4ADE80]" />
+                          <span>دخول مجاني !</span>
                         </a>
                       </div>
-                    </div>
-                  )}
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {hasDiscount && (
+                            <span className="font-mono-num text-xs text-[#FFFFFF]/70 line-through">
+                              {course.originalPrice} ج.م
+                            </span>
+                          )}
+                          <span className="font-mono-num font-black text-sm text-[#FFFFFF]">
+                            {course.price} {course.priceCurrency || 'ج.م'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={courseStandaloneUrl}
+                            className="inline-flex items-center rounded-xl bg-[#FFFFFF] px-3 py-2 text-xs font-black text-[#151515] hover:bg-[#F3F4F6] shadow-xs transition-colors"
+                          >
+                            الدخول
+                          </a>
+                          <a
+                            href={courseEnrollUrl}
+                            className="inline-flex items-center gap-1.5 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] px-4 py-2 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] transition-all shadow-md"
+                          >
+                            <span>الاشتراك الآن</span>
+                            <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </CoursePostcardFrame>
             );
           })}
         </div>

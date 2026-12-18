@@ -29,8 +29,8 @@ const BaseChart: React.FC<{ data?: any[]; children?: React.ReactNode; [key: stri
                 style={{ height: `${pct}%` }}
                 className={`w-full max-w-[36px] rounded-t-xl transition-all ${
                   passed
-                    ? 'bg-gradient-to-t from-indigo-600 to-emerald-500'
-                    : 'bg-gradient-to-t from-rose-600 to-amber-500'
+                    ? 'bg-[#16A34A]'
+                    : 'bg-[#E31B23]'
                 }`}
               />
             </div>
@@ -70,14 +70,14 @@ export const Pie: React.FC<{ data?: any[]; children?: React.ReactNode; [k: strin
           <div key={idx} className="space-y-1">
             <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-slate-700 dark:text-slate-200">{item?.name}</span>
-              <span className="font-mono font-black" style={{ color: item?.color || '#6366f1' }}>
+              <span className="font-mono font-black" style={{ color: item?.color || '#E31B23' }}>
                 {item?.value} ({pct}%)
               </span>
             </div>
-            <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div className="w-full h-2.5 rounded-full bg-[#F3F4F6] dark:bg-[#27272A] overflow-hidden">
               <div
                 className="h-full rounded-full transition-all"
-                style={{ width: `${pct}%`, backgroundColor: item?.color || '#6366f1' }}
+                style={{ width: `${pct}%`, backgroundColor: item?.color || '#E31B23' }}
               />
             </div>
           </div>

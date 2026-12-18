@@ -374,6 +374,11 @@ export interface Course {
   requireSequentialLessons?: boolean;
   createdAt: string;
   updatedAt?: string | number;
+  _isCatalogSummary?: boolean;
+  lessonsCount?: number;
+  videosCount?: number;
+  pdfsCount?: number;
+  examsCount?: number;
 }
 
 export interface CompetitionParticipant {

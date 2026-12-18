@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Course, User, AppView } from '../types';
 import { toCleanUrlId } from '../utils/urlRouter';
+import { CoursePostcardFrame } from './CoursePostcardFrame';
 
 interface MyCoursesViewProps {
   currentUser: User | null;
@@ -35,7 +36,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
   if (!currentUser) {
     return (
       <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 max-w-md mx-auto my-8">
-        <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center mx-auto font-black">
+        <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] flex items-center justify-center mx-auto font-black">
           <BookOpen className="w-8 h-8" />
         </div>
         <h2 className="text-xl font-black text-slate-900 dark:text-white">يرجى تسجيل الدخول أولاً</h2>
@@ -44,7 +45,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
         </p>
         <button
           onClick={() => onOpenAuth('login')}
-          className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer"
+          className="px-6 py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer"
         >
           <span>تسجيل دخول الطالب الآن</span>
           <ChevronLeft className="w-4 h-4" />
@@ -91,14 +92,14 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
   return (
     <div className="space-y-6 animate-fadeIn pb-12" dir="rtl">
       {/* Header Banner */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 text-white shadow-xl relative overflow-hidden border border-indigo-900/50">
+      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-[#151515] to-slate-900 text-white shadow-xl relative overflow-hidden border border-[#B5121B]/50">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <span className="px-3 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs">
                 خطة المتابعة والمقررات 2027
               </span>
-              <span className="text-xs text-indigo-300 font-medium">
+              <span className="text-xs text-[#E4E4E7] font-medium">
                 الطالب: {currentUser.name}
               </span>
             </div>
@@ -144,7 +145,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500 text-white flex items-center justify-center font-black">
+            <div className="w-10 h-10 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black">
               <GraduationCap className="w-5 h-5" />
             </div>
             <div>
@@ -162,7 +163,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
             onClick={() => setActiveTab('enrolled')}
             className={`px-4 py-2.5 rounded-2xl font-black text-xs transition-all flex items-center gap-2 cursor-pointer ${
               activeTab === 'enrolled'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200 dark:shadow-none'
+                ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20 dark:shadow-none'
                 : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
             }`}
           >
@@ -201,7 +202,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
           <div className="pt-2 flex items-center justify-center gap-3">
             <button
               onClick={() => onNavigate('courses')}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 shadow-xs cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 shadow-xs cursor-pointer"
             >
               <span>تصفح دليل الكورسات والاشتراك</span>
               <ChevronLeft className="w-4 h-4" />
@@ -209,7 +210,7 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 pt-5 px-2 sm:px-3">
           {displayedCourses.map((course) => {
             const isDirectlyEnrolled = enrolledCourseIds.includes(course.id);
             const isFree = course.price === 0;
@@ -230,13 +231,10 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
             const progress = examsCount > 0 ? Math.round((passedExamsCount / examsCount) * 100) : 0;
 
             return (
-              <div
-                key={course.id}
-                className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-xl transition-all flex flex-col justify-between group"
-              >
-                <div>
+              <CoursePostcardFrame key={course.id}>
+                <div className="relative z-10 p-1">
                   {/* Thumbnail / Header */}
-                  <div className="relative h-44 bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div className="relative h-44 rounded-xl border border-[#FFFFFF]/35 bg-[#151515] overflow-hidden shadow-md">
                     {course.coverImage ? (
                       <img
                         src={course.coverImage}
@@ -245,15 +243,15 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-900 text-white font-black text-lg p-4 text-center">
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#151515] to-[#0D0D0F] text-[#FFFFFF] font-black text-lg p-4 text-center">
                         {course.title}
                       </div>
                     )}
 
-                    {/* Enrolled Badge */}
+                    {/* Enrolled Badge (Top-Right, clear of top-left stamp) */}
                     <div className="absolute top-3 right-3 flex items-center gap-1.5">
                       {isDirectlyEnrolled ? (
-                        <span className="bg-emerald-600 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
+                        <span className="bg-[#16A34A] text-[#FFFFFF] text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>مشترك ومفعّل ✅</span>
                         </span>
@@ -263,44 +261,45 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
                           <span>كورس مجاني 🎁</span>
                         </span>
                       ) : (
-                        <span className="bg-slate-900/80 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
+                        <span className="bg-[#151515]/85 text-[#FFFFFF] text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
                           <Lock className="w-3 h-3 text-amber-400" />
                           <span>يتطلب كود تفعيل</span>
                         </span>
                       )}
                     </div>
 
-                    <div className="absolute top-3 left-3 bg-slate-900/80 backdrop-blur-xs text-amber-300 text-[10px] font-black px-2.5 py-1 rounded-full border border-amber-500/30">
+                    <div className="absolute bottom-3 left-3 bg-[#151515]/85 backdrop-blur-xs text-[#FFFFFF] text-[10px] font-black px-2.5 py-1 rounded-full border border-[#FFFFFF]/25">
                       {course.subject || 'مادة دراسية'}
                     </div>
 
                     <div className="absolute bottom-3 right-3">
-                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-black/60 text-white backdrop-blur-xs">
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-black/65 text-[#FFFFFF] backdrop-blur-xs">
                         {course.schoolYear}
                       </span>
                     </div>
                   </div>
 
                   {/* Body Details */}
-                  <div className="p-5 space-y-3">
-                    <h3 className="font-black text-base text-slate-900 dark:text-white leading-snug">
+                  <div className="pt-4 px-1.5 space-y-3">
+                    <h3 className="font-black text-base text-[#FFFFFF] leading-snug">
+                      <span className="ml-1.5 text-[#FFFFFF]/85 font-black">»</span>
                       {course.title}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-[#FFFFFF]/85 line-clamp-2 leading-relaxed">
                       {course.description || 'كورس شامل يحتوي على محاضرات تفاعلية وامتحانات متتالية.'}
                     </p>
 
                     {/* Progress Bar */}
                     <div className="space-y-1.5 pt-2">
                       <div className="flex items-center justify-between text-[11px] font-bold">
-                        <span className="text-slate-500 dark:text-slate-400">إنجاز الامتحانات</span>
-                        <span className="text-indigo-600 dark:text-indigo-400">
+                        <span className="text-[#FFFFFF]/85">إنجاز الامتحانات</span>
+                        <span className="text-[#FFFFFF] font-black">
                           {passedExamsCount} من {examsCount} امتحان مجتاز ({progress}%)
                         </span>
                       </div>
-                      <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="w-full h-2 rounded-full bg-[#151515]/30 overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 rounded-full transition-all duration-500"
+                          className="h-full bg-[#FFFFFF] rounded-full transition-all duration-500"
                           style={{ width: `${Math.max(progress > 0 ? 5 : 0, progress)}%` }}
                         />
                       </div>
@@ -308,27 +307,29 @@ export const MyCoursesView: React.FC<MyCoursesViewProps> = ({
                   </div>
                 </div>
 
-                {/* Footer Action */}
-                <div className="p-5 pt-0">
-                  <a
-                    href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}${!isDirectlyEnrolled && !isFree ? '?tab=enroll' : ''}`}
-                    className={`w-full py-3 px-4 rounded-2xl font-black text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer ${
-                      isDirectlyEnrolled || isFree
-                        ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/20'
-                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
-                    }`}
-                  >
-                    <PlayCircle className="w-4 h-4" />
-                    <span>
-                      {isDirectlyEnrolled
-                        ? 'متابعة الكورس والامتحانات'
-                        : isFree
-                        ? 'دخول وتثبيت الكورس المجاني'
-                        : 'تفعيل الاشتراك بالكود'}
-                    </span>
-                  </a>
+                {/* Dashed Divider + Footer Action */}
+                <div className="relative z-10 mt-4 px-2.5 pb-1.5">
+                  <div className="border-t border-dashed border-[#FFFFFF]/55 pt-3.5">
+                    <a
+                      href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}${!isDirectlyEnrolled && !isFree ? '?tab=enroll' : ''}`}
+                      className={`w-full py-3 px-4 font-black text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer -rotate-1 hover:rotate-0 [clip-path:polygon(3%_0%,100%_0%,97%_100%,0%_100%)] ${
+                        isDirectlyEnrolled || isFree
+                          ? 'bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF]'
+                          : 'bg-[#FFFFFF] hover:bg-[#F3F4F6] text-[#151515]'
+                      }`}
+                    >
+                      <PlayCircle className="w-4 h-4" />
+                      <span>
+                        {isDirectlyEnrolled
+                          ? 'متابعة الكورس والامتحانات'
+                          : isFree
+                          ? 'دخول وتثبيت الكورس المجاني'
+                          : 'تفعيل الاشتراك بالكود'}
+                      </span>
+                    </a>
+                  </div>
                 </div>
-              </div>
+              </CoursePostcardFrame>
             );
           })}
         </div>

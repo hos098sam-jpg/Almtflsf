@@ -37,7 +37,12 @@ import {
 import { clearServerJwtOnly, getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
-import { supabaseLoginWithIdentifier, supabaseSignupStudent } from '../lib/supabaseSync';
+import {
+  supabaseLoginWithIdentifier,
+  supabaseSignupStudent,
+  createAbortTimeout,
+  DEFAULT_READ_TIMEOUT_MS,
+} from '../lib/supabaseSync';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -210,111 +215,181 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }
 
-      // 2. Express backend authoritative verification (returns verified HMAC token + UUID current_session_token + user profile)
+      // 2. Run Express/Pages backend login (4s timeout) and Supabase Auth (deferred profile hydration) concurrently
       let serverErrMsg: string | null = null;
-      try {
-        const loginController = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const loginTimer = loginController ? setTimeout(() => loginController.abort(), 5000) : null;
-        const sRes = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            identifier: cleanInput,
-            password: cleanPass,
-            deviceId: deviceInfo.deviceId,
-            deviceName: deviceInfo.deviceName,
-            deviceFingerprint: deviceInfo.fingerprintHash,
-          }),
-          ...(loginController ? { signal: loginController.signal } : {}),
-        }).finally(() => {
-          if (loginTimer) clearTimeout(loginTimer);
-        });
-        const sContentType = sRes.headers.get("content-type") || "";
-        if (sContentType.includes("application/json")) {
-          if (sRes.ok) {
-            const sData = await sRes.json();
-            if (sData.user) {
-              if (sData.token) {
-                saveServerAuthToken(sData.token);
-              }
-              const sid =
-                sData.current_session_token ||
-                sData.sessionId ||
-                (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                  ? crypto.randomUUID()
-                  : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
-              saveSessionToken(sid);
-              const sbCandidateEmail = sData.user.email || targetEmail;
-              if (isSupabaseConfigured()) {
-                void (async () => {
-                  try {
-                    const sbSync = await supabaseLoginWithIdentifier(sbCandidateEmail || cleanInput, cleanPass);
-                    if (sbSync?.error || !sbSync?.user) {
-                      const client = getSupabaseClient();
-                      const { data } = (await client?.auth.getSession()) || {};
-                      if (data?.session) {
-                        await client?.auth.signOut().catch(() => {});
-                      }
-                    }
-                  } catch {}
-                })();
-              }
-              const authedUser: User = {
-                ...sData.user,
-                current_session_token: sid,
-                activeSessionId: sid,
-                ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-                _deviceInfo: deviceInfo,
-                _serverSessionRegistered: true,
-                _freshServerSession: true,
-              } as any;
-              saveCurrentUser(authedUser);
-              await onAuthSuccess(authedUser);
-              onClose();
-              return;
-            }
-          } else if (sRes.status === 403) {
-            const sErr = await sRes.json().catch(() => ({}));
-            setError(sErr.error || "غير مصرح بتسجيل الدخول من هذا الجهاز.");
-            setIsSubmitting(false);
-            return;
-          } else if (sRes.status === 401 || sRes.status === 404) {
-            const sErr = await sRes.json().catch(() => ({}));
-            serverErrMsg = sErr.error || "بيانات الدخول غير صحيحة.";
-            if (!isSupabaseConfigured()) {
-              setError(serverErrMsg);
-              setIsSubmitting(false);
-              return;
-            }
-          }
-        }
-      } catch {}
+      const sbEnabled = isSupabaseConfigured();
 
-      // 2b. Supabase Authentication (works across static deployments & cloud-only accounts)
-      if (isSupabaseConfigured()) {
+      const serverLoginPromise = (async () => {
+        const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
         try {
-          const sbRes = await supabaseLoginWithIdentifier(cleanInput, cleanPass);
-          if (sbRes.user) {
-            const sid =
-              typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                ? crypto.randomUUID()
-                : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-            clearServerJwtOnly();
-            saveSessionToken(sid);
-            const authedUser: User = {
-              ...sbRes.user,
-              current_session_token: sid,
-              activeSessionId: sid,
-              ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-              _deviceInfo: deviceInfo,
-              _freshServerSession: true,
-            } as any;
-            saveCurrentUser(authedUser);
-            await onAuthSuccess(authedUser);
-            onClose();
-            return;
-          }
-        } catch {}
+          const sRes = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              identifier: cleanInput,
+              password: cleanPass,
+              deviceId: deviceInfo.deviceId,
+              deviceName: deviceInfo.deviceName,
+              deviceFingerprint: deviceInfo.fingerprintHash,
+            }),
+            ...(timeout.signal ? { signal: timeout.signal } : {}),
+          });
+          const sContentType = sRes.headers.get("content-type") || "";
+          if (!sContentType.includes("application/json")) return null;
+          const data = await sRes.json().catch(() => ({}));
+          return { status: sRes.status, ok: sRes.ok, data };
+        } catch {
+          return null;
+        } finally {
+          timeout.clear();
+        }
+      })();
+
+      const sbLoginPromise = sbEnabled
+        ? supabaseLoginWithIdentifier(cleanInput, cleanPass, { deferProfileFetch: true }).catch(() => ({ user: null as User | null }))
+        : Promise.resolve({ user: null as User | null });
+
+      const finishServerLogin = async (sData: any) => {
+        if (sData.token) {
+          saveServerAuthToken(sData.token);
+        }
+        const sid =
+          sData.current_session_token ||
+          sData.sessionId ||
+          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
+        saveSessionToken(sid);
+        const sbCandidateEmail = sData.user.email || targetEmail;
+        if (sbEnabled) {
+          void (async () => {
+            try {
+              const firstSb = await sbLoginPromise;
+              let sbSync: { user: User | null; error?: string } | null = firstSb;
+              if ((!sbSync?.user || sbSync?.error) && sbCandidateEmail && sbCandidateEmail.toLowerCase() !== cleanInput.toLowerCase()) {
+                sbSync = await supabaseLoginWithIdentifier(sbCandidateEmail, cleanPass, { deferProfileFetch: true }).catch(() => null);
+              }
+              if (sbSync?.error || !sbSync?.user) {
+                const client = getSupabaseClient();
+                const { data } = (await client?.auth.getSession()) || {};
+                if (data?.session) {
+                  await client?.auth.signOut().catch(() => {});
+                }
+              }
+            } catch {}
+          })();
+        }
+        const authedUser: User = {
+          ...sData.user,
+          current_session_token: sid,
+          activeSessionId: sid,
+          ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
+          _serverSessionRegistered: true,
+          _freshServerSession: true,
+        } as any;
+        saveCurrentUser(authedUser);
+        await onAuthSuccess(authedUser);
+        onClose();
+      };
+
+      const finishSupabaseLogin = async (sbUser: User) => {
+        const sid =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+        clearServerJwtOnly();
+        saveSessionToken(sid);
+        const authedUser: User = {
+          ...sbUser,
+          current_session_token: sid,
+          activeSessionId: sid,
+          ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
+          _freshServerSession: true,
+        } as any;
+        saveCurrentUser(authedUser);
+        await onAuthSuccess(authedUser);
+        onClose();
+      };
+
+      if (sbEnabled) {
+        const winner = await new Promise<
+          | { kind: "server_ok"; data: any }
+          | { kind: "server_403"; data: any }
+          | { kind: "sb_ok"; user: User }
+          | { kind: "done"; server: any; sb: { user: User | null; error?: string } }
+        >((resolve) => {
+          let settled = false;
+          let serverDone = false;
+          let sbDone = false;
+          let serverVal: any = null;
+          let sbVal: { user: User | null; error?: string } = { user: null };
+          const tryFinishAll = () => {
+            if (!settled && serverDone && sbDone) {
+              settled = true;
+              resolve({ kind: "done", server: serverVal, sb: sbVal });
+            }
+          };
+          serverLoginPromise.then((res) => {
+            serverDone = true;
+            serverVal = res;
+            if (!settled && res?.ok && res.data?.user) {
+              settled = true;
+              resolve({ kind: "server_ok", data: res.data });
+            } else if (!settled && res?.status === 403) {
+              settled = true;
+              resolve({ kind: "server_403", data: res.data });
+            } else {
+              tryFinishAll();
+            }
+          });
+          sbLoginPromise.then((res) => {
+            sbDone = true;
+            sbVal = res;
+            if (!settled && res?.user) {
+              settled = true;
+              resolve({ kind: "sb_ok", user: res.user });
+            } else {
+              tryFinishAll();
+            }
+          });
+        });
+
+        if (winner.kind === "server_ok") {
+          await finishServerLogin(winner.data);
+          return;
+        }
+        if (winner.kind === "server_403") {
+          setError(winner.data?.error || "غير مصرح بتسجيل الدخول من هذا الجهاز.");
+          setIsSubmitting(false);
+          return;
+        }
+        if (winner.kind === "sb_ok") {
+          await finishSupabaseLogin(winner.user);
+          return;
+        }
+        if (winner.server && (winner.server.status === 401 || winner.server.status === 404)) {
+          serverErrMsg = winner.server.data?.error || "بيانات الدخول غير صحيحة.";
+        } else if (winner.sb?.error) {
+          serverErrMsg = winner.sb.error;
+        }
+      } else {
+        const sRes = await serverLoginPromise;
+        if (sRes?.ok && sRes.data?.user) {
+          await finishServerLogin(sRes.data);
+          return;
+        }
+        if (sRes?.status === 403) {
+          setError(sRes.data?.error || "غير مصرح بتسجيل الدخول من هذا الجهاز.");
+          setIsSubmitting(false);
+          return;
+        }
+        if (sRes && (sRes.status === 401 || sRes.status === 404)) {
+          setError(sRes.data?.error || "بيانات الدخول غير صحيحة.");
+          setIsSubmitting(false);
+          return;
+        }
       }
 
       // 3. No matching account found on Express server or Supabase Auth
@@ -739,7 +814,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="p-5 sm:p-6 pb-4 bg-slate-50 border-b border-slate-200/80">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-white border border-indigo-200 flex items-center justify-center shadow-xs overflow-hidden shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-white border border-[#E31B23]/20 flex items-center justify-center shadow-xs overflow-hidden shrink-0">
                     <img
                       src={motafalsifaLogo}
                       alt="شعار منصة المتفلسفة "
@@ -777,7 +852,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setSignupStep(1);
               }}
               className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
-                mode === 'signup' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                mode === 'signup' ? 'bg-white text-[#E31B23] shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <UserIcon className="w-3.5 h-3.5" />
@@ -792,7 +867,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setError(null);
               }}
               className={`py-2 px-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
-                mode === 'login' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                mode === 'login' ? 'bg-white text-[#E31B23] shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" />
@@ -819,7 +894,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {mode === 'signup' && (
             <div className="mt-4 pt-3 border-t border-slate-200/60">
               <div className="flex items-center justify-between text-xs font-black text-slate-700 mb-1.5">
-                <span className="text-indigo-600 flex items-center gap-1">
+                <span className="text-[#E31B23] flex items-center gap-1">
                   <Sparkles className="w-3.5 h-3.5" />
                   {signupStep === 1 && 'الخطوة الأولى'}
                   {signupStep === 2 && 'الخطوة الثانية'}
@@ -831,7 +906,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
               <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
                 <div
-                  className="bg-indigo-600 h-full rounded-full transition-all duration-300"
+                  className="bg-[#E31B23] h-full rounded-full transition-all duration-300"
                   style={{
                     width: signupStep === 1 ? '30%' : signupStep === 2 ? '60%' : '90%',
                   }}
@@ -844,14 +919,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Modal Form Body */}
         <div className="p-5 sm:p-7 overflow-y-auto space-y-4 flex-1">
           {error && (
-            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex flex-col gap-2 animate-shake">
+            <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#B5121B] dark:text-[#FFFFFF] text-xs font-bold flex flex-col gap-2 animate-shake">
               <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <AlertCircle className="w-4 h-4 shrink-0 text-[#E31B23]" />
                 <span>{error}</span>
               </div>
               {(error.includes('غير مسجل') || error.includes('إنشاء حساب')) && mode !== 'signup' && (
-                <div className="pt-2 border-t border-rose-200/80 flex items-center justify-between">
-                  <span className="text-[11px] text-rose-700 font-medium">ليس لديك حساب على المنصة؟</span>
+                <div className="pt-2 border-t border-[#E31B23]/80 flex items-center justify-between">
+                  <span className="text-[11px] text-[#E31B23] font-medium">ليس لديك حساب على المنصة؟</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -860,7 +935,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       setError(null);
                       setSuccessMsg(null);
                     }}
-                    className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] transition-colors shadow-xs cursor-pointer"
+                    className="px-3 py-1 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-[11px] transition-colors shadow-xs cursor-pointer"
                   >
                     إنشاء حساب جديد الآن ✍️
                   </button>
@@ -885,8 +960,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {signupStep === 1 && (
                 <form onSubmit={handleProceedToStep2} className="space-y-4">
                   {/* Workflow notice banner */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
-                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                  <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#151515] dark:text-[#FFFFFF] space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-[#E31B23]">
                       <Clock className="w-4 h-4" />
                       <span>طلب انشاء حساب :</span>
                     </div>
@@ -907,7 +982,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
                         placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                       />
                     </div>
 
@@ -921,7 +996,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={secondName}
                         onChange={(e) => setSecondName(e.target.value)}
                         placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                       />
                     </div>
 
@@ -935,7 +1010,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={thirdName}
                         onChange={(e) => setThirdName(e.target.value)}
                         placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                       />
                     </div>
 
@@ -949,7 +1024,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
                         placeholder="اكتب اسمك بالعربي زي اللي موجود في البطاقة"
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -966,19 +1041,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="010XXXXXXXX"
-                        className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                         dir="ltr"
                       />
                       <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[#15112c]/5 dark:bg-[#15112c] border border-[#d4af37]/40 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-2xl bg-[#F3F4F6] dark:bg-[#0D0D0F] border border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-3">
                     <div>
-                      <span className="text-[11px] font-bold text-[#b68b35] dark:text-[#d4af37] block">الصف الدراسي والمادة المقررة</span>
-                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">الصف الأول الثانوي — مادة الفلسفة</span>
+                      <span className="text-[11px] font-bold text-[#E31B23] block">الصف الدراسي والمادة المقررة</span>
+                      <span className="text-xs sm:text-sm font-black text-[#151515] dark:text-white">الصف الأول الثانوي — مادة الفلسفة</span>
                     </div>
-                    <span className="px-3 py-1 rounded-xl bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#9c7316] dark:text-[#d4af37] text-[11px] font-black">
+                    <span className="px-3 py-1 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/30 text-[#E31B23] text-[11px] font-black">
                       أولى ثانوي
                     </span>
                   </div>
@@ -986,7 +1061,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   {/* Next Step Button */}
                   <button
                     type="submit"
-                    className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 mt-2"
+                    className="w-full py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-sm shadow-md shadow-[#E31B23]/20 transition-all flex items-center justify-center gap-2 mt-2"
                   >
                     <span>التالي</span>
                     <ArrowLeft className="w-4 h-4" />
@@ -1002,7 +1077,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           setMode('login');
                           setError(null);
                         }}
-                        className="text-indigo-600 font-black hover:underline"
+                        className="text-[#E31B23] font-black hover:underline"
                       >
                         ادخل إلى حسابك الآن !
                       </button>
@@ -1015,8 +1090,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {signupStep === 2 && (
                 <form onSubmit={handleProceedToStep3} className="space-y-4 animate-fadeIn">
                   {/* Workflow notice banner */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
-                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                  <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#151515] dark:text-[#FFFFFF] space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-[#E31B23]">
                       <Clock className="w-4 h-4" />
                       <span>طلب انشاء حساب :</span>
                     </div>
@@ -1038,7 +1113,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={fatherPhone}
                           onChange={(e) => setFatherPhone(e.target.value)}
                           placeholder="01XXXXXXXXX"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                           dir="ltr"
                         />
                         <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
@@ -1055,7 +1130,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={motherPhone}
                           onChange={(e) => setMotherPhone(e.target.value)}
                           placeholder="01XXXXXXXXX (اختياري)"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                           dir="ltr"
                         />
                         <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
@@ -1076,7 +1151,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={schoolName}
                           onChange={(e) => setSchoolName(e.target.value)}
                           placeholder="اكتب اسم مدرستك الحالية"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                         />
                         <School className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
                       </div>
@@ -1092,7 +1167,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={parentJob}
                           onChange={(e) => setParentJob(e.target.value)}
                           placeholder="وظيفة أو عمل ولي الأمر"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                         />
                         <Briefcase className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
                       </div>
@@ -1109,7 +1184,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         <select
                           value={governorate}
                           onChange={(e) => setGovernorate(e.target.value)}
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] bg-white font-medium"
                         >
                           {governoratesList.map((gov) => (
                             <option key={gov} value={gov}>
@@ -1129,7 +1204,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         <select
                           value={educationSystem}
                           onChange={(e) => setEducationSystem(e.target.value)}
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-bold text-indigo-900"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] bg-white font-bold text-[#151515]"
                         >
                           {educationSystems.map((sys) => (
                             <option key={sys} value={sys}>
@@ -1157,7 +1232,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2"
+                      className="flex-1 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-sm shadow-md shadow-[#E31B23]/20 transition-all flex items-center justify-center gap-2"
                     >
                       <span>التالي</span>
                       <ArrowLeft className="w-4 h-4" />
@@ -1174,7 +1249,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           setMode('login');
                           setError(null);
                         }}
-                        className="text-indigo-600 font-black hover:underline"
+                        className="text-[#E31B23] font-black hover:underline"
                       >
                         ادخل إلى حسابك الآن !
                       </button>
@@ -1187,8 +1262,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {signupStep === 3 && (
                 <form onSubmit={handleFinalSignupSubmit} className="space-y-4 animate-fadeIn">
                   {/* Workflow notice banner */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-indigo-950 space-y-1">
-                    <div className="text-xs font-black flex items-center gap-1.5 text-indigo-700">
+                  <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-[#151515] dark:text-[#FFFFFF] space-y-1">
+                    <div className="text-xs font-black flex items-center gap-1.5 text-[#E31B23]">
                       <Clock className="w-4 h-4" />
                       <span>طلب انشاء حساب :</span>
                     </div>
@@ -1206,7 +1281,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <select
                         value={religion}
                         onChange={(e) => setReligion(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium text-slate-800"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] bg-white font-medium text-slate-800"
                       >
                         <option value="التربية الدينية الإسلامية">التربية الدينية الإسلامية</option>
                         <option value="التربية الدينية المسيحية">التربية الدينية المسيحية</option>
@@ -1220,7 +1295,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <select
                         value={gender}
                         onChange={(e) => setGender(e.target.value as 'ذكر' | 'أنثى')}
-                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white font-medium text-slate-800"
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] bg-white font-medium text-slate-800"
                       >
                         <option value="ذكر">ذكر</option>
                         <option value="أنثى">أنثى</option>
@@ -1241,7 +1316,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                           dir="ltr"
                         />
                         <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
@@ -1259,7 +1334,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-2xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                           dir="ltr"
                         />
                         <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
@@ -1271,7 +1346,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs">
                     <div className="flex justify-between pb-1 border-b border-slate-200/80">
                       <span className="text-slate-500">المرحلة والنظام:</span>
-                      <span className="font-bold text-indigo-700">
+                      <span className="font-bold text-[#E31B23]">
                         {schoolYear} {schoolYear === 'الصف الأول الثانوي' ? `(${division})` : ''} • نظام {educationSystem}
                       </span>
                     </div>
@@ -1290,7 +1365,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="checkbox"
                         checked={termsAgreed}
                         onChange={(e) => setTermsAgreed(e.target.checked)}
-                        className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                        className="mt-0.5 rounded border-slate-300 text-[#E31B23] focus:ring-[#E31B23] w-4 h-4"
                       />
                       <span className="text-slate-700 font-medium leading-relaxed">
                         أوافق على الشروط والأحكام واتفاقية شراء الكورس في منصة المتفلسفة .
@@ -1315,7 +1390,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmitting || !termsAgreed}
-                      className="flex-1 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="flex-1 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-sm shadow-md shadow-[#E31B23]/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                       {isSubmitting ? (
                         <span>جاري إرسال الطلب...</span>
@@ -1338,7 +1413,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           setMode('login');
                           setError(null);
                         }}
-                        className="text-indigo-600 font-black hover:underline"
+                        className="text-[#E31B23] font-black hover:underline"
                       >
                         ادخل إلى حسابك الآن !
                       </button>
@@ -1414,7 +1489,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       setError(null);
                       setSuccessMsg(null);
                     }}
-                    className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                    className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-[#B5121B] dark:hover:text-[#E31B23] transition-colors cursor-pointer"
                   >
                     ← العودة إلى تسجيل الدخول
                   </button>
@@ -1442,7 +1517,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="أدخل رقم هاتفك (مثال: 010XXXXXXXX)"
-                        className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                         dir="ltr"
                       />
                       <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
@@ -1464,7 +1539,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             setResetPhoneOrEmail(phone);
                           }
                         }}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 hover:underline cursor-pointer transition-colors"
+                        className="text-xs font-bold text-[#E31B23] hover:text-[#B5121B] hover:underline cursor-pointer transition-colors"
                       >
                         نسيت كلمة السر؟
                       </button>
@@ -1476,14 +1551,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full pl-11 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono text-left"
+                        className="w-full pl-11 pr-10 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] font-mono text-left"
                         dir="ltr"
                       />
                       <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute left-3 top-3 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer p-1"
+                        className="absolute left-3 top-3 text-slate-400 hover:text-[#B5121B] transition-colors cursor-pointer p-1"
                         tabIndex={-1}
                         aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                       >
@@ -1495,7 +1570,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="w-full py-3.5 rounded-2xl text-white font-black text-sm bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer active:scale-[0.99]"
+                    className="w-full py-3.5 rounded-2xl text-white font-black text-sm bg-[#E31B23] hover:bg-[#B5121B] shadow-md shadow-[#E31B23]/20 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer active:scale-[0.99]"
                   >
                     {isSubmitting ? <span>جاري التحقق...</span> : (
                       <>
@@ -1515,7 +1590,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           setError(null);
                           setSignupStep(1);
                         }}
-                        className="text-indigo-600 font-black hover:underline"
+                        className="text-[#E31B23] font-black hover:underline"
                       >
                         أنشئ حسابك الآن مجاناً
                       </button>
@@ -1589,7 +1664,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           setMode('login');
                           setError(null);
                         }}
-                        className="text-indigo-600 dark:text-indigo-400 font-black hover:underline"
+                        className="text-[#E31B23] dark:text-[#E31B23] font-black hover:underline"
                       >
                         دخول حساب الطالب
                       </button>
@@ -1621,7 +1696,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
                     <div className="flex items-center justify-between font-bold">
                       <span className="text-slate-500 dark:text-slate-400">الطالب المرتبط:</span>
-                      <span className="text-indigo-700 dark:text-indigo-300 font-black text-sm">
+                      <span className="text-[#E31B23] dark:text-[#FFFFFF] font-black text-sm">
                         {parentStudentNames || 'طالب منصة المتفلسفة '}
                       </span>
                     </div>

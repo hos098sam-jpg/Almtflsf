@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, lazy, Suspense } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -57,12 +57,12 @@ import { formatStudentDisplayName } from '../utils/nameUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
 import { ConfirmDialog } from './ConfirmDialog';
-import { CourseLessonManagerModal } from './CourseLessonManagerModal';
+const CourseLessonManagerModal = lazy(() => import('./CourseLessonManagerModal').then((m) => ({ default: m.CourseLessonManagerModal })));
 import { TeacherAssistantsModal, getAssistantSpecialtyMeta } from './TeacherAssistantsModal';
 import { ParentWhatsappReportModal, buildDirectParentWhatsappUrl } from './ParentWhatsappReportModal';
 import { TeacherAccessCodesTab } from './TeacherAccessCodesTab';
 import { WalletGatewayAdminTab } from './WalletGatewayAdminTab';
-import { LiveSessionsHub } from './LiveSessionsHub';
+const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
 
 interface Props {
   currentTeacher: User;
@@ -706,7 +706,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl shadow-xl border text-xs sm:text-sm font-black flex items-center gap-2.5 animate-bounce ${
             toastMsg.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/30'
-              : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/30'
+              : 'bg-[#E31B23] text-white border-[#E31B23] shadow-[#E31B23]/30'
           }`}
         >
           {toastMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
@@ -717,10 +717,10 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       {/* Header Banner & 6 Dedicated Sections for أ/ سوزان كريم فهمي */}
       {!lockedAssistantMode && (
         <>
-          <section className="rounded-[32px] bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white shadow-xl">
+          <section className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-indigo-600/40 border border-indigo-400/30 flex items-center justify-center text-white shrink-0 shadow-lg">
+                <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/40 border border-[#E31B23]/30 flex items-center justify-center text-white shrink-0 shadow-lg">
                   <GraduationCap className="w-8 h-8 text-amber-300" />
                 </div>
                 <div>
@@ -758,7 +758,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center shrink-0">
                 <BookOpen className="w-6 h-6" />
               </div>
               <div>
@@ -778,7 +778,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-xl bg-[#F3F4F6] text-[#151515] flex items-center justify-center shrink-0">
                 <Award className="w-6 h-6" />
               </div>
               <div>
@@ -823,7 +823,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('courses')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'courses'
-                  ? 'bg-indigo-600 text-white shadow-sm'
+                  ? 'bg-[#E31B23] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -836,7 +836,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('live')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'live'
-                  ? 'bg-rose-600 text-white shadow-sm'
+                  ? 'bg-[#E31B23] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -849,7 +849,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('students')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'students'
-                  ? 'bg-sky-600 text-white shadow-sm'
+                  ? 'bg-[#151515] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -869,7 +869,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <ClipboardCheck className="w-4 h-4 shrink-0" />
               <span>تصحيح الإجابات والمقالي</span>
               {pendingGradingCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px]">
+                <span className="px-1.5 py-0.5 rounded-full bg-[#E31B23] text-white text-[10px]">
                   {pendingGradingCount}
                 </span>
               )}
@@ -880,7 +880,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('parent_reports')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'parent_reports'
-                  ? 'bg-teal-600 text-white shadow-sm'
+                  ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -893,7 +893,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('assistants')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'assistants'
-                  ? 'bg-purple-600 text-white shadow-sm'
+                  ? 'bg-[#151515] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -906,7 +906,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('access_codes')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'access_codes'
-                  ? 'bg-violet-600 text-white shadow-sm'
+                  ? 'bg-[#151515] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -919,7 +919,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               onClick={() => setActiveTab('coupons')}
               className={`px-3 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'coupons'
-                  ? 'bg-rose-600 text-white shadow-sm'
+                  ? 'bg-[#E31B23] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -961,7 +961,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('forum')}
-                className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-black cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/20 text-xs font-black cursor-pointer"
               >
                 الانتقال للمنتدى العلمي 🎓
               </button>
@@ -1103,7 +1103,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-xs">
             <div>
               <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-indigo-600" />
+                <BookOpen className="w-5 h-5 text-[#E31B23]" />
                 <span>إضافة وإدارة الكورسات ({courses.length})</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1130,7 +1130,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handleOpenAddCourse()}
-                className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+                className="px-5 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all shadow-md shadow-[#E31B23]/20 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>إضافة كورس جديد +</span>
@@ -1153,7 +1153,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/40">
+                      <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-[#151515] flex items-center justify-center text-white/40">
                         <BookOpen className="w-10 h-10" />
                       </div>
                     )}
@@ -1166,7 +1166,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     <div className="absolute bottom-3 left-3">
                       <span
                         className={`text-xs font-black px-3 py-1 rounded-full shadow-md ${
-                          course.price === 0 ? 'bg-emerald-500 text-white' : 'bg-indigo-600 text-white'
+                          course.price === 0 ? 'bg-emerald-500 text-white' : 'bg-[#E31B23] text-white'
                         }`}
                       >
                         {course.price === 0 ? 'مجاني' : `${course.price} ج.م`}
@@ -1205,7 +1205,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 <div className="p-5 pt-0 space-y-2">
                   <button
                     onClick={() => setManagingLessonsCourse(course)}
-                    className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-indigo-200/60"
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-[#E31B23]/60"
                   >
                     <Layers className="w-4 h-4" />
                     <span>إدارة الدروس والمحتوى (فيديوهات • PDF • امتحانات) 🎬</span>
@@ -1222,7 +1222,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
                     <button
                       onClick={() => handleDeleteCourse(course.id, course.title)}
-                      className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 transition-all cursor-pointer"
+                      className="p-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] transition-all cursor-pointer"
                       title="حذف الكورس"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1238,7 +1238,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 <h4 className="text-base font-black text-slate-800">لا توجد كورسات مضافة حتى الآن</h4>
                 <button
                   onClick={() => handleOpenAddCourse()}
-                  className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all shadow-md cursor-pointer"
+                  className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all shadow-md cursor-pointer"
                 >
                   إضافة أول كورس الآن +
                 </button>
@@ -1254,7 +1254,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
             <div>
               <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                <Users className="w-5 h-5 text-sky-600" />
+                <Users className="w-5 h-5 text-[#151515]" />
                 <span>عدد الطلاب وعدد الاشتراكات بالمنصة</span>
               </h3>
               <p className="text-xs text-slate-500 mt-1">
@@ -1265,7 +1265,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div className="px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-black text-emerald-800">
                 الطلاب: {registeredStudents.length} طالب
               </div>
-              <div className="px-3.5 py-1.5 rounded-full bg-sky-50 border border-sky-200 text-xs font-black text-sky-800">
+              <div className="px-3.5 py-1.5 rounded-full bg-[#F3F4F6] border border-[#E4E4E7] text-xs font-black text-[#151515]">
                 الاشتراكات: {totalSubscriptionsCount} اشتراك
               </div>
               <button
@@ -1289,7 +1289,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                   <p className="text-xs font-black text-slate-900 truncate">{c.title}</p>
                   <p className="text-[11px] text-slate-500">{c.schoolYear}</p>
                 </div>
-                <span className="px-3 py-1 rounded-xl bg-white border border-slate-200 text-xs font-black text-sky-700 shrink-0">
+                <span className="px-3 py-1 rounded-xl bg-white border border-slate-200 text-xs font-black text-[#151515] shrink-0">
                   {enrolledCount(c.id)} مشترك
                 </span>
               </div>
@@ -1304,7 +1304,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               value={studentSearch}
               onChange={(e) => setStudentSearch(e.target.value)}
               placeholder="ابحثي باسم الطالب أو رقم الهاتف..."
-              className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold focus:outline-none focus:border-sky-500"
+              className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold focus:outline-none focus:border-[#E31B23]"
             />
           </div>
 
@@ -1335,7 +1335,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-600">{st.phone || '—'}</td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-[#E31B23]/10 text-[#E31B23] font-bold">
                           {st.schoolYear || 'الصف الأول الثانوي'}
                         </span>
                       </td>
@@ -1400,7 +1400,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                                   isSavingThis ? 'opacity-50 cursor-wait' : ''
                                 } ${
                                   isEnrolled
-                                    ? 'bg-emerald-500 text-slate-950 hover:bg-rose-500 hover:text-white'
+                                    ? 'bg-emerald-500 text-slate-950 hover:bg-[#B5121B] hover:text-white'
                                     : 'bg-amber-400 hover:bg-amber-500 text-slate-950'
                                 }`}
                               >
@@ -1444,7 +1444,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 onClick={() => setGradingSubView('scores')}
                 className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${
                   gradingSubView === 'scores'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-[#E31B23] text-white'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
@@ -1485,7 +1485,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <h3 className="font-black text-slate-900 text-sm">{getStudentName(submission)}</h3>
                       <p className="text-xs text-slate-500 mt-1">
                         {submission.courseTitle} • {submission.examTitle} •{' '}
-                        <span className="font-bold text-indigo-600">
+                        <span className="font-bold text-[#E31B23]">
                           {submission.status === 'graded'
                             ? 'تم التصحيح ✅'
                             : 'قيد التصحيح (بانتظار مراجعة المعلمة) ⏳'}
@@ -1494,7 +1494,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     </div>
                     <button
                       onClick={() => openEssayReview(submission)}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 cursor-pointer transition-all shadow-xs"
+                      className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 cursor-pointer transition-all shadow-xs"
                     >
                       <BarChart3 className="w-4 h-4" />
                       <span>{submission.status === 'graded' ? 'تعديل الدرجات' : 'تصحيح الإجابات الآن'}</span>
@@ -1542,7 +1542,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <td className="p-4 font-mono font-black">
                         {submission.totalScore} / {submission.maxScore}
                       </td>
-                      <td className="p-4 font-black text-indigo-700">
+                      <td className="p-4 font-black text-[#E31B23]">
                         {Math.round(submission.percentage || 0)}%
                       </td>
                       <td className="p-4">
@@ -1578,7 +1578,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                <MessageCircle className="w-5 h-5 text-teal-600" />
+                <MessageCircle className="w-5 h-5 text-emerald-600" />
                 <span>إرسال تقرير مستوى الطالب لولي الأمر (واتساب)</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1615,7 +1615,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-sm font-black text-slate-900">{st.name}</h3>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#E31B23]/10 text-[#E31B23]">
                           {st.schoolYear}
                         </span>
                       </div>
@@ -1623,7 +1623,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                         رقم الطالب: <span className="font-mono">{st.phone || '—'}</span>
                       </p>
                       <p className="text-xs text-slate-600 font-bold">
-                        رقم ولي الأمر: <span className="font-mono text-teal-700">{parentPhone || 'غير مسجل'}</span>
+                        رقم ولي الأمر: <span className="font-mono text-emerald-700">{parentPhone || 'غير مسجل'}</span>
                       </p>
                       <div className="flex items-center gap-3 pt-1 text-[11px] font-black text-slate-600">
                         <span>🎬 {watchedCount} فيديو مكتمل</span>
@@ -1635,7 +1635,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => setReportModalStudent(st)}
-                        className="flex-1 py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer transition-all"
+                        className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition-all"
                       >
                         معاينة وإرسال التقرير 📋
                       </button>
@@ -1665,7 +1665,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-purple-600" />
+                <UserPlus className="w-5 h-5 text-[#151515]" />
                 <span>المعلمون والمعلمات المساعدون (حسب التخصص فقط)</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1675,7 +1675,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setIsAssistantsModalOpen(true)}
-              className="px-5 py-2.5 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-sm"
+              className="px-5 py-2.5 rounded-2xl bg-[#151515] hover:bg-[#0D0D0F] text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-sm"
             >
               <UserPlus className="w-4 h-4" />
               <span>إضافة / تعديل مساعد جديد +</span>
@@ -1688,7 +1688,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setIsAssistantsModalOpen(true)}
-                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-black cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#151515] hover:bg-[#0D0D0F] text-white text-xs font-black cursor-pointer"
               >
                 إضافة أول معلم / معلمة مساعدة الآن
               </button>
@@ -1707,7 +1707,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <h3 className="text-sm font-black text-slate-900">{assistant.name}</h3>
                       <span
                         className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                          isFemale ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
+                          isFemale ? 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF]' : 'bg-[#F3F4F6] dark:bg-[#27272A] text-[#151515] dark:text-[#FFFFFF]'
                         }`}
                       >
                         {isFemale ? '👩‍🏫 معلمة مساعدة' : '👨‍🏫 معلم مساعد'}
@@ -1767,7 +1767,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => handleOpenAddCourse('live')}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
                   <span>إنشاء كورس بث مباشر جديد</span>
@@ -1788,7 +1788,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-xs">
+                    <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black text-xs">
                       <Video className="w-4 h-4" />
                     </span>
                     <div>
@@ -1805,7 +1805,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       onClick={() => handleTeacherSwitchMux(1)}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                         (muxStatus?.activeAccount || 1) === 1
-                          ? 'bg-indigo-600 text-white'
+                          ? 'bg-[#E31B23] text-white'
                           : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -1817,7 +1817,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       onClick={() => handleTeacherSwitchMux(2)}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                         muxStatus?.activeAccount === 2
-                          ? 'bg-indigo-600 text-white'
+                          ? 'bg-[#E31B23] text-white'
                           : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -1825,15 +1825,15 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
-                  <span className="font-bold text-indigo-950">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-xs">
+                  <span className="font-bold text-[#151515]">
                     مفتاح توقيع الحماية: <b>{muxStatus?.signingKeyConfigured ? 'مُفعّل 🔒' : 'غير مُفعّل'}</b>
                   </span>
                   <button
                     type="button"
                     disabled={isUpdatingMediaServer}
                     onClick={handleTeacherVerifyMuxSigningKey}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
                   >
                     تحقق / تفعيل 🔒
                   </button>
@@ -1844,7 +1844,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center">
+                    <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center">
                       <Radio className="w-4 h-4" />
                     </span>
                     <div>
@@ -1861,7 +1861,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       onClick={() => handleTeacherSwitchAgora(1)}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                         (agoraStatus?.activeAccount || 1) === 1
-                          ? 'bg-rose-600 text-white'
+                          ? 'bg-[#E31B23] text-white'
                           : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -1873,7 +1873,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       onClick={() => handleTeacherSwitchAgora(2)}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                         agoraStatus?.activeAccount === 2
-                          ? 'bg-rose-600 text-white'
+                          ? 'bg-[#E31B23] text-white'
                           : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -1888,12 +1888,14 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             </div>
           </div>
 
-          <LiveSessionsHub
-            mode="teacher"
-            currentUser={currentTeacher}
-            courses={courses}
-            onRequireAuth={onRequireAuth}
-          />
+          <Suspense fallback={<div className="p-8 text-center text-sm font-bold text-slate-500">جاري تحميل مركز البث المباشر...</div>}>
+            <LiveSessionsHub
+              mode="teacher"
+              currentUser={currentTeacher}
+              courses={courses}
+              onRequireAuth={onRequireAuth}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -1997,7 +1999,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
                   {selectedSubmission.essayAnswerAudio?.[questionId] && (
                     <div className="space-y-1">
-                      <span className="text-xs font-bold text-indigo-700">التسجيل الصوتي لإجابة الطالب:</span>
+                      <span className="text-xs font-bold text-[#E31B23]">التسجيل الصوتي لإجابة الطالب:</span>
                       <audio
                         controls
                         src={selectedSubmission.essayAnswerAudio[questionId]}
@@ -2055,7 +2057,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     />
                   </label>
 
-                  <label className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-black text-indigo-700 cursor-pointer hover:bg-indigo-50 transition-all">
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-[#E31B23]/20 bg-white px-3 py-2 text-xs font-black text-[#E31B23] cursor-pointer hover:bg-[#E31B23]/15 transition-all">
                     <Upload className="w-3.5 h-3.5" />
                     <span>إرفاق صورة نموذج الإجابة الصحيحة للطالب</span>
                     <input
@@ -2069,7 +2071,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     <img
                       src={grade.modelAnswerImage}
                       alt="نموذج الإجابة"
-                      className="max-h-40 w-full rounded-xl object-contain bg-white border border-indigo-100"
+                      className="max-h-40 w-full rounded-xl object-contain bg-white border border-[#E31B23]/20"
                     />
                   )}
                 </div>
@@ -2089,22 +2091,24 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
 
       {/* Course Lesson & Content Manager Modal */}
       {managingLessonsCourse && (
-        <CourseLessonManagerModal
-          isOpen={Boolean(managingLessonsCourse)}
-          course={managingLessonsCourse}
-          currentUser={currentTeacher}
-          onClose={() => setManagingLessonsCourse(null)}
-          onSaveCourse={(updatedCourse) => {
-            const exists = allCourses.some((c) => c.id === updatedCourse.id);
-            const updated = exists
-              ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
-              : [updatedCourse, ...allCourses];
-            onUpdateCourses?.(updated);
-            saveCourses(updated);
-            setManagingLessonsCourse(updatedCourse);
-            showToast('تم حفظ وتحديث الدروس والمحتوى بنجاح ✅');
-          }}
-        />
+        <Suspense fallback={<div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center text-white text-sm font-bold">جاري تحميل إدارة الدروس...</div>}>
+          <CourseLessonManagerModal
+            isOpen={Boolean(managingLessonsCourse)}
+            course={managingLessonsCourse}
+            currentUser={currentTeacher}
+            onClose={() => setManagingLessonsCourse(null)}
+            onSaveCourse={(updatedCourse) => {
+              const exists = allCourses.some((c) => c.id === updatedCourse.id);
+              const updated = exists
+                ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+                : [updatedCourse, ...allCourses];
+              onUpdateCourses?.(updated);
+              saveCourses(updated);
+              setManagingLessonsCourse(updatedCourse);
+              showToast('تم حفظ وتحديث الدروس والمحتوى بنجاح ✅');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Add / Edit Course Modal */}
@@ -2113,7 +2117,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-xl shadow-2xl p-6 sm:p-8 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">
+                <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black">
                   <BookOpen className="w-5 h-5" />
                 </div>
                 <div>
@@ -2142,7 +2146,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                   value={courseTitle}
                   onChange={(e) => setCourseTitle(e.target.value)}
                   placeholder="مثال: كورس الفلسفة - الموضوع الأول (الصف الأول الثانوي)"
-                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                 />
               </div>
 
@@ -2180,7 +2184,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     value={coursePrice}
                     onChange={(e) => setCoursePrice(e.target.value === '' ? '' : Number(e.target.value))}
                     placeholder="0 = كورس مجاني"
-                    className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20"
+                    className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-[#E31B23]/20"
                   />
                   <span className="text-[10px] text-slate-400 mt-0.5 block">0 = مجاني لجميع الطلاب</span>
                 </div>
@@ -2192,7 +2196,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     value={courseDivision}
                     onChange={(e) => setCourseDivision(e.target.value)}
                     placeholder="مثال: عام لجميع الشعب / بكالوريا"
-                    className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-indigo-500/20"
+                    className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-bold focus:ring-2 focus:ring-[#E31B23]/20"
                   />
                 </div>
               </div>
@@ -2204,7 +2208,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                   value={courseDescription}
                   onChange={(e) => setCourseDescription(e.target.value)}
                   placeholder="اكتبي نبذة توضيحية للطلاب عن هذا الكورس..."
-                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs focus:ring-2 focus:ring-[#E31B23]/20"
                 />
               </div>
 
@@ -2216,7 +2220,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setCourseCoverImage('')}
-                      className="absolute top-1 left-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center cursor-pointer shadow"
+                      className="absolute top-1 left-1 w-5 h-5 rounded-full bg-[#E31B23] text-white text-[10px] font-black flex items-center justify-center cursor-pointer shadow"
                       title="حذف الصورة"
                     >
                       ✕
@@ -2232,7 +2236,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     className="flex-1 p-3 rounded-2xl border border-slate-200 text-xs font-mono"
                     dir="ltr"
                   />
-                  <label className="px-4 py-3 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs cursor-pointer flex items-center gap-1.5 shrink-0 transition-colors">
+                  <label className="px-4 py-3 rounded-2xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-bold text-xs cursor-pointer flex items-center gap-1.5 shrink-0 transition-colors">
                     <Upload className="w-4 h-4" />
                     <span>رفع صورة</span>
                     <input
@@ -2267,7 +2271,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-md shadow-indigo-600/20 cursor-pointer transition-all"
+                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs shadow-md shadow-[#E31B23]/20 cursor-pointer transition-all"
                 >
                   {editingCourse ? 'حفظ التعديلات' : 'إنشاء الكورس'}
                 </button>

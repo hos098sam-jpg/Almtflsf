@@ -16,10 +16,18 @@ export default defineConfig(() => {
       chunkSizeWarningLimit: 900,
       rollupOptions: {
         output: {
-          manualChunks: {
-            supabase: ['@supabase/supabase-js'],
-            lucide: ['lucide-react'],
-            hls: ['hls.js'],
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || /[/\\]node_modules[/\\]react[/\\]/.test(id)) return 'react-vendor';
+            if (id.includes('@supabase')) return 'supabase';
+            if (id.includes('agora-rtc-sdk-ng')) return 'agora';
+            if (id.includes('pdfjs-dist')) return 'pdfjs';
+            if (id.includes('hls.js')) return 'hls';
+            if (id.includes('lucide-react')) return 'lucide';
+            if (id.includes('crypto-js')) return 'crypto';
+            if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-')) return 'markdown';
+            if (id.includes('konva')) return 'konva';
+            return undefined;
           },
         },
       },

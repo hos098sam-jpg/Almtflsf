@@ -230,7 +230,7 @@ export const ParentWhatsappReportModal: React.FC<ParentWhatsappReportModalProps>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center gap-2.5">
-            <UserCheck className="w-8 h-8 text-indigo-400 shrink-0" />
+            <UserCheck className="w-8 h-8 text-[#E31B23] shrink-0" />
             <div className="text-xs font-bold">
               <span className="block text-slate-400">الحصص المشاهدة والامتحانات</span>
               <span className="text-white font-black">
@@ -249,7 +249,7 @@ export const ParentWhatsappReportModal: React.FC<ParentWhatsappReportModalProps>
             <button
               type="button"
               onClick={handleCopy}
-              className="flex items-center gap-1 text-xs font-black text-indigo-400 hover:text-indigo-300 cursor-pointer"
+              className="flex items-center gap-1 text-xs font-black text-[#E31B23] hover:text-[#E4E4E7] cursor-pointer"
             >
               {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'تم النسخ!' : 'نسخ التقرير'}

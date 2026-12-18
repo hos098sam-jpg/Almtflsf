@@ -329,27 +329,27 @@ export function calculateStudentStats(
   const passRate = totalExamsTaken > 0 ? Math.round((passedExamsCount / totalExamsTaken) * 100) : 0;
 
   let gradeBadge = 'لم يؤدِ امتحانات بعد ⏳';
-  let gradeBadgeColor = 'bg-slate-100 text-slate-600 border-slate-200';
+  let gradeBadgeColor = 'bg-[#F3F4F6] text-[#52525B] border-[#E4E4E7]';
 
   if (totalExamsTaken > 0) {
     if (averagePercentage >= 90) {
       gradeBadge = 'ممتاز مع مرتبة الشرف 🏆';
-      gradeBadgeColor = 'bg-amber-100 text-amber-900 border-amber-300';
+      gradeBadgeColor = 'bg-emerald-100 text-emerald-900 border-emerald-300';
     } else if (averagePercentage >= 80) {
       gradeBadge = 'ممتاز 🌟';
-      gradeBadgeColor = 'bg-emerald-100 text-emerald-900 border-emerald-300';
+      gradeBadgeColor = 'bg-emerald-50 text-[#16A34A] border-emerald-200';
     } else if (averagePercentage >= 70) {
       gradeBadge = 'جيد جداً 👍';
-      gradeBadgeColor = 'bg-indigo-100 text-indigo-900 border-indigo-300';
+      gradeBadgeColor = 'bg-[#F3F4F6] dark:bg-[#27272A] text-[#151515] dark:text-[#FFFFFF] border-[#E4E4E7] dark:border-[#27272A]';
     } else if (averagePercentage >= 60) {
       gradeBadge = 'جيد 📘';
-      gradeBadgeColor = 'bg-sky-100 text-sky-900 border-sky-300';
+      gradeBadgeColor = 'bg-[#F3F4F6] text-[#52525B] border-[#E4E4E7]';
     } else if (averagePercentage >= 50) {
       gradeBadge = 'مقبول ⚠️';
-      gradeBadgeColor = 'bg-orange-100 text-orange-900 border-orange-300';
+      gradeBadgeColor = 'bg-amber-100 text-amber-900 border-amber-300';
     } else {
       gradeBadge = 'يحتاج متابعة وتكثيف 🔴';
-      gradeBadgeColor = 'bg-rose-100 text-rose-900 border-rose-300';
+      gradeBadgeColor = 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] border-[#E31B23]/30';
     }
   }
 

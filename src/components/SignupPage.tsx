@@ -16,10 +16,9 @@ import {
   IdCard,
   MapPin,
   Check,
-  RotateCcw,
-  Sun,
-  Moon
+  RotateCcw
 } from 'lucide-react';
+import { ThemeToggleSwitch } from './ThemeToggleSwitch';
 import { User, AppView } from '../types';
 import { getSavedUsers, saveUsers, saveCurrentUser } from '../data/initialData';
 import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
@@ -295,26 +294,26 @@ export const SignupPage: React.FC<SignupPageProps> = ({
     >
       {/* Subtle Ambient Glow */}
       <div className="absolute top-0 right-1/4 w-96 h-96 bg-[#E31B23]/10 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute bottom-0 left-1/4 w-[500px] h-[500px] bg-[#1769D2]/10 rounded-full blur-[160px] pointer-events-none" />
+      <div className="absolute bottom-0 left-1/4 w-[500px] h-[500px] bg-[#151515]/8 dark:bg-white/5 rounded-full blur-[160px] pointer-events-none" />
 
       {/* Main Full Page Stage: 2-Columns Layout with Generated Artwork */}
       <main className="relative z-10 max-w-5xl mx-auto w-full px-4 sm:px-6 py-4 sm:py-6 flex-1 flex items-center justify-center">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch max-w-[870px] mx-auto w-full">
           {/* Illustration Column (Swapped to left side on desktop) */}
           <div className="hidden lg:flex lg:order-2 flex-col items-center justify-center text-center relative select-none">
-            <div className="relative w-full max-w-[410px] h-full rounded-3xl overflow-hidden shadow-2xl border border-[#E31B23]/30 bg-[#0B0B0F] group flex">
+            <div className="relative w-full max-w-[410px] h-full rounded-3xl overflow-hidden shadow-2xl border border-[#E31B23]/30 bg-[#0D0D0F] group flex">
               <img
                 src={registerIllustration}
                 alt="إنشاء حساب جديد - منصة المتفلسفة"
                 className="w-full h-full object-cover object-center transform transition-transform duration-700 group-hover:scale-105"
               />
 
-              <div className="absolute top-3 right-3 bg-[#0B0B0F]/85 backdrop-blur-md px-3 py-1 rounded-xl border border-[#E31B23]/40 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
+              <div className="absolute top-3 right-3 bg-[#0D0D0F]/85 backdrop-blur-md px-3 py-1 rounded-xl border border-[#E31B23]/40 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
                 <Sparkles className="w-3.5 h-3.5 text-[#E31B23]" />
                 <span>انضم لأسرة المتفلسفة</span>
               </div>
 
-              <div className="absolute bottom-3 inset-x-3 bg-[#0B0B0F]/85 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 text-right">
+              <div className="absolute bottom-3 inset-x-3 bg-[#0D0D0F]/85 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 text-right">
                 <p className="font-display text-xs font-extrabold text-white">رحلة التفوق تبدأ من هنا</p>
                 <p className="text-[11px] text-neutral-300 mt-0.5 leading-snug">
                   امتحانات تفاعلية، فيديوهات عالية الجودة، ومتابعة دقيقة لكل درس مع أ/ سوزان كريم فهمي
@@ -336,29 +335,17 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                   <span>الرئيسية</span>
                 </button>
                 <div className="flex items-center gap-1.5">
-                  <div className="font-mono-num px-2.5 py-1 rounded-lg bg-[#1769D2]/10 border border-[#1769D2]/25 text-[#1769D2] text-[10px] font-extrabold">
+                  <div className="font-mono-num px-2.5 py-1 rounded-lg bg-[#E31B23]/10 border border-[#E31B23]/25 text-[#E31B23] text-[10px] font-extrabold">
                     {step === 1 ? 'المرحلة 1 / 3' : step === 2 ? 'المرحلة 2 / 3' : 'المرحلة 3 / 3'}
                   </div>
                   {onToggleTheme && (
-                    <button
-                      type="button"
-                      onClick={onToggleTheme}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] hover:bg-neutral-200 dark:hover:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-[11px] font-bold text-[#151515] dark:text-amber-300 transition-colors cursor-pointer"
-                      title={theme === 'dark' ? 'التحويل للوضع الفاتح' : 'التحويل للوضع الغامق'}
-                      aria-label={theme === 'dark' ? 'التحويل للوضع الفاتح' : 'التحويل للوضع الغامق'}
-                    >
-                      {theme === 'dark' ? (
-                        <Sun className="w-3.5 h-3.5 text-amber-400" />
-                      ) : (
-                        <Moon className="w-3.5 h-3.5 text-[#1769D2]" />
-                      )}
-                    </button>
+                    <ThemeToggleSwitch theme={theme} onToggle={onToggleTheme} />
                   )}
                 </div>
               </div>
               {/* Top Brand Title */}
-              <div className="flex items-center gap-3 mb-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
-                <div className="w-9 h-9 rounded-xl bg-[#0B0B0F] border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shadow-sm overflow-hidden shrink-0">
+              <div className="flex items-center gap-3 mb-3 pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
+                <div className="w-9 h-9 rounded-xl bg-[#0D0D0F] border border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-center shadow-sm overflow-hidden shrink-0">
                   <img
                     src={motafalsifaLogo}
                     alt="شعار منصة المتفلسفة"
@@ -368,12 +355,12 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                 </div>
                 <div>
                   <h2 className="font-display text-sm sm:text-base font-extrabold text-[#151515] dark:text-white">إنشاء حساب طالب جديد</h2>
-                  <p className="text-[11px] text-[#1769D2] font-semibold">منصة المتفلسفة التعليمية 2027</p>
+                  <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] font-semibold">منصة المتفلسفة التعليمية 2027</p>
                 </div>
               </div>
 
               {/* Progress bar line */}
-              <div className="w-full h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full mb-3 overflow-hidden">
+              <div className="w-full h-1.5 bg-[#E4E4E7] dark:bg-[#27272A] rounded-full mb-3 overflow-hidden">
                 <div
                   className="h-full bg-[#E31B23] transition-all duration-300"
                   style={{ width: step === 1 ? '33%' : step === 2 ? '66%' : '100%' }}
@@ -382,8 +369,8 @@ export const SignupPage: React.FC<SignupPageProps> = ({
 
               {/* Error & Success Messages */}
               {error && (
-                <div className="mb-3 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                <div className="mb-3 p-2.5 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/30 text-[#B5121B] dark:text-white text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-[#E31B23]" />
                   <span>{error}</span>
                 </div>
               )}
@@ -403,13 +390,13 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       الاسم الرباعي للطالب بالكامل (باللغة العربية) *
                     </label>
                     <div className="relative">
-                      <UserIcon className="w-4 h-4 top-2.5 right-3 absolute text-[#1769D2] pointer-events-none" />
+                      <UserIcon className="w-4 h-4 top-2.5 right-3 absolute text-[#52525B] dark:text-[#A1A1AA] pointer-events-none" />
                       <input
                         type="text"
                         value={fullNameInput}
                         onChange={(e) => setFullNameInput(e.target.value)}
                         placeholder="مثال: أحمد محمد محمود علي"
-                        className="w-full pr-9 pl-3 py-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full pr-9 pl-3 py-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -419,13 +406,13 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       رقم هاتف الطالب (واتساب للتنبيهات والدرجات) *
                     </label>
                     <div className="relative">
-                      <Phone className="w-4 h-4 top-2.5 right-3 absolute text-[#1769D2] pointer-events-none" />
+                      <Phone className="w-4 h-4 top-2.5 right-3 absolute text-[#52525B] dark:text-[#A1A1AA] pointer-events-none" />
                       <input
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="01xxxxxxxxx"
-                        className="w-full pr-9 pl-3 py-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full pr-9 pl-3 py-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -457,7 +444,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                         value={fatherPhone}
                         onChange={(e) => setFatherPhone(e.target.value)}
                         placeholder="01xxxxxxxxx"
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                     <div className="space-y-1">
@@ -469,7 +456,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                         value={motherPhone}
                         onChange={(e) => setMotherPhone(e.target.value)}
                         placeholder="01xxxxxxxxx"
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -482,7 +469,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       <select
                         value={governorate}
                         onChange={(e) => setGovernorate(e.target.value)}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
                       >
                         <option value="السويس">السويس</option>
                         <option value="القاهرة">القاهرة</option>
@@ -515,7 +502,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       <select
                         value={educationSystem}
                         onChange={(e) => setEducationSystem(e.target.value)}
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
                       >
                         <option value="عربي">عام / عربي</option>
                         <option value="لغات">لغات</option>
@@ -533,7 +520,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                       value={schoolName}
                       onChange={(e) => setSchoolName(e.target.value)}
                       placeholder="مثال: مدرسة السويس الثانوية"
-                      className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
+                      className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
                     />
                   </div>
 
@@ -570,7 +557,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                           onClick={() => setGender('ذكر')}
                           className={`p-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                             gender === 'ذكر'
-                              ? 'bg-[#1769D2] border-[#1769D2] text-white shadow-sm'
+                              ? 'bg-[#151515] border-[#151515] text-white dark:bg-[#FFFFFF] dark:border-[#FFFFFF] dark:text-[#151515] shadow-sm'
                               : 'bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'
                           }`}
                         >
@@ -599,7 +586,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="yourname@gmail.com"
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -616,7 +603,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
                           required
-                          className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#1769D2]"
+                          className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
                         />
                         <button
                           type="button"
@@ -638,7 +625,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="••••••••"
                         required
-                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#1769D2]"
+                        className="w-full p-2 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm text-right focus:outline-none focus:border-[#E31B23]"
                       />
                     </div>
                   </div>
@@ -681,7 +668,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('login')}
-                  className="text-xs text-[#1769D2] hover:underline transition-colors font-bold cursor-pointer"
+                  className="text-xs text-[#151515] dark:text-white hover:text-[#E31B23] hover:underline transition-colors font-bold cursor-pointer"
                 >
                   لديك حساب مسجل بالفعل؟ <b>تسجيل الدخول هنا ➔</b>
                 </button>
@@ -692,7 +679,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 py-4 text-center text-xs text-neutral-500 border-t border-neutral-200 dark:border-neutral-800 bg-white/60 dark:bg-[#121216]/80">
+      <footer className="relative z-10 py-4 text-center text-xs text-[#52525B] dark:text-[#A1A1AA] border-t border-[#E4E4E7] dark:border-[#27272A] bg-white/80 dark:bg-[#16161A]/90">
         <p>© {new Date().getFullYear()} منصة المتفلسفة التعليمية. جميع الحقوق محفوظة.</p>
       </footer>
     </div>

@@ -137,7 +137,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
       <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+            <div className="w-10 h-10 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 flex items-center justify-center text-[#E31B23]">
               <Key className="w-5 h-5" />
             </div>
             <div>
@@ -158,7 +158,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
               type="button"
               onClick={() => setAccessCodesDisplayMode('cards')}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                accessCodesDisplayMode === 'cards' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                accessCodesDisplayMode === 'cards' ? 'bg-white text-[#E31B23] shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -168,7 +168,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
               type="button"
               onClick={() => setAccessCodesDisplayMode('table')}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                accessCodesDisplayMode === 'table' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                accessCodesDisplayMode === 'table' ? 'bg-white text-[#E31B23] shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -180,7 +180,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-black text-slate-700 flex items-center gap-1">
-              <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+              <BookOpen className="w-3.5 h-3.5 text-[#E31B23]" />
               <span>الكورس المرتبط:</span>
             </label>
             <select
@@ -189,7 +189,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                 const val = e.target.value;
                 setCodeSelectedCourse(val);
               }}
-              className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-slate-50/50 hover:bg-white focus:bg-white font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 transition-all"
+              className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-slate-50/50 hover:bg-white focus:bg-white font-bold focus:outline-hidden focus:ring-2 focus:ring-[#E31B23]/20 transition-all"
             >
               <option value="general">🌟 كود اشتراك شامل (لكافة كورسات المنصة)</option>
               {courses.map((c) => (
@@ -206,14 +206,14 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                 value={codeCustomCourseTitle}
                 onChange={(e) => setCodeCustomCourseTitle(e.target.value)}
                 placeholder="اكتبي اسم الكورس المخصص..."
-                className="w-full mt-2 p-2.5 rounded-xl border border-indigo-200 text-xs bg-indigo-50/30 font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full mt-2 p-2.5 rounded-xl border border-[#E31B23]/20 text-xs bg-[#E31B23]/10 font-bold focus:outline-hidden focus:ring-2 focus:ring-[#E31B23]/20"
               />
             )}
           </div>
 
           <div className="space-y-1.5">
             <label className="text-xs font-black text-slate-700 flex items-center gap-1">
-              <GraduationCap className="w-3.5 h-3.5 text-violet-600" />
+              <GraduationCap className="w-3.5 h-3.5 text-[#151515]" />
               <span>اسم المعلمة (المكتوب على الكارت):</span>
             </label>
             <input
@@ -221,7 +221,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
               value={codeTeacherName}
               onChange={(e) => setCodeTeacherName(e.target.value)}
               placeholder={defaultTeacherName}
-              className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-slate-50/50 hover:bg-white focus:bg-white font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 transition-all"
+              className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-slate-50/50 hover:bg-white focus:bg-white font-bold focus:outline-hidden focus:ring-2 focus:ring-[#E31B23]/20 transition-all"
             />
           </div>
 
@@ -231,7 +231,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                 <Key className="w-3.5 h-3.5 text-amber-500" />
                 <span>عدد الأكواد المطلوبة:</span>
               </span>
-              <span className="text-[10px] text-indigo-600 font-bold">يمكنكِ تحديد أي عدد</span>
+              <span className="text-[10px] text-[#E31B23] font-bold">يمكنكِ تحديد أي عدد</span>
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -240,7 +240,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                 max="500"
                 value={codeCount}
                 onChange={(e) => setCodeCount(Math.max(1, parseInt(e.target.value) || 1))}
-                className="w-24 p-3 rounded-2xl border border-slate-200 text-sm bg-slate-50/50 hover:bg-white focus:bg-white font-black text-center focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                className="w-24 p-3 rounded-2xl border border-slate-200 text-sm bg-slate-50/50 hover:bg-white focus:bg-white font-black text-center focus:outline-hidden focus:ring-2 focus:ring-[#E31B23]/20 transition-all"
               />
               <div className="flex-1 flex items-center gap-1 overflow-x-auto py-1">
                 {[1, 5, 10, 25, 50].map((num) => (
@@ -249,7 +249,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                     type="button"
                     onClick={() => setCodeCount(num)}
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                      codeCount === num ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                      codeCount === num ? 'bg-[#E31B23] text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                     }`}
                   >
                     {num}
@@ -268,7 +268,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
           <button
             type="button"
             onClick={() => handleGenerateCodes(codeCount)}
-            className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-black text-sm transition-all shadow-md shadow-indigo-200 hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+            className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-[#E31B23] via-[#151515] to-[#B5121B] hover:from-[#B5121B] hover:to-[#16161A] text-white font-black text-sm transition-all shadow-md shadow-[#E31B23]/20 hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95"
           >
             <Sparkles className="w-4 h-4 text-amber-300" />
             <span>توليد ({codeCount}) كارت اشتراك فوري ✨</span>
@@ -328,7 +328,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
 
       {filteredCodes.length === 0 ? (
         <div className="bg-white border border-dashed border-slate-300 rounded-[32px] p-12 text-center space-y-4">
-          <div className="w-16 h-16 rounded-3xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-3xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center mx-auto">
             <Key className="w-8 h-8" />
           </div>
           <div>
@@ -340,7 +340,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
           <button
             type="button"
             onClick={() => handleGenerateCodes(5)}
-            className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors shadow-xs cursor-pointer"
+            className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors shadow-xs cursor-pointer"
           >
             توليد 5 كروت اشتراك الآن
           </button>
@@ -366,7 +366,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
 
                 <button
                   onClick={() => handleDeleteCode(code.code)}
-                  className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                  className="p-1 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15 rounded-lg transition-colors cursor-pointer"
                   title="حذف الكارت"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -407,7 +407,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                         <span className="font-black text-slate-900 text-sm tracking-wider">{code.code}</span>
                         <button
                           onClick={() => handleCopyCode(code.code)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-indigo-600 cursor-pointer"
+                          className="p-1 rounded-lg text-slate-400 hover:text-[#B5121B] cursor-pointer"
                           title="نسخ الكود"
                         >
                           {copiedCode === code.code ? (
@@ -448,7 +448,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                       <div className="flex items-center justify-center gap-1">
                         <button
                           onClick={() => setSelectedCardForModal(code)}
-                          className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-[11px] transition-colors flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] font-black text-[11px] transition-colors flex items-center gap-1 cursor-pointer"
                           title="معاينة كارت الاشتراك"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -456,7 +456,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
                         </button>
                         <button
                           onClick={() => handleDeleteCode(code.code)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded-lg transition-colors cursor-pointer"
+                          className="text-slate-400 hover:text-[#B5121B] p-1 rounded-lg transition-colors cursor-pointer"
                           title="حذف الكود"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -476,7 +476,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
           <div className="bg-white rounded-[36px] p-6 max-w-3xl w-full space-y-4 shadow-2xl relative">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
-                <Key className="w-4 h-4 text-indigo-600" />
+                <Key className="w-4 h-4 text-[#E31B23]" />
                 <span>معاينة كارت الاشتراك المعتمد</span>
               </h3>
               <button

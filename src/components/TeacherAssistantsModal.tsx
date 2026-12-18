@@ -60,7 +60,7 @@ export const ASSISTANT_SPECIALTIES: {
     label: 'إضافة وإدارة الكورسات والدروس والمحتوى',
     shortLabel: 'إدارة الدروس والمحتوى 📚',
     desc: 'يدخل فقط على قسم إضافة وتعديل الكورسات والفيديوهات وملفات الـ PDF والامتحانات دون عرض أي قسم آخر.',
-    badgeColor: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    badgeColor: 'bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] border-[#E31B23]/20',
     icon: BookOpen,
   },
 ];
@@ -242,7 +242,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/20 shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#E31B23] text-white flex items-center justify-center shadow-md shadow-[#E31B23]/20 shrink-0">
               <Users className="w-6 h-6" />
             </div>
             <div>
@@ -250,7 +250,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 <h3 className="text-lg font-black text-slate-900">
                   إضافة وإدارة المعلمين والمعلمات المساعدين
                 </h3>
-                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20">
                   منصة {ownerDisplayName}
                 </span>
               </div>
@@ -276,13 +276,13 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
             className={`p-3.5 rounded-2xl border text-xs font-black flex items-center gap-2.5 ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
+                : 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] border-[#E31B23]/20'
             }`}
           >
             {feedback.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-[#E31B23] shrink-0" />
             )}
             <span>{feedback.text}</span>
           </div>
@@ -295,7 +295,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
         >
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-indigo-600" />
+              <UserPlus className="w-4 h-4 text-[#E31B23]" />
               <span>
                 {editingAssistantId
                   ? 'تعديل بيانات المعلم / المعلمة المساعدة'
@@ -306,7 +306,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={resetForm}
-                className="text-xs font-black text-indigo-600 hover:underline cursor-pointer"
+                className="text-xs font-black text-[#E31B23] hover:underline cursor-pointer"
               >
                 + إلغاء التعديل وإضافة جديد
               </button>
@@ -322,7 +322,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 onClick={() => setAssistantGender('أنثى')}
                 className={`py-2.5 px-4 rounded-xl border-2 text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   assistantGender === 'أنثى'
-                    ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                    ? 'bg-[#E31B23] text-white border-[#E31B23] shadow-sm'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -334,7 +334,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 onClick={() => setAssistantGender('ذكر')}
                 className={`py-2.5 px-4 rounded-xl border-2 text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   assistantGender === 'ذكر'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    ? 'bg-[#E31B23] text-white border-[#E31B23] shadow-sm'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -356,7 +356,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 value={assistantName}
                 onChange={(e) => setAssistantName(e.target.value)}
                 placeholder={assistantGender === 'أنثى' ? 'مثال: أ/ سارة محمد' : 'مثال: أ/ أحمد طارق'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
               />
             </div>
 
@@ -370,7 +370,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 value={assistantAccountNumber}
                 onChange={(e) => setAssistantAccountNumber(e.target.value)}
                 placeholder="مثال: 01012345678 أو 5001"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-mono font-black focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-mono font-black focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                 dir="ltr"
               />
             </div>
@@ -385,7 +385,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                 value={assistantPassword}
                 onChange={(e) => setAssistantPassword(e.target.value)}
                 placeholder="اكتب كلمة المرور..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-mono font-black focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-mono font-black focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
                 dir="ltr"
               />
             </div>
@@ -407,14 +407,14 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                     onClick={() => setAssistantSpecialty(spec.id)}
                     className={`p-3.5 rounded-2xl border-2 text-right transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                       isSelected
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-lg shadow-indigo-600/20'
+                        ? 'bg-[#E31B23] text-white border-[#E31B23] shadow-lg shadow-[#E31B23]/20'
                         : 'bg-white hover:bg-slate-100/80 text-slate-800 border-slate-200'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div
                         className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                          isSelected ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-600'
+                          isSelected ? 'bg-white/20 text-white' : 'bg-[#E31B23]/10 text-[#E31B23]'
                         }`}
                       >
                         <Icon className="w-4 h-4" />
@@ -433,7 +433,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                       <div className="text-xs font-black">{spec.label}</div>
                       <p
                         className={`text-[10px] mt-1 leading-relaxed ${
-                          isSelected ? 'text-indigo-100' : 'text-slate-500'
+                          isSelected ? 'text-[#FFFFFF]' : 'text-slate-500'
                         }`}
                       >
                         {spec.desc}
@@ -448,7 +448,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="submit"
-              className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-md shadow-indigo-600/20 flex items-center gap-2 cursor-pointer transition-all"
+              className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs shadow-md shadow-[#E31B23]/20 flex items-center gap-2 cursor-pointer transition-all"
             >
               <UserPlus className="w-4 h-4" />
               <span>
@@ -502,8 +502,8 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                             <span
                               className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
                                 isFemale
-                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                  ? 'bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20'
+                                  : 'bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]'
                               }`}
                             >
                               {isFemale ? '👩‍🏫 معلمة مساعدة' : '👨‍🏫 معلم مساعد'}
@@ -527,7 +527,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteAssistant(assistant)}
-                            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] transition-colors cursor-pointer"
                             title="حذف الحساب"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -554,7 +554,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                                 navigator.clipboard.writeText(loginNum);
                                 showToast('تم نسخ رقم الدخول');
                               }}
-                              className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-[#B5121B] cursor-pointer"
                               title="نسخ الرقم"
                             >
                               <Copy className="w-3 h-3" />
@@ -568,7 +568,7 @@ export const TeacherAssistantsModal: React.FC<Props> = ({
                             <span>كلمة المرور:</span>
                           </span>
                           <span
-                            className="font-mono font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100"
+                            className="font-mono font-black text-[#E31B23] bg-[#E31B23]/10 px-2 py-0.5 rounded border border-[#E31B23]/20"
                             dir="ltr"
                           >
                             {assistant.password ? assistant.password : 'مشفّرة ومحفوظة 🔒'}

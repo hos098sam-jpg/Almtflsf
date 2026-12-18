@@ -186,7 +186,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
     return (
       <div className="max-w-2xl mx-auto py-16 px-4 text-center animate-fadeIn" dir="rtl">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[32px] p-8 shadow-xl space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center mx-auto">
             <AlertCircle className="w-8 h-8" />
           </div>
           <h2 className="text-2xl font-black text-slate-900 dark:text-white">
@@ -197,7 +197,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           </p>
           <button
             onClick={() => onNavigate('teacher_dashboard')}
-            className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md cursor-pointer"
+            className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md cursor-pointer"
           >
             العودة إلى لوحة تحكم المعلم
           </button>
@@ -214,7 +214,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl shadow-xl border text-xs sm:text-sm font-black flex items-center gap-2.5 ${
             toastMsg.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/30'
-              : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/30'
+              : 'bg-[#E31B23] text-white border-[#E31B23] shadow-[#E31B23]/30'
           }`}
         >
           {toastMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
@@ -233,7 +233,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs font-black px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+          <span className="text-xs font-black px-3 py-1 rounded-full bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/35">
             المادة المعتمدة: {teacherSubject}
           </span>
         </div>
@@ -244,7 +244,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
         {/* Title Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-3.5">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center shrink-0">
+            <div className="w-14 h-14 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] border border-[#E31B23]/20 dark:border-[#E31B23]/35 flex items-center justify-center shrink-0">
               <BookOpen className="w-7 h-7" />
             </div>
             <div>
@@ -270,7 +270,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
               onChange={(e) => setCourseTitle(e.target.value)}
               placeholder="مثال: كورس الشرح والمراجعة في مادة الفلسفة — الصف الأول الثانوي"
               required
-              className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-bold focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-bold focus:outline-none focus:border-[#E31B23] text-right"
             />
           </div>
 
@@ -283,7 +283,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
               <select
                 value={deliveryMode}
                 onChange={(e) => setDeliveryMode(e.target.value as CourseDeliveryMode)}
-                className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-indigo-500 text-right"
+                className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-[#E31B23] text-right"
               >
                 <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
                 <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
@@ -301,7 +301,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   setCourseYear(newGrade);
                   setCourseDivision('بكالوريا');
                 }}
-                className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-indigo-500 text-right"
+                className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-[#E31B23] text-right"
               >
                 <option value="الصف الأول الثانوي">الصف الأول الثانوي — مادة الفلسفة</option>
               </select>
@@ -360,12 +360,12 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           </div>
 
           {/* Row 3.5: Payment Phone & Wallet QR Barcode (for paid courses) */}
-          <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 space-y-4">
+          <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/30 dark:border-[#E31B23]/35 space-y-4">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-black text-indigo-950 dark:text-indigo-200">
+              <h4 className="text-xs font-black text-[#151515] dark:text-[#FFFFFF]">
                 📱 بيانات استلام تحويلات فودافون كاش لهذا الكورس (رقم الهاتف أو باركود QR Code)
               </h4>
-              <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-800 px-2.5 py-0.5 rounded-full border border-indigo-100">
+              <span className="text-[10px] font-bold text-[#E31B23] dark:text-[#E31B23] bg-white dark:bg-slate-800 px-2.5 py-0.5 rounded-full border border-[#E31B23]/20">
                 اختياري - يظهر للطالب عند الاشتراك
               </span>
             </div>
@@ -394,7 +394,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                 </label>
                 <div className="flex items-center gap-3">
                   {coursePaymentQrCode ? (
-                    <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-white border border-indigo-200 shrink-0 p-1">
+                    <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-white border border-[#E31B23]/20 shrink-0 p-1">
                       <img
                         src={coursePaymentQrCode}
                         alt="QR Code"
@@ -403,7 +403,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                       <button
                         type="button"
                         onClick={() => setCoursePaymentQrCode('')}
-                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center font-black"
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-[#E31B23] text-white text-[9px] flex items-center justify-center font-black"
                         title="حذف صورة الباركود"
                       >
                         ✕
@@ -415,7 +415,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                       type="file"
                       accept="image/*"
                       onChange={handleQrCodeUpload}
-                      className="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-white file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
+                      className="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-white file:text-[#E31B23] hover:file:bg-[#E31B23]/15 cursor-pointer"
                     />
                     <p className="text-[10px] text-slate-500 mt-1">
                       ارفع صورة باركود (QR) فودافون كاش ليقوم الطالب بمسحه مباشرة عند التحويل اليدوي.
@@ -456,7 +456,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   <button
                     type="button"
                     onClick={() => setCourseCoverImage('')}
-                    className="absolute top-2 left-2 w-6 h-6 rounded-full bg-rose-600 text-white text-xs font-black flex items-center justify-center cursor-pointer shadow"
+                    className="absolute top-2 left-2 w-6 h-6 rounded-full bg-[#E31B23] text-white text-xs font-black flex items-center justify-center cursor-pointer shadow"
                     title="حذف الصورة"
                   >
                     ✕
@@ -482,7 +482,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                   type="file"
                   accept="image/*"
                   onChange={handleImageUpload}
-                  className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
+                  className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-[#E31B23]/10 file:text-[#E31B23] hover:file:bg-[#E31B23]/15 cursor-pointer"
                 />
                 <p className="text-[11px] text-slate-400">
                   يمكنك رفع صورة من جهازك أو لصق رابط مباشر (اختياري).
@@ -495,7 +495,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
           <div className="flex items-center gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"
-              className="flex-1 py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 py-4 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-sm transition-all shadow-lg shadow-[#E31B23]/20 flex items-center justify-center gap-2 cursor-pointer"
             >
               <Save className="w-5 h-5" />
               <span>{existingCourse ? 'حفظ التعديلات' : 'إنشاء الكورس والبدء في إضافة الدروس 🚀'}</span>

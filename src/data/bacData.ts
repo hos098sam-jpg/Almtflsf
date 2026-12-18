@@ -7,7 +7,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'الرياضيات',
     iconName: 'Calculator',
     branch: 'scientific',
-    color: 'from-blue-600 to-indigo-700',
+    color: 'from-[#151515] to-[#27272A]',
     chapters: [
       'النهايات والاتصال والمقاربــات',
       'الاشتقاق وتطبيقاته ودراسة التابع',
@@ -28,7 +28,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'الفيزياء',
     iconName: 'Zap',
     branch: 'scientific',
-    color: 'from-amber-500 to-orange-600',
+    color: 'from-[#E31B23] to-[#B5121B]',
     chapters: [
       'النواس المرن والاهتزازات الميكانيكية',
       'النواس الثقلي والنواس الفتل',
@@ -49,7 +49,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'الفلسفة والمنطق',
     iconName: 'FlaskConical',
     branch: 'scientific',
-    color: 'from-emerald-500 to-teal-600',
+    color: 'from-[#E31B23] to-[#B5121B]',
     chapters: [
       'الفلسفة والمنطق النووية والتحولات',
       'الغازات الحقيقية والمثالية',
@@ -70,7 +70,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'علم الأحياء (العلوم)',
     iconName: 'Dna',
     branch: 'scientific',
-    color: 'from-green-600 to-emerald-700',
+    color: 'from-[#151515] to-[#27272A]',
     chapters: [
       'الجهاز العصبي والخلايا العصبية والسيالة',
       'المستقبلات الحسية (العين، الأذن، الجلد)',
@@ -86,7 +86,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'الفلسفة والعلوم الإنسانية',
     iconName: 'BookOpenCheck',
     branch: 'literary',
-    color: 'from-purple-600 to-violet-700',
+    color: 'from-[#E31B23] to-[#B5121B]',
     chapters: [
       'المعرفة ومذاهبها الفلسفية',
       'الأخلاق والقيم الإنسانية',
@@ -101,7 +101,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'التاريخ الحديث والمعاصر',
     iconName: 'Landmark',
     branch: 'literary',
-    color: 'from-rose-600 to-red-700',
+    color: 'from-[#151515] to-[#27272A]',
     chapters: [
       'الوطن العربي في مواجهة العثمانيين والاستعمار',
       'الثورات الوطنية ومراحل الاستقلال في سوريا والوطن العربي',
@@ -115,7 +115,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'الجغرافيا الاقتصادية والبشرية',
     iconName: 'Globe',
     branch: 'literary',
-    color: 'from-sky-600 to-blue-700',
+    color: 'from-[#E31B23] to-[#B5121B]',
     chapters: [
       'الموارد الطبيعية ومصادر الطاقة العالمية',
       'التكتلات الاقتصادية الكبرى في العالم',
@@ -130,7 +130,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'اللغة العربية وآدابها',
     iconName: 'BookMarked',
     branch: 'both',
-    color: 'from-yellow-600 to-amber-700',
+    color: 'from-[#151515] to-[#27272A]',
     chapters: [
       'قضايا وطنية وقومية في الشعر العربي',
       'الأدب الاجتماعي وقضايا المجتمع',
@@ -145,7 +145,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'اللغة الإنجليزية (English)',
     iconName: 'Languages',
     branch: 'both',
-    color: 'from-indigo-600 to-blue-700',
+    color: 'from-[#E31B23] to-[#B5121B]',
     chapters: [
       'Unit 1: Law and Society',
       'Unit 2: Migration & Global Challenges',
@@ -160,7 +160,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'اللغة الفرنسية (Français)',
     iconName: 'MessageSquareText',
     branch: 'both',
-    color: 'from-cyan-600 to-sky-700',
+    color: 'from-[#151515] to-[#27272A]',
     chapters: [
       'Dossier 1: Engagement citoyen et solidarité',
       'Dossier 2: Environnement et écologie',
@@ -174,7 +174,7 @@ export const BAC_SUBJECTS: SubjectInfo[] = [
     name: 'التربية الوطنية',
     iconName: 'Award',
     branch: 'both',
-    color: 'from-slate-600 to-zinc-700',
+    color: 'from-[#27272A] to-[#0D0D0F]',
     chapters: [
       'الدولة والدستور والمواطنة الفاعلة',
       'المجتمع المدني وحقوق الإنسان',

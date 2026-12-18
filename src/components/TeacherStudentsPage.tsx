@@ -131,7 +131,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={() => onNavigate('teacher_progress')}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-black cursor-pointer hover:bg-indigo-100 transition-all"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/35 text-xs font-black cursor-pointer hover:bg-[#E31B23]/15 transition-all"
           >
             <span>متابعة تقدم ومستوى الطلاب 📊</span>
           </button>
@@ -139,14 +139,14 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
       </div>
 
       {/* Header Banner */}
-      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-600/40 border border-indigo-400/30 flex items-center justify-center text-white shrink-0 shadow-lg">
-            <Users className="w-8 h-8 text-indigo-300" />
+          <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/40 border border-[#E31B23]/30 flex items-center justify-center text-white shrink-0 shadow-lg">
+            <Users className="w-8 h-8 text-[#E4E4E7]" />
           </div>
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-xs font-black text-indigo-300 bg-indigo-500/20 px-2.5 py-0.5 rounded-full border border-indigo-400/30">
+              <span className="text-xs font-black text-[#E4E4E7] bg-[#E31B23]/20 px-2.5 py-0.5 rounded-full border border-[#E31B23]/30">
                 سجل الطلاب المعتمدين (صفحة كاملة)
               </span>
             </div>
@@ -166,13 +166,13 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
             <p className="text-[10px] text-slate-400 font-bold">إجمالي الطلاب</p>
             <p className="text-xl font-black text-white">{totalEnrolledCount}</p>
           </div>
-          <div className="px-4 py-2.5 rounded-2xl bg-blue-500/20 backdrop-blur-md border border-blue-400/30 text-center">
-            <p className="text-[10px] text-blue-300 font-bold">بنين (طلاب)</p>
-            <p className="text-xl font-black text-blue-200">{boysCount}</p>
+          <div className="px-4 py-2.5 rounded-2xl bg-[#151515]/20 backdrop-blur-md border border-[#27272A]/30 text-center">
+            <p className="text-[10px] text-[#E4E4E7] font-bold">بنين (طلاب)</p>
+            <p className="text-xl font-black text-[#FFFFFF]">{boysCount}</p>
           </div>
-          <div className="px-4 py-2.5 rounded-2xl bg-rose-500/20 backdrop-blur-md border border-rose-400/30 text-center">
-            <p className="text-[10px] text-rose-300 font-bold">بنات (طالبات)</p>
-            <p className="text-xl font-black text-rose-200">{girlsCount}</p>
+          <div className="px-4 py-2.5 rounded-2xl bg-[#E31B23]/20 backdrop-blur-md border border-[#E31B23]/30 text-center">
+            <p className="text-[10px] text-[#E4E4E7] font-bold">بنات (طالبات)</p>
+            <p className="text-xl font-black text-[#FFFFFF]">{girlsCount}</p>
           </div>
         </div>
       </div>
@@ -188,7 +188,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث بالاسم، رقم هاتف الطالب، أو رقم ولي الأمر..."
-              className="w-full pr-10 pl-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full pr-10 pl-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#E31B23] text-right"
             />
           </div>
 
@@ -197,7 +197,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
             <select
               value={selectedCourseId}
               onChange={(e) => setSelectedCourseId(e.target.value)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 text-right"
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#E31B23] text-right"
             >
               <option value="all">كافة الكورسات الخاصة بي ({myCourses.length})</option>
               {myCourses.map((c) => (
@@ -224,7 +224,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
               onClick={() => setGenderFilter('ذكر')}
               className={`flex-1 py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${
                 genderFilter === 'ذكر'
-                  ? 'bg-blue-600 text-white shadow-xs'
+                  ? 'bg-[#151515] text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
@@ -234,7 +234,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
               onClick={() => setGenderFilter('أنثى')}
               className={`flex-1 py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${
                 genderFilter === 'أنثى'
-                  ? 'bg-rose-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
@@ -285,8 +285,8 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
                       <div
                         className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 shadow-inner ${
                           isFemale
-                            ? 'bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
-                            : 'bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                            ? 'bg-[#E31B23]/10 text-[#E31B23] dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/35'
+                            : 'bg-[#F3F4F6] text-[#151515] dark:bg-[#16161A] dark:text-[#FFFFFF] border border-[#E4E4E7] dark:border-[#27272A]'
                         }`}
                       >
                         {student.name ? student.name.charAt(0) : 'ط'}
@@ -299,8 +299,8 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
                           <span
                             className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
                               isFemale
-                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'
-                                : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                                ? 'bg-[#E31B23]/10 text-[#E31B23] dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]'
+                                : 'bg-[#F3F4F6] text-[#151515] dark:bg-[#16161A]/50 dark:text-[#FFFFFF]'
                             }`}
                           >
                             {isFemale ? 'طالبة (بنات)' : 'طالب (بنين)'}
@@ -343,7 +343,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
                     {student.governorate && (
                       <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                         <span className="text-slate-400 font-medium">المحافظة:</span>
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                        <span className="font-bold text-[#E31B23] dark:text-[#E31B23]">
                           {student.governorate}
                         </span>
                       </div>
@@ -357,7 +357,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
                       {studentCourses.map((c) => (
                         <span
                           key={c.id}
-                          className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 truncate max-w-[180px]"
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/35 truncate max-w-[180px]"
                         >
                           {c.title}
                         </span>
@@ -372,7 +372,7 @@ export const TeacherStudentsPage: React.FC<TeacherStudentsPageProps> = ({
                     href={directParentFollowUpUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-600 hover:from-emerald-500 hover:to-emerald-500 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
                     title="فتح واتساب المدرس مباشرة داخل محادثة ولي الأمر برسالة التقرير المنظمة والجاهزة للإرسال"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />

@@ -386,7 +386,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
       {toast && (
         <div
           className={`p-4 rounded-2xl text-white text-xs sm:text-sm font-bold flex items-center justify-between shadow-xl transition-all ${
-            toast.type === 'success' ? 'bg-emerald-600' : 'bg-rose-600'
+            toast.type === 'success' ? 'bg-emerald-600' : 'bg-[#E31B23]'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -400,7 +400,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
       )}
 
       {/* Hero / Overview Header */}
-      <div className="rounded-[36px] bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-white p-6 sm:p-10 border border-slate-800 shadow-2xl space-y-6">
+      <div className="rounded-[36px] bg-gradient-to-br from-slate-950 via-slate-900 to-[#151515] text-white p-6 sm:p-10 border border-slate-800 shadow-2xl space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2">
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -437,9 +437,9 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
         {/* Error Banner with Retry */}
         {loadError && (
-          <div className="p-3.5 rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-200 flex items-center justify-between gap-3 text-xs font-bold">
+          <div className="p-3.5 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/40 text-[#FFFFFF] flex items-center justify-between gap-3 text-xs font-bold">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-300" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#E4E4E7]" />
               <span>{loadError}</span>
             </div>
             <button
@@ -448,7 +448,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 fetchGatewayData();
                 fetchCoupons();
               }}
-              className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-black text-[11px] shrink-0 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-[11px] shrink-0 cursor-pointer"
             >
               إعادة المحاولة
             </button>
@@ -460,7 +460,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-1.5">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-bold">إجمالي الطلبات</span>
-              <Users className="w-4 h-4 text-indigo-400" />
+              <Users className="w-4 h-4 text-[#E31B23]" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-white">{totalOrdersCount}</div>
             <span className="text-[10px] text-slate-500 font-bold block">طلب مسجل بالمنظومة</span>
@@ -484,15 +484,15 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
             <span className="text-[10px] text-emerald-300/70 font-bold block">تم التفعيل والتسليم الفوري</span>
           </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-indigo-950/40 border border-indigo-500/30 space-y-1.5">
-            <div className="flex items-center justify-between text-indigo-300">
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#0D0D0F]/40 border border-[#E31B23]/30 space-y-1.5">
+            <div className="flex items-center justify-between text-[#E4E4E7]">
               <span className="text-xs font-bold">إجمالي المتحصلات</span>
-              <DollarSign className="w-4 h-4 text-indigo-400" />
+              <DollarSign className="w-4 h-4 text-[#E31B23]" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-indigo-300">
+            <div className="text-2xl sm:text-3xl font-black text-[#E4E4E7]">
               {(Number(totalRevenue) || 0).toLocaleString()} <span className="text-sm font-bold">ج.م</span>
             </div>
-            <span className="text-[10px] text-indigo-300/70 font-bold block">تحويلات فودافون كاش المعتمدة</span>
+            <span className="text-[10px] text-[#E4E4E7]/70 font-bold block">تحويلات فودافون كاش المعتمدة</span>
           </div>
         </div>
       </div>
@@ -507,7 +507,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <FileText className="w-4 h-4 text-indigo-500" />
+          <FileText className="w-4 h-4 text-[#E31B23]" />
           <span>طلبات تحويل فودافون كاش ({orders.length})</span>
           {pendingOrdersCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
@@ -548,7 +548,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <Tag className="w-4 h-4 text-rose-500" />
+          <Tag className="w-4 h-4 text-[#E31B23]" />
           <span>أكواد الخصم والكوبونات ({coupons.length})</span>
         </button>
 
@@ -560,7 +560,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <Radio className="w-4 h-4 text-sky-500" />
+          <Radio className="w-4 h-4 text-[#52525B]" />
           <span>سجل الرسائل الواردة ({unmatchedCount})</span>
         </button>
       </div>
@@ -619,8 +619,8 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                 onClick={() => setOrderFilter('Rejected')}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   orderFilter === 'Rejected'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                    ? 'bg-[#E31B23] text-white'
+                    : 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] hover:bg-[#E31B23]/15'
                 }`}
               >
                 مرفوض ({orders.filter((o) => o.status === 'Rejected').length})
@@ -635,7 +635,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث باسم الطالب، رقم الهاتف، رقم العملية، أو عنوان الكورس..."
-              className="w-full pl-4 pr-11 py-3.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-slate-50/50"
+              className="w-full pl-4 pr-11 py-3.5 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] bg-slate-50/50"
             />
             <Search className="w-4 h-4 text-slate-400 absolute right-4 top-4 pointer-events-none" />
           </div>
@@ -643,7 +643,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           {/* Orders Table */}
           {loadingOrders ? (
             <div className="py-16 text-center text-slate-400 space-y-2">
-              <RefreshCw className="w-8 h-8 animate-spin mx-auto text-indigo-500" />
+              <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#E31B23]" />
               <p className="text-xs font-bold">جاري تحميل سجل الطلبات...</p>
             </div>
           ) : filteredOrders.length === 0 ? (
@@ -692,7 +692,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                       <td className="p-3.5 space-y-1">
                         <div className="font-bold text-slate-900 truncate max-w-xs">{order.courseTitle}</div>
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-black text-indigo-700 font-mono text-xs">
+                          <span className="font-black text-[#E31B23] font-mono text-xs">
                             {order.finalAmount} ج.م
                           </span>
                           {order.discountAmount > 0 && (
@@ -703,8 +703,8 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                           <span
                             className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
                               order.paymentMethod === 'instapay'
-                                ? 'bg-purple-100 text-purple-800'
-                                : 'bg-rose-100 text-rose-800'
+                                ? 'bg-[#F3F4F6] dark:bg-[#27272A] text-[#151515] dark:text-[#FFFFFF]'
+                                : 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF]'
                             }`}
                           >
                             {order.paymentMethod === 'instapay' ? 'InstaPay ⚡' : 'فودافون كاش 📱'}
@@ -720,9 +720,9 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                           </span>
                         </div>
                         {order.transactionId && (
-                          <div className="text-[11px] text-indigo-700">
+                          <div className="text-[11px] text-[#E31B23]">
                             <span className="text-slate-400 text-[10px]">رقم العملية: </span>
-                            <span className="font-mono font-bold select-all bg-indigo-50 px-1.5 py-0.5 rounded">
+                            <span className="font-mono font-bold select-all bg-[#E31B23]/10 px-1.5 py-0.5 rounded">
                               {order.transactionId}
                             </span>
                           </div>
@@ -757,8 +757,8 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                             <span>بانتظار مراجعة الإيصال ⏳</span>
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-black inline-flex items-center gap-1">
-                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                          <span className="px-2.5 py-1 rounded-full bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] text-[11px] font-black inline-flex items-center gap-1">
+                            <XCircle className="w-3.5 h-3.5 text-[#E31B23]" />
                             <span>مرفوض</span>
                           </span>
                         )}
@@ -778,7 +778,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
                             <button
                               onClick={() => handleRejectOrder(order.id)}
-                              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#B5121B] dark:text-[#FFFFFF] text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer"
                               title="رفض الطلب"
                             >
                               <XCircle className="w-3.5 h-3.5" />
@@ -839,7 +839,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   </div>
                   <div>
                     <span className="text-slate-400 block">طريقة التحويل:</span>
-                    <span className="font-black text-indigo-700">
+                    <span className="font-black text-[#E31B23]">
                       فودافون كاش (Vodafone Cash)
                     </span>
                   </div>
@@ -857,7 +857,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRejectOrder(previewReceiptOrder.id)}
-                      className="px-5 bg-rose-100 hover:bg-rose-200 text-rose-800 font-black py-3 rounded-2xl text-xs sm:text-sm transition cursor-pointer"
+                      className="px-5 bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#B5121B] dark:text-[#FFFFFF] font-black py-3 rounded-2xl text-xs sm:text-sm transition cursor-pointer"
                     >
                       ❌ رفض الطلب
                     </button>
@@ -975,9 +975,9 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
           {/* Simulator Output Preview */}
           {simResult && (
-            <div className="p-5 sm:p-6 rounded-2xl bg-slate-50 border-2 border-indigo-200 space-y-4 animate-fadeIn">
+            <div className="p-5 sm:p-6 rounded-2xl bg-slate-50 border-2 border-[#E31B23]/20 space-y-4 animate-fadeIn">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-indigo-900 flex items-center gap-1.5">
+                <span className="text-xs font-black text-[#151515] flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <span>نتيجة التحليل والمعالجة بالسيرفر:</span>
                 </span>
@@ -1003,7 +1003,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
                 <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
                   <span className="text-[10px] font-bold text-slate-400 block">رقم العملية (Transaction ID):</span>
-                  <span className="text-base font-black text-indigo-700 font-mono">
+                  <span className="text-base font-black text-[#E31B23] font-mono">
                     {simResult?.result?.transactionId || 'غير متوفر'}
                   </span>
                 </div>
@@ -1054,7 +1054,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   onChange={(e) => setWalletInput(e.target.value)}
                   placeholder="01030102744"
                   dir="ltr"
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-right bg-slate-50"
+                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] text-right bg-slate-50"
                 />
                 <span className="text-[10px] text-slate-400 block font-medium">
                   هذا هو الرقم الذي يظهر لكافة الطلاب في واجهة الدفع لتحويل المبلغ إليه.
@@ -1064,13 +1064,13 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
-                    <Lock className="w-4 h-4 text-indigo-600" />
+                    <Lock className="w-4 h-4 text-[#E31B23]" />
                     <span>مفتاح الأمان السري (Webhook Secret Token):</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowSecret(!showSecret)}
-                    className="text-[10px] font-bold text-indigo-600 hover:underline"
+                    className="text-[10px] font-bold text-[#E31B23] hover:underline"
                   >
                     {showSecret ? 'إخفاء' : 'إظهار'}
                   </button>
@@ -1081,7 +1081,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   onChange={(e) => setSecretInput(e.target.value)}
                   placeholder="أدخل مفتاح Webhook السري الجديد (اختياري)"
                   dir="ltr"
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-right bg-slate-50"
+                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] text-right bg-slate-50"
                 />
                 <span className="text-[10px] text-slate-400 block font-medium">
                   يتم إدراجه في إعدادات تطبيق الـ SMS على الهاتف لتوثيق أن الطلب قادم من هاتفك المخصص حصراً.
@@ -1091,7 +1091,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
               <button
                 type="submit"
                 disabled={isSavingConfig}
-                className="px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="px-6 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {isSavingConfig ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1104,9 +1104,9 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           </div>
 
           {/* Android Phone Step-by-Step Setup Guide */}
-          <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white border border-slate-800 rounded-[32px] p-6 sm:p-8 shadow-xl space-y-6">
+          <div className="bg-gradient-to-br from-slate-900 to-[#151515] text-white border border-slate-800 rounded-[32px] p-6 sm:p-8 shadow-xl space-y-6">
             <div className="space-y-1">
-              <span className="text-xs font-black bg-indigo-500/30 text-indigo-300 px-3 py-1 rounded-full border border-indigo-400/40 inline-block">
+              <span className="text-xs font-black bg-[#E31B23]/30 text-[#E4E4E7] px-3 py-1 rounded-full border border-[#E31B23]/40 inline-block">
                 دليل ربط هاتف الأندرويد المخصص 📱
               </span>
               <h3 className="text-xl font-black">
@@ -1219,7 +1219,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
 
             <button
               onClick={() => setShowAddCoupon(!showAddCoupon)}
-              className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-indigo-200 self-start"
+              className="px-4 py-2.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-[#E31B23]/20 self-start"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة كود خصم جديد</span>
@@ -1239,7 +1239,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                     value={newCouponCode}
                     onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
                     placeholder="مثال: PHYSICS2027"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-xs uppercase focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-xs uppercase focus:ring-2 focus:ring-[#E31B23]"
                     required
                   />
                 </div>
@@ -1315,7 +1315,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           {/* Coupons Table */}
           {loadingCoupons ? (
             <div className="py-12 text-center text-slate-400">
-              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-indigo-500" />
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#E31B23]" />
             </div>
           ) : coupons.length === 0 ? (
             <div className="py-12 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
@@ -1338,7 +1338,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   {coupons.map((c) => (
                     <tr key={c.id || c.code} className="hover:bg-slate-50">
                       <td className="p-3">
-                        <span className="font-mono font-black text-indigo-700 bg-indigo-50 px-2 py-1 rounded select-all">
+                        <span className="font-mono font-black text-[#E31B23] bg-[#E31B23]/10 px-2 py-1 rounded select-all">
                           {c.code}
                         </span>
                       </td>
@@ -1354,7 +1354,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                       <td className="p-3 text-center">
                         <button
                           onClick={() => handleDeleteCoupon(c.code)}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
+                          className="p-1.5 rounded-lg text-[#E31B23] hover:bg-[#E31B23]/15 transition-all cursor-pointer"
                           title="حذف الكوبون"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1413,7 +1413,7 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
                   <div className="flex flex-wrap items-center gap-3 text-[11px] pt-1 text-slate-600 font-bold">
                     <span>المبلغ: <b className="text-emerald-700">{item.amount} ج.م</b></span>
                     <span>المحول: <b className="font-mono">{item.senderPhone}</b></span>
-                    <span>العملية: <b className="font-mono text-indigo-700">{item.transactionId}</b></span>
+                    <span>العملية: <b className="font-mono text-[#E31B23]">{item.transactionId}</b></span>
                   </div>
                 </div>
               ))}

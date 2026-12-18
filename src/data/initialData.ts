@@ -28,11 +28,15 @@ import { deleteMuxVideoFromServer } from '../utils/muxUploadClient';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { isPlaceholderPersonName, resolvePreferredPersonName } from '../utils/nameUtils';
 import {
+  DEFAULT_READ_TIMEOUT_MS,
+  createAbortTimeout,
   deleteCourseFromSupabase,
   deleteUserFromSupabase,
   getLastSupabaseError,
   loadAccessCodesFromSupabase,
+  loadCoursesCatalogFromSupabase,
   loadCoursesFromSupabase,
+  loadPublicTeachersFromSupabase,
   loadStoreKeyFromSupabase,
   loadSubmissionsFromSupabase,
   loadUsersFromSupabase,
@@ -46,6 +50,7 @@ import {
   saveUsersToSupabase,
   saveWalletCodesToSupabase,
   subscribeToSupabaseRealtime,
+  withTimeout,
 } from '../lib/supabaseSync';
 
 export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
@@ -231,9 +236,16 @@ export async function saveToCloud(collectionName: string, data: any): Promise<bo
   });
 }
 
-export async function loadFromCloud(collectionName: string, _preferCacheFirst: boolean = true): Promise<any | null> {
+export async function loadFromCloud(
+  collectionName: string,
+  _preferCacheFirst: boolean = true,
+  options?: { knownHasToken?: boolean; summaryOnly?: boolean }
+): Promise<any | null> {
   const activeUser = getCurrentUser();
-  const hasToken = Boolean(await getClientAuthToken());
+  const hasToken =
+    typeof options?.knownHasToken === 'boolean'
+      ? options.knownHasToken
+      : Boolean(await getClientAuthToken());
   const activeEmail = (activeUser?.email || '').trim().toLowerCase();
   const isPrivileged =
     hasToken &&
@@ -251,7 +263,10 @@ export async function loadFromCloud(collectionName: string, _preferCacheFirst: b
     notifyCloudStatus('connecting');
     let sbResult: any = null;
     if (collectionName === "courses") {
-      sbResult = await loadCoursesFromSupabase();
+      sbResult =
+        options?.summaryOnly && !isPrivileged
+          ? await loadCoursesCatalogFromSupabase()
+          : await loadCoursesFromSupabase({ includeProtectedMedia: hasToken });
     } else if (collectionName === "users") {
       sbResult = await loadUsersFromSupabase(isPrivileged, activeUser?.id);
     } else if (collectionName === "accessCodes" || collectionName === "access_codes") {
@@ -830,6 +845,40 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
       }));
       courseMap.set(inc.id, { ...inc, lessons: cleanedLessons });
     } else {
+      const baseIsSummary = Boolean(base._isCatalogSummary);
+      const incIsSummary = Boolean(inc._isCatalogSummary);
+      const baseHasContent = !baseIsSummary && ((base.lessons?.length || 0) > 0 || (base.exams?.length || 0) > 0);
+      const incHasContent = !incIsSummary && ((inc.lessons?.length || 0) > 0 || (inc.exams?.length || 0) > 0);
+
+      // If incoming is a lightweight catalog summary, never wipe out already-loaded lessons/exams/paymentQrCode
+      if (incIsSummary && (baseHasContent || !baseIsSummary)) {
+        const { lessons: _incL, exams: _incE, _isCatalogSummary: _incFlag, ...incMeta } = inc;
+        courseMap.set(inc.id, {
+          ...base,
+          ...incMeta,
+          lessons: base.lessons || [],
+          exams: base.exams || [],
+          paymentQrCode: base.paymentQrCode || inc.paymentQrCode,
+          _isCatalogSummary: baseIsSummary,
+        });
+        return;
+      }
+
+      // If base is a lightweight summary and incoming is full, promote cleanly to full
+      if (baseIsSummary && (!incIsSummary || incHasContent)) {
+        const cleanedLessons = (inc.lessons || []).map((l) => ({
+          ...l,
+          videos: cleanLessonVideos(l.videos),
+        }));
+        courseMap.set(inc.id, {
+          ...base,
+          ...inc,
+          lessons: cleanedLessons,
+          _isCatalogSummary: false,
+        });
+        return;
+      }
+
       const baseRev = Number((base as any).revision || 0);
       const incRev = Number((inc as any).revision || 0);
       const baseTime = getSafeCourseTimestamp(base.updatedAt || base.createdAt);
@@ -847,6 +896,7 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
           ...base,
           ...inc,
           lessons: mergedLessons,
+          _isCatalogSummary: false,
         });
       } else {
         const mergedLessons = mergeLessonsList(inc.lessons || [], base.lessons || []).map((l) => ({
@@ -857,6 +907,7 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
           ...inc,
           ...base,
           lessons: mergedLessons,
+          _isCatalogSummary: false,
         });
       }
     }
@@ -2101,8 +2152,103 @@ export async function forcePushAllToCloud() {
 
 // === ASYNC LOAD FROM SUPABASE CLOUD WITH DEMO DATA FILTERING ===
 
-export async function loadAllFromCloud() {
+async function fetchJsonWithTimeout(url: string, headers: Record<string, string>, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
+  const { signal, clear } = createAbortTimeout(timeoutMs);
+  try {
+    const res = await fetch(url, { headers, ...(signal ? { signal } : {}) });
+    return res.ok ? await res.json().catch(() => null) : null;
+  } catch {
+    return null;
+  } finally {
+    clear();
+  }
+}
+
+/**
+ * Fast initial-paint catalog fetch (Stale-While-Revalidate companion).
+ * Loads only lightweight course metadata, platform settings, deleted IDs, and public teachers
+ * in parallel with a strict 4-second timeout—skipping lessons, exam questions, and submissions.
+ */
+export async function loadEssentialCatalogFromCloud(): Promise<{
+  courses: Course[] | null;
+  settings: PlatformSettings | null;
+  teachers: User[] | null;
+}> {
+  if (!isSupabaseConfigured()) {
+    const headers = await getClientAuthHeaders();
+    const sData = await fetchJsonWithTimeout('/api/platform-data', headers, DEFAULT_READ_TIMEOUT_MS);
+    if (!sData) return { courses: null, settings: null, teachers: null };
+    syncDeletedIds(
+      sData.deletedCourseIds,
+      sData.deletedUserIds,
+      sData.deletedExamIds,
+      sData.deletedNotificationIds,
+      sData.deletedCouponIds
+    );
+    const deletedCourseIds = getDeletedCourseIds();
+    const nextCourses = Array.isArray(sData.courses)
+      ? mergeCourses(
+          getSavedCourses().filter((c) => !deletedCourseIds.includes(c.id)),
+          sData.courses.filter((c: any) => c?.id && !deletedCourseIds.includes(c.id))
+        )
+      : null;
+    if (nextCourses && nextCourses.length > 0) {
+      setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(nextCourses, getCurrentUser()?.role));
+    }
+    const nextSettings = sData.settings?.platformName ? (sData.settings as PlatformSettings) : null;
+    if (nextSettings) setSecureCache(STORAGE_KEYS.PLATFORM_SETTINGS, nextSettings);
+    const nextTeachers = Array.isArray(sData.users) ? (sData.users as User[]) : null;
+    return { courses: nextCourses, settings: nextSettings, teachers: nextTeachers };
+  }
+
+  try {
+    const [catalogCourses, settingsDoc, teachers, deletedDoc] = await Promise.all([
+      loadCoursesCatalogFromSupabase(),
+      loadStoreKeyFromSupabase<PlatformSettings>('settings'),
+      loadPublicTeachersFromSupabase(),
+      loadStoreKeyFromSupabase<any>('deleted_ids'),
+    ]);
+
+    if (deletedDoc && typeof deletedDoc === 'object') {
+      syncDeletedIds(
+        deletedDoc.courses,
+        deletedDoc.users,
+        deletedDoc.exams,
+        deletedDoc.notifications,
+        deletedDoc.coupons,
+        deletedDoc.videos
+      );
+    }
+
+    const deletedCourseIds = getDeletedCourseIds();
+    let mergedCourses: Course[] | null = null;
+    if (Array.isArray(catalogCourses)) {
+      const cleanIncoming = catalogCourses.filter((c) => c?.id && !deletedCourseIds.includes(c.id));
+      const localCached = getSavedCourses().filter((c) => !deletedCourseIds.includes(c.id));
+      mergedCourses = localCached.length > 0 ? mergeCourses(localCached, cleanIncoming) : cleanIncoming;
+      setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(mergedCourses, getCurrentUser()?.role));
+      notifyCloudStatus('connected', null);
+    }
+
+    const validSettings = settingsDoc && (settingsDoc as any).platformName ? settingsDoc : null;
+    if (validSettings) {
+      setSecureCache(STORAGE_KEYS.PLATFORM_SETTINGS, validSettings);
+    }
+
+    return {
+      courses: mergedCourses,
+      settings: validSettings,
+      teachers: Array.isArray(teachers) ? teachers : null,
+    };
+  } catch {
+    return { courses: null, settings: null, teachers: null };
+  }
+}
+
+export async function loadAllFromCloud(options?: { fullCourses?: boolean; includeHeavy?: boolean }) {
   const supabaseActive = isSupabaseConfigured();
+  const activeUserEarly = getCurrentUser();
+  const includeHeavy = options?.includeHeavy !== false;
 
   // Run fast server fetch and Cloud DB fetch in PARALLEL
   let serverCourses: Course[] = [];
@@ -2119,31 +2265,32 @@ export async function loadAllFromCloud() {
   let fbNotifications: any = null;
   let fbExams: any = null;
 
+  const authHeaders = supabaseActive ? {} : await getClientAuthHeaders();
+  const knownHasToken = Boolean(
+    supabaseActive ? await withTimeout(getClientAuthToken(), 2000, null) : authHeaders.Authorization
+  );
+  const summaryOnly = !options?.fullCourses && activeUserEarly?.role !== 'admin' && activeUserEarly?.role !== 'teacher';
+
   try {
-    const authHeaders = await getClientAuthHeaders();
     const serverFetchPromise = supabaseActive
       ? Promise.resolve(null)
-      : Promise.race([
-          fetch('/api/platform-data', { headers: authHeaders })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
-        ]);
+      : fetchJsonWithTimeout('/api/platform-data', authHeaders, DEFAULT_READ_TIMEOUT_MS);
 
-    const fbAllPromise = Promise.race([
+    const fbAllPromise = withTimeout(
       Promise.all([
-        loadFromCloud("courses"),
-        loadFromCloud("users"),
-        loadFromCloud("competitions"),
-        loadFromCloud("settings"),
-        loadFromCloud("accessCodes"),
-        loadFromCloud("submissions"),
-        loadFromCloud("notifications"),
-        loadFromCloud("exams"),
-        loadFromCloud("deleted_ids"),
-      ]).catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 5500)),
-    ]);
+        loadFromCloud("courses", true, { knownHasToken, summaryOnly }),
+        loadFromCloud("users", true, { knownHasToken }),
+        includeHeavy ? loadFromCloud("competitions", true, { knownHasToken }) : Promise.resolve(null),
+        loadFromCloud("settings", true, { knownHasToken }),
+        includeHeavy ? loadFromCloud("accessCodes", true, { knownHasToken }) : Promise.resolve(null),
+        includeHeavy && knownHasToken ? loadFromCloud("submissions", true, { knownHasToken }) : Promise.resolve(null),
+        loadFromCloud("notifications", true, { knownHasToken }),
+        includeHeavy ? loadFromCloud("exams", true, { knownHasToken }) : Promise.resolve(null),
+        loadFromCloud("deleted_ids", true, { knownHasToken }),
+      ]),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
 
     const [sData, fbResults] = await Promise.all([serverFetchPromise, fbAllPromise]);
 
@@ -2170,19 +2317,13 @@ export async function loadAllFromCloud() {
     }
   } catch {}
 
-  if (!supabaseActive && serverCourses.length === 0) {
-    try {
-      const authHeaders = await getClientAuthHeaders();
-      const scRes = await fetch('/api/courses', { headers: authHeaders }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (scRes && Array.isArray(scRes.courses)) serverCourses = scRes.courses;
-    } catch {}
-  }
-  if (!supabaseActive && serverExams.length === 0) {
-    try {
-      const authHeaders = await getClientAuthHeaders();
-      const seRes = await fetch('/api/exams', { headers: authHeaders }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (seRes && Array.isArray(seRes.exams)) serverExams = seRes.exams;
-    } catch {}
+  if (!supabaseActive && (serverCourses.length === 0 || (includeHeavy && serverExams.length === 0))) {
+    const [scRes, seRes] = await Promise.all([
+      serverCourses.length === 0 ? fetchJsonWithTimeout('/api/courses', authHeaders, DEFAULT_READ_TIMEOUT_MS) : Promise.resolve(null),
+      includeHeavy && serverExams.length === 0 ? fetchJsonWithTimeout('/api/exams', authHeaders, DEFAULT_READ_TIMEOUT_MS) : Promise.resolve(null),
+    ]);
+    if (scRes && Array.isArray(scRes.courses)) serverCourses = scRes.courses;
+    if (seRes && Array.isArray(seRes.exams)) serverExams = seRes.exams;
   }
 
   const deletedCourseIds = getDeletedCourseIds();
@@ -2265,13 +2406,6 @@ export async function loadAllFromCloud() {
   const activeUser = getCurrentUser();
   const isPrivileged = activeUser?.role === 'admin' || activeUser?.role === 'teacher';
 
-  // Persist the consolidated state to AES-encrypted local storage (authoritatively clearing deleted courses when Supabase returns [])
-  if (supabaseActive && Array.isArray(fbCourses)) {
-    setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(finalCourses, activeUser?.role));
-  } else if (finalCourses.length > 0) {
-    setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(finalCourses, activeUser?.role));
-  }
-
   // Load users
   let finalUsers: User[] = [];
   try {
@@ -2290,7 +2424,7 @@ export async function loadAllFromCloud() {
       if (isPrivileged && serverUsers.length === 0) {
         try {
           const headers = await getClientAuthHeaders();
-          const serverUsersRes = await fetch('/api/users', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+          const serverUsersRes = await fetchJsonWithTimeout('/api/users', headers, DEFAULT_READ_TIMEOUT_MS);
           if (serverUsersRes && Array.isArray(serverUsersRes.users)) {
             serverUsersRes.users.forEach((u: any) => {
               if (u?.id && !isDemoOrDeletedUser(u)) {
@@ -2330,7 +2464,9 @@ export async function loadAllFromCloud() {
   const finalNotifications = (rawNotifs || []).filter((n: any) => n && n.id && !deletedNotifIds.includes(n.id));
 
   try {
-    setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(finalCourses, activeUser?.role));
+    if ((supabaseActive && Array.isArray(fbCourses)) || finalCourses.length > 0) {
+      setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(finalCourses, activeUser?.role));
+    }
     setSecureCache(STORAGE_KEYS.USERS, sanitizeUsersForClientCache(finalUsers, activeUser));
     if (fbCompetitions) setSecureCache(STORAGE_KEYS.COMPETITIONS, fbCompetitions);
     if (fbSettings) setSecureCache(STORAGE_KEYS.PLATFORM_SETTINGS, fbSettings);
@@ -2366,13 +2502,17 @@ export function subscribeToCloudRealtime(callbacks: {
     const sbUnsub = subscribeToSupabaseRealtime({
       onCoursesUpdated: async () => {
         if (!callbacks.onCourses) return;
-        const fresh = await loadCoursesFromSupabase();
+        const activeUser = getCurrentUser();
+        const isPriv = activeUser?.role === 'admin' || activeUser?.role === 'teacher';
+        const fresh = isPriv
+          ? await loadCoursesFromSupabase({ includeProtectedMedia: true })
+          : await loadCoursesCatalogFromSupabase();
         if (Array.isArray(fresh)) {
           const deletedIds = getDeletedCourseIds();
           const cleaned = fresh.filter((c) => c?.id && !deletedIds.includes(c.id));
-          const activeUser = getCurrentUser();
-          setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(cleaned, activeUser?.role));
-          callbacks.onCourses(cleaned);
+          const merged = isPriv ? cleaned : mergeCourses(getSavedCourses(), cleaned);
+          setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(merged, activeUser?.role));
+          callbacks.onCourses(merged);
           notifyCloudStatus('connected', null);
         }
       },

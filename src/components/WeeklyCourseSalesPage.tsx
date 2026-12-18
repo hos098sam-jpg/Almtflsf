@@ -93,15 +93,15 @@ const DEFAULT_SOURCE_BADGE = {
 
 const SOURCE_BADGE_MAP: Record<string, { bg: string; icon: React.ReactNode }> = {
   wallet_gateway: {
-    bg: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+    bg: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] dark:border-[#E31B23]/35',
     icon: <Smartphone className="w-3 h-3" />,
   },
   fawaterak: {
-    bg: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800',
+    bg: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] dark:border-[#E31B23]/35',
     icon: <CreditCard className="w-3 h-3" />,
   },
   access_code: {
-    bg: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800',
+    bg: 'bg-[#F3F4F6] text-[#151515] border-[#E4E4E7] dark:bg-[#16161A]/50 dark:text-[#FFFFFF] dark:border-[#27272A]',
     icon: <Key className="w-3 h-3" />,
   },
   manual_enrollment: {
@@ -225,7 +225,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
   return (
     <div className="space-y-6 animate-fadeIn" dir="rtl">
       {/* Top Banner */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 rounded-[32px] p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-br from-slate-900 via-[#151515] to-slate-900 border border-[#E31B23]/30 rounded-[32px] p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-black">
             <TrendingUp className="w-3.5 h-3.5" />
@@ -262,7 +262,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
               <span className="text-xs font-bold text-slate-500">كورس</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center shrink-0">
             <BookOpen className="w-6 h-6" />
           </div>
         </div>
@@ -302,12 +302,12 @@ export const WeeklyCourseSalesPage: React.FC = () => {
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block">
               متوسط الدخل الأسبوعي
             </span>
-            <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
+            <div className="text-2xl font-black text-[#E31B23] dark:text-[#E31B23] font-mono">
               {toSafeNumber(avgWeeklyRevenue).toLocaleString('ar-EG')}{' '}
               <span className="text-xs font-bold">ج.م</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#F3F4F6] dark:bg-[#16161A]/60 text-[#151515] dark:text-[#FFFFFF] flex items-center justify-center shrink-0">
             <Receipt className="w-6 h-6" />
           </div>
         </div>
@@ -321,7 +321,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="ابحث باسم الطالب، رقم الهاتف، اسم الكورس، أو وسيلة الدفع..."
-            className="w-full pr-10 pl-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pr-10 pl-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]"
           />
           <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
         </div>
@@ -329,7 +329,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
 
       {/* Error State */}
       {error && (
-        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-black flex items-center gap-2">
+        <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/35 text-[#E31B23] dark:text-[#FFFFFF] text-xs font-black flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -338,7 +338,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
       {/* Loading State */}
       {loading && !data ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[32px] p-12 text-center space-y-3">
-          <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin mx-auto" />
+          <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
           <p className="text-sm font-black text-slate-600 dark:text-slate-300">
             جاري تجميع مبيعات الكورسات وحساب أرباح كل أسبوع...
           </p>
@@ -380,7 +380,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                   className="w-full p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-right hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex flex-col items-center justify-center border border-indigo-100 dark:border-indigo-900 shrink-0">
+                    <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex flex-col items-center justify-center border border-[#E31B23]/20 dark:border-[#E31B23]/35 shrink-0">
                       <Calendar className="w-5 h-5" />
                     </div>
                     <div className="space-y-1">
@@ -409,11 +409,11 @@ export const WeeklyCourseSalesPage: React.FC = () => {
 
                   <div className="flex items-center justify-between lg:justify-end gap-4 shrink-0">
                     <div className="flex items-center gap-3">
-                      <div className="px-3.5 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 text-center">
-                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 block">
+                      <div className="px-3.5 py-2 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/35 text-center">
+                        <span className="text-[10px] font-bold text-[#E31B23] dark:text-[#E31B23] block">
                           الكورسات المباعة
                         </span>
-                        <span className="text-sm font-black text-indigo-900 dark:text-indigo-200 font-mono">
+                        <span className="text-sm font-black text-[#151515] dark:text-[#FFFFFF] font-mono">
                           {toSafeNumber(week.coursesSold).toLocaleString('ar-EG')} كورس
                         </span>
                       </div>
@@ -466,7 +466,7 @@ export const WeeklyCourseSalesPage: React.FC = () => {
                               >
                                 {tx.studentPhone || '—'}
                               </td>
-                              <td className="p-3.5 font-bold text-indigo-700 dark:text-indigo-300">
+                              <td className="p-3.5 font-bold text-[#E31B23] dark:text-[#FFFFFF]">
                                 {tx.courseTitle || 'كورس تعليمي'}
                               </td>
                               <td className="p-3.5">

@@ -42,21 +42,21 @@ interface AdminAnalyticsDashboardProps {
 }
 
 // Colors for Charts
-const GRADE_COLORS = ['#6366f1', '#3b82f6', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+const GRADE_COLORS = ['#E31B23', '#151515', '#B5121B', '#52525B', '#16A34A', '#D97706', '#27272A'];
 const STATUS_COLORS = {
-  active: '#10b981',
-  pending: '#f59e0b',
-  rejected: '#f43f5e',
-  teachers: '#6366f1',
+  active: '#16A34A',
+  pending: '#D97706',
+  rejected: '#E31B23',
+  teachers: '#151515',
 };
-const COURSE_TYPE_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#8b5cf6'];
+const COURSE_TYPE_COLORS = ['#E31B23', '#16A34A', '#D97706', '#151515'];
 
 // Custom Tooltip for Recharts with RTL support
 const CustomAnalyticsTooltip: React.FC<any> = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
     return (
-      <div className="bg-slate-900/95 backdrop-blur-md text-white p-3.5 rounded-2xl border border-slate-700/80 shadow-2xl text-xs space-y-1.5 min-w-[180px]" dir="rtl">
-        <div className="font-black text-amber-300 border-b border-slate-700 pb-1.5 mb-1.5 truncate">
+      <div className="bg-[#16161A]/95 backdrop-blur-md text-white p-3.5 rounded-2xl border border-[#27272A] shadow-2xl text-xs space-y-1.5 min-w-[180px]" dir="rtl">
+        <div className="font-black text-[#E31B23] border-b border-[#27272A] pb-1.5 mb-1.5 truncate">
           {label}
         </div>
         {payload.map((entry: any, index: number) => (
@@ -206,8 +206,8 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
   // Course Pricing Type (Pie)
   const coursePricingPieData = useMemo(() => {
     return [
-      { name: 'كورسات مجانية', value: freeCourses.length, color: '#10b981' },
-      { name: 'كورسات باشتراك (مدفوعة)', value: paidCourses.length, color: '#6366f1' },
+      { name: 'كورسات مجانية', value: freeCourses.length, color: '#16A34A' },
+      { name: 'كورسات باشتراك (مدفوعة)', value: paidCourses.length, color: '#E31B23' },
       { name: 'مسودات غير منشورة', value: courses.length - activeCourses.length, color: '#94a3b8' },
     ].filter((item) => item.value > 0);
   }, [freeCourses, paidCourses, courses, activeCourses]);
@@ -215,14 +215,14 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
   return (
     <div className="space-y-8 animate-fadeIn" dir="rtl">
       {/* Top Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 rounded-[32px] border border-indigo-500/20 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="bg-gradient-to-r from-slate-900 via-[#151515] to-slate-900 text-white p-6 sm:p-8 rounded-[32px] border border-[#E31B23]/20 shadow-xl relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-[#E31B23]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-black border border-indigo-500/30">
-              <Activity className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#E31B23]/20 text-[#E4E4E7] rounded-full text-xs font-black border border-[#E31B23]/30">
+              <Activity className="w-3.5 h-3.5 text-[#E31B23]" />
               <span>لوحة التحليلات والإحصائيات الحية للدفعة المعتمدة</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-white flex items-center gap-3">
@@ -243,7 +243,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   onClick={() => onNavigateTab('students')}
                   className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black transition-all flex items-center gap-1.5 border border-white/10"
                 >
-                  <Users className="w-3.5 h-3.5 text-indigo-300" />
+                  <Users className="w-3.5 h-3.5 text-[#E4E4E7]" />
                   <span>إدارة الطلاب</span>
                 </button>
                 <button
@@ -264,15 +264,15 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       {/* ========================================================================= */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* KPI 1: عدد الطلاب المسجلين */}
-        <div className="bg-white border-2 border-indigo-100 hover:border-indigo-300 rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-50 rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
+        <div className="bg-white border-2 border-[#E31B23]/20 hover:border-[#E31B23] rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-[#E31B23]/10 rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
 
           <div className="relative z-10 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center font-black">
+              <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black">
                 <Users className="w-6 h-6" />
               </div>
-              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20">
                 قاعدة الطلاب
               </span>
             </div>
@@ -294,12 +294,12 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   {activeStudents.length.toLocaleString('ar-EG')}
                 </div>
               </div>
-              <div className="bg-sky-50/80 p-2.5 rounded-xl border border-sky-100">
-                <div className="text-[10px] font-bold text-sky-800 flex items-center gap-1">
+              <div className="bg-[#F3F4F6]/80 p-2.5 rounded-xl border border-[#E4E4E7]">
+                <div className="text-[10px] font-bold text-[#151515] flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   <span>متصل الآن أونلاين</span>
                 </div>
-                <div className="text-base font-black text-sky-700 font-mono mt-0.5">
+                <div className="text-base font-black text-[#151515] font-mono mt-0.5">
                   {onlineStudentsCount.toLocaleString('ar-EG')}
                 </div>
               </div>
@@ -332,9 +332,9 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
 
             {/* Sub-breakdown */}
             <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-indigo-50/80 p-2.5 rounded-xl border border-indigo-100">
-                <div className="text-[10px] font-bold text-indigo-800">مجانية / باشتراك</div>
-                <div className="text-base font-black text-indigo-700 font-mono mt-0.5">
+              <div className="bg-[#E31B23]/10 p-2.5 rounded-xl border border-[#E31B23]/20">
+                <div className="text-[10px] font-bold text-[#151515]">مجانية / باشتراك</div>
+                <div className="text-base font-black text-[#E31B23] font-mono mt-0.5">
                   {freeCourses.length} / {paidCourses.length}
                 </div>
               </div>
@@ -349,15 +349,15 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         </div>
 
         {/* KPI 3: تسليمات وتقارير الامتحانات */}
-        <div className="bg-white border-2 border-purple-100 hover:border-purple-300 rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-purple-50 rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
+        <div className="bg-white border-2 border-[#E4E4E7] hover:border-[#E31B23] rounded-[28px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-[#F3F4F6] rounded-bl-full -z-0 transition-transform group-hover:scale-110" />
 
           <div className="relative z-10 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-600 flex items-center justify-center font-black">
+              <div className="w-12 h-12 rounded-2xl bg-[#F3F4F6] text-[#151515] flex items-center justify-center font-black">
                 <Award className="w-6 h-6" />
               </div>
-              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]">
                 تقارير الامتحانات
               </span>
             </div>
@@ -398,7 +398,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-7 shadow-xs space-y-5">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+              <span className="w-8 h-8 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center">
                 <GraduationCap className="w-4 h-4" />
               </span>
               <div>
@@ -408,7 +408,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <p className="text-[11px] text-slate-500">إجمالي المسجلين والنشطين بكل صف دراسي</p>
               </div>
             </div>
-            <span className="text-xs font-black font-mono text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-xl">
+            <span className="text-xs font-black font-mono text-[#E31B23] bg-[#E31B23]/10 px-2.5 py-1 rounded-xl">
               {registeredStudents.length} طالب
             </span>
           </div>
@@ -437,13 +437,13 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <Legend wrapperStyle={{ paddingTop: '8px', fontSize: '11px', fontWeight: 700 }} />
                 <Bar
                   dataKey="إجمالي الطلاب"
-                  fill="#6366f1"
+                  fill="#E31B23"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={32}
                 />
                 <Bar
                   dataKey="الطلاب النشطين"
-                  fill="#10b981"
+                  fill="#16A34A"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={32}
                 />
@@ -492,19 +492,19 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <Legend wrapperStyle={{ paddingTop: '8px', fontSize: '11px', fontWeight: 700 }} />
                 <Bar
                   dataKey="عدد الكورسات"
-                  fill="#10b981"
+                  fill="#16A34A"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={28}
                 />
                 <Bar
                   dataKey="إجمالي الدروس"
-                  fill="#6366f1"
+                  fill="#E31B23"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={28}
                 />
                 <Bar
                   dataKey="إجمالي الامتحانات"
-                  fill="#f59e0b"
+                  fill="#D97706"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={28}
                 />
@@ -522,7 +522,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         <div className="bg-white border border-slate-200 rounded-[32px] p-6 shadow-xs flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-600" />
+              <Users className="w-4 h-4 text-[#E31B23]" />
               <span>توزيع حالة حسابات المنصة</span>
             </h4>
             <span className="text-[11px] font-bold text-slate-500">
@@ -561,7 +561,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               <div className="font-black text-base font-mono">{pendingStudents.length}</div>
               <div className="text-[10px] font-bold">قيد المراجعة</div>
             </div>
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-100">
+            <div className="p-2 rounded-xl bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] border border-[#E31B23]/20">
               <div className="font-black text-base font-mono">{totalTeachers}</div>
               <div className="text-[10px] font-bold">معلمون</div>
             </div>
@@ -607,7 +607,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               <div className="font-black text-base font-mono">{freeCourses.length}</div>
               <div className="text-[10px] font-bold">مجانية</div>
             </div>
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-100">
+            <div className="p-2 rounded-xl bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] border border-[#E31B23]/20">
               <div className="font-black text-base font-mono">{paidCourses.length}</div>
               <div className="text-[10px] font-bold">مدفوعة</div>
             </div>

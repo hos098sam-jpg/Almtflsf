@@ -8,8 +8,6 @@ import {
   Menu,
   X,
   Users,
-  Sun,
-  Moon,
   BookmarkCheck,
   MessageSquare,
   Bell,
@@ -20,6 +18,7 @@ import {
 } from 'lucide-react';
 import { User, AppView, PlatformSettings } from '../types';
 import { NotificationBell } from './NotificationBell';
+import { ThemeToggleSwitch } from './ThemeToggleSwitch';
 
 interface NavbarProps {
   currentView: AppView;
@@ -109,7 +108,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           }}
           aria-expanded={!currentUser ? mobileOpen : undefined}
           aria-label={!currentUser ? 'خيارات تسجيل الدخول والحساب' : 'فتح القائمة'}
-          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#df3e3e] text-white dark:border-neutral-200 dark:text-white ${
+          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-neutral-700 bg-[#E31B23] text-white transition-colors hover:bg-[#B5121B] dark:border-neutral-200 dark:text-white ${
             !currentUser ? 'lg:hidden' : 'md:hidden'
           }`}
         >
@@ -136,11 +135,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="text"
               name="nav_search"
               placeholder="ابحث عن كورس..."
-              style={{ backgroundColor: '#ffffff' }}
+              style={{ backgroundColor: '#ffffff', marginRight: '-250px' }}
               className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-300 bg-white px-3 pr-8 text-xs text-neutral-900 placeholder-neutral-500 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-white dark:text-[#151515] dark:placeholder-neutral-500"
             />
             <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-white dark:text-neutral-500 dark:hover:text-[#151515]">
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5" style={{ marginRight: '-490px' }} />
             </button>
           </form>
         </div>
@@ -148,42 +147,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Utility & Auth Actions */}
         <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
           {onToggleTheme && (
-            <button
-              type="button"
-              role="switch"
-              dir="ltr"
-              aria-checked={theme === 'dark'}
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'التبديل إلى الوضع النهاري' : 'التبديل إلى الوضع الليلي'}
-              className={`relative inline-flex h-8 w-16 shrink-0 cursor-pointer items-center justify-between rounded-full border px-[3px] transition-colors duration-300 ${
-                theme === 'dark'
-                  ? 'border-neutral-300 bg-neutral-200'
-                  : 'border-neutral-700 bg-[#18181D]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`pointer-events-none absolute top-[3px] left-[3px] h-6 w-6 rounded-full shadow-sm transition-transform duration-300 ease-out ${
-                  theme === 'dark'
-                    ? 'translate-x-8 bg-[#151515]'
-                    : 'translate-x-0 bg-amber-400'
-                }`}
-              />
-              <span className="relative z-10 flex h-6 w-6 items-center justify-center">
-                <Sun
-                  className={`h-3.5 w-3.5 transition-colors duration-300 ${
-                    theme === 'dark' ? 'text-amber-500/80' : 'text-[#151515]'
-                  }`}
-                />
-              </span>
-              <span className="relative z-10 flex h-6 w-6 items-center justify-center">
-                <Moon
-                  className={`h-3.5 w-3.5 transition-colors duration-300 ${
-                    theme === 'dark' ? 'text-white' : 'text-neutral-400'
-                  }`}
-                />
-              </span>
-            </button>
+            <ThemeToggleSwitch theme={theme} onToggle={onToggleTheme} />
           )}
 
           {currentUser ? (
@@ -216,7 +180,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <p className="font-mono-num mt-0.5 truncate text-[11px] text-neutral-500 dark:text-neutral-400">
                         {currentUser.phone || currentUser.email}
                       </p>
-                      <span className="mt-1.5 inline-block rounded-md bg-[#1769D2]/10 px-2 py-0.5 text-[10px] font-bold text-[#1769D2]">
+                      <span className="mt-1.5 inline-block rounded-md bg-[#E4E4E7] px-2 py-0.5 text-[10px] font-bold text-[#151515] dark:bg-[#27272A] dark:text-[#FFFFFF]">
                         {isParent ? 'بوابة أولياء الأمور' : isTeacher ? (currentUser.subject || 'معلمة الفلسفة والمنطق') : isAdmin ? 'إدارة المنصة' : currentUser.schoolYear || 'الصف الأول الثانوي'}
                       </span>
                     </div>
@@ -225,7 +189,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         type="button"
                         onClick={() => navigateAndClose(primaryRoleTarget.view)}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-[#1769D2]/10 px-3 py-2 text-right text-xs font-bold text-[#1769D2] transition-colors hover:bg-[#1769D2]/15"
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-[#E31B23]/10 px-3 py-2 text-right text-xs font-bold text-[#E31B23] transition-colors hover:bg-[#E31B23]/15"
                       >
                         <span>{primaryRoleTarget.label}</span>
                         <GraduationCap className="h-4 w-4" />
@@ -235,7 +199,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       type="button"
                       onClick={() => navigateAndClose('home')}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                     >
                       <span>الصفحة الرئيسية</span>
                       <Home className="h-4 w-4 text-[#E31B23]" />
@@ -244,20 +208,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       type="button"
                       onClick={() => navigateAndClose('courses')}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                     >
                       <span>جميع الكورسات</span>
-                      <BookOpen className="h-4 w-4 text-emerald-600" />
+                      <BookOpen className="h-4 w-4 text-[#151515] dark:text-white" />
                     </button>
 
                     {!isTeacher && (
                       <button
                         type="button"
                         onClick={() => navigateAndClose('my_account')}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                       >
                         <span>حسابي ومعلوماتي</span>
-                        <UserIcon className="h-4 w-4 text-neutral-500" />
+                        <UserIcon className="h-4 w-4 text-[#52525B] dark:text-[#A1A1AA]" />
                       </button>
                     )}
 
@@ -265,29 +229,29 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         type="button"
                         onClick={() => navigateAndClose('my_courses')}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                       >
                         <span>كورساتي الحالية</span>
-                        <BookmarkCheck className="h-4 w-4 text-emerald-600" />
+                        <BookmarkCheck className="h-4 w-4 text-[#16A34A]" />
                       </button>
                     )}
 
                     <button
                       type="button"
                       onClick={() => navigateAndClose('forum')}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                     >
                       <span>المنتدى التعليمي</span>
-                      <MessageSquare className="h-4 w-4 text-[#1769D2]" />
+                      <MessageSquare className="h-4 w-4 text-[#151515] dark:text-white" />
                     </button>
 
                     <button
                       type="button"
                       onClick={() => navigateAndClose('notifications')}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#1D1D23]"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-right text-xs font-bold text-[#151515] transition-colors hover:bg-[#F3F4F6] dark:text-neutral-200 dark:hover:bg-[#16161A]"
                     >
                       <span>مركز الإشعارات</span>
-                      <Bell className="h-4 w-4 text-amber-500" />
+                      <Bell className="h-4 w-4 text-[#D97706]" />
                     </button>
 
                     <div className="border-t border-neutral-200 pt-1.5 dark:border-neutral-800">
@@ -319,7 +283,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="shrink-0 cursor-pointer whitespace-nowrap px-3 py-2 text-sm font-bold text-neutral-200 transition-colors hover:text-[#1769D2] dark:text-[#151515] dark:hover:text-[#1769D2]"
+                className="shrink-0 cursor-pointer whitespace-nowrap px-3 py-2 text-sm font-bold text-neutral-200 transition-colors hover:text-[#E31B23] dark:text-[#151515] dark:hover:text-[#E31B23]"
               >
                 تسجيل الدخول
               </button>
@@ -346,42 +310,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
 
           {onToggleTheme && (
-            <button
-              type="button"
-              role="switch"
-              dir="ltr"
-              aria-checked={theme === 'dark'}
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'التبديل إلى الوضع النهاري' : 'التبديل إلى الوضع الليلي'}
-              className={`relative inline-flex h-8 w-16 shrink-0 cursor-pointer items-center justify-between rounded-full border px-[3px] transition-colors duration-300 ${
-                theme === 'dark'
-                  ? 'border-neutral-300 bg-neutral-200'
-                  : 'border-neutral-700 bg-[#18181D]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`pointer-events-none absolute top-[3px] left-[3px] h-6 w-6 rounded-full shadow-sm transition-transform duration-300 ease-out ${
-                  theme === 'dark'
-                    ? 'translate-x-8 bg-[#151515]'
-                    : 'translate-x-0 bg-amber-400'
-                }`}
-              />
-              <span className="relative z-10 flex h-6 w-6 items-center justify-center">
-                <Sun
-                  className={`h-3.5 w-3.5 transition-colors duration-300 ${
-                    theme === 'dark' ? 'text-amber-500/80' : 'text-[#151515]'
-                  }`}
-                />
-              </span>
-              <span className="relative z-10 flex h-6 w-6 items-center justify-center">
-                <Moon
-                  className={`h-3.5 w-3.5 transition-colors duration-300 ${
-                    theme === 'dark' ? 'text-white' : 'text-neutral-400'
-                  }`}
-                />
-              </span>
-            </button>
+            <ThemeToggleSwitch theme={theme} onToggle={onToggleTheme} />
           )}
         </div>
       </div>
@@ -396,7 +325,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     type="button"
                     onClick={() => navigateAndClose(primaryRoleTarget.view)}
-                    className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#1769D2] px-4 text-sm font-bold text-white"
+                    className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#151515] px-4 text-sm font-bold text-white transition-colors hover:bg-[#27272A] dark:bg-[#FFFFFF] dark:text-[#151515] dark:hover:bg-[#E4E4E7]"
                   >
                     <GraduationCap className="h-4 w-4" />
                     <span>{primaryRoleTarget.label}</span>
@@ -429,7 +358,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     setMobileOpen(false);
                     onOpenAuth('login');
                   }}
-                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg bg-[#1769D2] px-4 text-sm font-bold text-white transition-colors hover:bg-blue-700"
+                  className="flex h-11 w-full cursor-pointer items-center justify-center rounded-lg bg-[#151515] px-4 text-sm font-bold text-white transition-colors hover:bg-[#27272A] dark:bg-[#FFFFFF] dark:text-[#151515] dark:hover:bg-[#E4E4E7]"
                 >
                   تسجيل الدخول
                 </button>

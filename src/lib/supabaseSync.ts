@@ -22,6 +22,52 @@ import {
   resolvePreferredPersonName,
 } from '../utils/nameUtils';
 
+export const DEFAULT_READ_TIMEOUT_MS = 4000;
+
+export function createAbortTimeout(ms: number = DEFAULT_READ_TIMEOUT_MS): {
+  signal: AbortSignal | undefined;
+  clear: () => void;
+  abort: () => void;
+} {
+  if (typeof AbortController === 'undefined') {
+    return { signal: undefined, clear: () => {}, abort: () => {} };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+    abort: () => {
+      clearTimeout(timer);
+      try { controller.abort(); } catch {}
+    },
+  };
+}
+
+export function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      }
+    );
+  });
+}
+
+const PLATFORM_USER_COLUMNS =
+  'id, auth_uid, email, phone, name, role, status, wallet_balance, enrolled_course_ids, profile_data, updated_at';
+const PUBLIC_TEACHER_COLUMNS =
+  'id, name, status, school_year, subject, specialty, avatar_url, teacher_bio';
+
+const inFlightProfileRequests = new Map<string, Promise<User | null>>();
+const inFlightCourseRequests = new Map<string, Promise<Course | null>>();
+
 let lastSupabaseError: string | null = null;
 
 export function getLastSupabaseError(): string | null {
@@ -122,6 +168,11 @@ export function subscribeToSupabaseAuthChanges(
       return;
     }
     const profile = await fetchOwnSupabaseProfile(session.user);
+    if ((profile as any)?._accountDeleted) {
+      await client.auth.signOut().catch(() => {});
+      callback(null);
+      return;
+    }
     if (profile) {
       callback(profile);
     }
@@ -266,11 +317,21 @@ export function splitCourseForSupabase(course: Course): {
     return sanitizeExamForCatalog(ex);
   });
 
+  const videosCount = catalogLessons.reduce((sum, l) => sum + (l.videos?.length || 0), 0);
+  const pdfsCount = catalogLessons.reduce((sum, l) => sum + (l.pdfs?.length || 0), 0);
+  const examsCount =
+    cleanCourseExams.length + catalogLessons.reduce((sum, l) => sum + (l.exams?.length || 0), 0);
+
   const catalog: Course = {
     ...course,
     accessCode: undefined,
+    _isCatalogSummary: undefined,
     lessons: catalogLessons,
     exams: cleanCourseExams,
+    lessonsCount: catalogLessons.length,
+    videosCount,
+    pdfsCount,
+    examsCount,
   };
 
   return { catalog, mediaPayload };
@@ -449,86 +510,175 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
     }
     if (!authUser) return null;
 
-    const email = (authUser.email || '').trim().toLowerCase();
-    const rawMetaPhone = String((authUser.user_metadata as any)?.phone || (authUser as any).phone || '').replace(/\D/g, '');
-    const derivedDigits = email.endsWith('@al-motafalsifa.edu') ? email.split('@')[0].replace(/\D/g, '') : '';
-    const phoneDigits = rawMetaPhone || derivedDigits;
-    const orConditions = [`auth_uid.eq.${authUser.id}`, `id.eq."${authUser.id}"`];
-    if (email && !/[(),\\"]/.test(email)) {
-      orConditions.push(`email.eq."${email}"`);
-    }
-    if (phoneDigits.length >= 10) {
-      orConditions.push(`phone.eq."${phoneDigits}"`);
-      if (phoneDigits.startsWith('20') && phoneDigits.length >= 12) {
-        orConditions.push(`phone.eq."0${phoneDigits.slice(2)}"`);
-      }
-    }
+    const requestKey = authUser.id;
+    const existingInFlight = inFlightProfileRequests.get(requestKey);
+    if (existingInFlight) return existingInFlight;
 
-    // Prefer authoritative server profile endpoint (merges course_subscriptions & exam_attempt_grants via service role)
-    try {
-      const { data: sessionData } = await client.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
-      if (accessToken) {
-        const meRes = await fetch('/api/auth/me', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: AbortSignal.timeout(8000),
-        }).catch(() => null);
-        if (meRes && meRes.ok) {
-          const meJson = await meRes.json().catch(() => null);
-          if (meJson?.user) {
-            const metaFields = extractRegistrationProfileFields({ user_metadata: authUser.user_metadata });
-            return mergePreservingUserFields<User>(metaFields, { ...meJson.user, uid: authUser.id, auth_uid: authUser.id }, { preferIncomingReal: true });
-          }
-        } else if (meRes && meRes.status === 403) {
-          const errJson = await meRes.json().catch(() => null);
-          if (errJson?.code === 'ACCOUNT_DELETED') {
-            return { _accountDeleted: true } as any;
-          }
-        }
-      }
-    } catch {}
-
-    const { data: rows, error } = await client
-      .from('platform_users')
-      .select('*')
-      .or(orConditions.join(','))
-      .limit(5);
-
-    if (!error && Array.isArray(rows) && rows.length > 0) {
-      const byUid = rows.find((r) => r.auth_uid === authUser!.id);
-      const matched = byUid || rows[0];
-      if (!byUid && matched?.id) {
-        void client
-          .from('platform_users')
-          .update({ auth_uid: authUser.id })
-          .eq('id', matched.id)
-          .then(() => {}, () => {});
-      }
-      const mapped = mapRowToUser({ ...matched, auth_uid: matched.auth_uid || authUser.id });
-      if (!mapped) return null;
-
-      // Also merge active course_subscriptions directly readable via RLS
+    const task = (async (): Promise<User | null> => {
       try {
-        const { data: subRows } = await client
-          .from('course_subscriptions')
-          .select('course_id, status')
-          .order('updated_at', { ascending: true });
-        if (Array.isArray(subRows) && subRows.length > 0) {
-          const set = new Set<string>(Array.isArray(mapped.enrolledCourseIds) ? mapped.enrolledCourseIds.map(String) : []);
-          for (const s of subRows) {
-            if (s?.course_id) {
-              if (s.status === 'active') set.add(String(s.course_id));
-              else if (s.status === 'revoked') set.delete(String(s.course_id));
-            }
-          }
-          mapped.enrolledCourseIds = Array.from(set);
+        const email = (authUser!.email || '').trim().toLowerCase();
+        const rawMetaPhone = String((authUser!.user_metadata as any)?.phone || (authUser as any).phone || '').replace(/\D/g, '');
+        const derivedDigits = email.endsWith('@al-motafalsifa.edu') ? email.split('@')[0].replace(/\D/g, '') : '';
+        const phoneDigits = rawMetaPhone || derivedDigits;
+        const orConditions = [`auth_uid.eq.${authUser!.id}`, `id.eq."${authUser!.id}"`];
+        if (email && !/[(),\\"]/.test(email)) {
+          orConditions.push(`email.eq."${email}"`);
         }
-      } catch {}
+        if (phoneDigits.length >= 10) {
+          orConditions.push(`phone.eq."${phoneDigits}"`);
+          if (phoneDigits.startsWith('20') && phoneDigits.length >= 12) {
+            orConditions.push(`phone.eq."0${phoneDigits.slice(2)}"`);
+          }
+        }
 
-      const metaFields = extractRegistrationProfileFields({ user_metadata: authUser.user_metadata });
-      return mergePreservingUserFields<User>(metaFields, { ...mapped, uid: authUser.id, auth_uid: authUser.id }, { preferIncomingReal: true });
+        // Run authoritative server profile endpoint and direct RLS lookup with strict 4s timeout
+        const sessionData = await withTimeout(
+          client.auth.getSession().then((r) => r.data).catch(() => null),
+          1500,
+          null
+        );
+        const accessToken = sessionData?.session?.access_token;
+
+        const serverMePromise = accessToken
+          ? (async () => {
+              const { signal, clear } = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+              try {
+                const meRes = await fetch('/api/auth/me', {
+                  headers: { Authorization: `Bearer ${accessToken}` },
+                  ...(signal ? { signal } : {}),
+                });
+                if (meRes.ok) {
+                  const meJson = await meRes.json().catch(() => null);
+                  if (meJson?.user) {
+                    const metaFields = extractRegistrationProfileFields({ user_metadata: authUser!.user_metadata });
+                    return mergePreservingUserFields<User>(
+                      metaFields,
+                      { ...meJson.user, uid: authUser!.id, auth_uid: authUser!.id },
+                      { preferIncomingReal: true }
+                    );
+                  }
+                } else if (meRes.status === 403) {
+                  const errJson = await meRes.json().catch(() => null);
+                  if (errJson?.code === 'ACCOUNT_DELETED') {
+                    return { _accountDeleted: true } as any;
+                  }
+                }
+              } catch {} finally {
+                clear();
+              }
+              return null;
+            })()
+          : Promise.resolve(null);
+
+        const directRlsPromise = withTimeout(
+          Promise.all([
+            client
+              .from('platform_users')
+              .select(PLATFORM_USER_COLUMNS)
+              .or(orConditions.join(','))
+              .limit(5),
+            client
+              .from('course_subscriptions')
+              .select('course_id, status')
+              .order('updated_at', { ascending: true }),
+          ]),
+          DEFAULT_READ_TIMEOUT_MS,
+          null
+        );
+
+        const serverUser = await serverMePromise;
+        if (serverUser) return serverUser;
+
+        const directRes = await directRlsPromise;
+        if (!directRes) return null;
+        const [{ data: rows, error }, { data: subRows }] = directRes;
+
+        if (!error && Array.isArray(rows) && rows.length > 0) {
+          const byUid = rows.find((r) => r.auth_uid === authUser!.id);
+          const matched = byUid || rows[0];
+          if (!byUid && matched?.id) {
+            void client
+              .from('platform_users')
+              .update({ auth_uid: authUser!.id })
+              .eq('id', matched.id)
+              .then(() => {}, () => {});
+          }
+          const mapped = mapRowToUser({ ...matched, auth_uid: matched.auth_uid || authUser!.id });
+          if (!mapped) return null;
+
+          if (Array.isArray(subRows) && subRows.length > 0) {
+            const set = new Set<string>(Array.isArray(mapped.enrolledCourseIds) ? mapped.enrolledCourseIds.map(String) : []);
+            for (const s of subRows) {
+              if (s?.course_id) {
+                if (s.status === 'active') set.add(String(s.course_id));
+                else if (s.status === 'revoked') set.delete(String(s.course_id));
+              }
+            }
+            mapped.enrolledCourseIds = Array.from(set);
+          }
+
+          const metaFields = extractRegistrationProfileFields({ user_metadata: authUser!.user_metadata });
+          return mergePreservingUserFields<User>(
+            metaFields,
+            { ...mapped, uid: authUser!.id, auth_uid: authUser!.id },
+            { preferIncomingReal: true }
+          );
+        }
+
+        return null;
+      } catch {
+        return null;
+      }
+    })();
+
+    inFlightProfileRequests.set(requestKey, task);
+    try {
+      return await task;
+    } finally {
+      inFlightProfileRequests.delete(requestKey);
     }
+  } catch {
+    return null;
+  }
+}
 
+export async function checkDirectCourseSubscription(
+  studentId: string,
+  courseId: string,
+  authUid?: string
+): Promise<boolean | null> {
+  const client = getSupabaseClient();
+  const cleanStudentId = String(studentId || '').trim();
+  const cleanCourseId = String(courseId || '').trim();
+  const cleanAuthUid = String(authUid || '').trim();
+  if (!client || !cleanStudentId || !cleanCourseId) return null;
+
+  try {
+    const queries: PromiseLike<{ data: any; error: any }>[] = [
+      client
+        .from('course_subscriptions')
+        .select('id')
+        .eq('student_id', cleanStudentId)
+        .eq('course_id', cleanCourseId)
+        .eq('status', 'active')
+        .maybeSingle(),
+    ];
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanAuthUid);
+    if (isUuid && cleanAuthUid !== cleanStudentId) {
+      queries.push(
+        client
+          .from('course_subscriptions')
+          .select('id')
+          .eq('auth_uid', cleanAuthUid)
+          .eq('course_id', cleanCourseId)
+          .eq('status', 'active')
+          .maybeSingle()
+      );
+    }
+    const results = await withTimeout(Promise.all(queries), DEFAULT_READ_TIMEOUT_MS, null);
+    if (!results) return null;
+    if (results.some((r) => !r.error && Boolean(r.data?.id))) return true;
+    if (results.every((r) => !r.error)) return false;
     return null;
   } catch {
     return null;
@@ -537,7 +687,11 @@ export async function fetchOwnSupabaseProfile(providedAuthUser?: {
 
 export async function supabaseLoginWithIdentifier(
   identifier: string,
-  password: string
+  password: string,
+  options?: {
+    deferProfileFetch?: boolean;
+    onProfileHydrated?: (profile: User | null, accountDeleted?: boolean) => void;
+  }
 ): Promise<{ user: User | null; error?: string }> {
   const client = getSupabaseClient();
   if (!client) return { user: null };
@@ -567,34 +721,55 @@ export async function supabaseLoginWithIdentifier(
 
   for (const email of candidateEmails) {
     try {
-      const { data, error } = await client.auth.signInWithPassword({
-        email,
-        password: cleanPass,
-      });
+      const signInResult = await withTimeout(
+        client.auth.signInWithPassword({
+          email,
+          password: cleanPass,
+        }),
+        6000,
+        { data: { user: null, session: null }, error: { message: 'timeout' } } as any
+      );
+      const { data, error } = signInResult;
       if (error || !data?.user) continue;
 
       const authUser = data.user;
-      let profile = await fetchOwnSupabaseProfile(authUser);
-      if ((profile as any)?._accountDeleted) {
-        await client.auth.signOut().catch(() => {});
-        return { user: null, error: 'تم حذف هذا الحساب نهائياً من المنصة ولا يمكن تسجيل الدخول به.' };
-      }
-
       const lowerEmail = email.toLowerCase();
       const isAdminEmail = lowerEmail === 'hos098sam@gmail.com' || lowerEmail === 'ho1029ssam@gmail.com';
       const isTeacherEmail = lowerEmail === 'almtflsft@gmail.com';
+
+      const meta = (authUser.user_metadata || {}) as Record<string, any>;
+      const metaFields = extractRegistrationProfileFields({ user_metadata: meta });
+      const metaResolvedName = resolvePreferredPersonName(metaFields, meta);
+      const fallbackPhone = metaFields.phone || meta.phone || (isAdminEmail ? '01040672314' : cleanDigits || '');
+
+      let profile: User | null = null;
+      if (options?.deferProfileFetch) {
+        // Hydrate full profile & subscriptions in parallel without blocking post-auth redirect
+        void fetchOwnSupabaseProfile(authUser)
+          .then(async (hydrated) => {
+            if ((hydrated as any)?._accountDeleted) {
+              await client.auth.signOut().catch(() => {});
+              options.onProfileHydrated?.(null, true);
+              return;
+            }
+            options.onProfileHydrated?.(hydrated, false);
+          })
+          .catch(() => {});
+      } else {
+        profile = await fetchOwnSupabaseProfile(authUser);
+        if ((profile as any)?._accountDeleted) {
+          await client.auth.signOut().catch(() => {});
+          return { user: null, error: 'تم حذف هذا الحساب نهائياً من المنصة ولا يمكن تسجيل الدخول به.' };
+        }
+      }
+
       const resolvedRole = String(profile?.role || (isAdminEmail ? 'admin' : isTeacherEmail ? 'teacher' : 'student')).toLowerCase();
 
       if (resolvedRole === 'student') {
         void client.auth.signOut({ scope: 'others' }).catch(() => {});
       }
 
-      const meta = (authUser.user_metadata || {}) as Record<string, any>;
-      const metaFields = extractRegistrationProfileFields({ user_metadata: meta });
-
       if (!profile) {
-        const metaResolvedName = resolvePreferredPersonName(metaFields, meta);
-        const fallbackPhone = metaFields.phone || meta.phone || (isAdminEmail ? '01040672314' : cleanDigits || '');
         const synthesized: User = {
           id: authUser.id,
           uid: authUser.id,
@@ -629,9 +804,12 @@ export async function supabaseLoginWithIdentifier(
         if (!metaResolvedName && !metaFields.schoolName && !metaFields.fatherPhone) {
           (synthesized as any)._isFallbackStub = true;
         }
-        // Only upsert into platform_users immediately if we have actual registration details (or admin/teacher),
-        // so an empty metadata login never overwrites an existing fuller record in platform_users.
-        if (metaResolvedName || metaFields.schoolName || metaFields.fatherPhone || isAdminEmail || isTeacherEmail) {
+        // Only upsert into platform_users immediately when we didn't defer profile hydration
+        // so a deferred login never overwrites an existing fuller record in platform_users.
+        if (
+          !options?.deferProfileFetch &&
+          (metaResolvedName || metaFields.schoolName || metaFields.fatherPhone || isAdminEmail || isTeacherEmail)
+        ) {
           void client
             .from('platform_users')
             .upsert(mapUserToRow(synthesized, authUser.id), { onConflict: 'id' })
@@ -902,49 +1080,215 @@ export async function supabaseSignOut(): Promise<void> {
 // Courses, Media, Users, Store, Codes & Submissions Sync
 // ============================================================================
 
-export async function loadCoursesFromSupabase(): Promise<Course[] | null> {
+const COURSE_CATALOG_SUMMARY_SELECT = [
+  'id',
+  'updated_at',
+  'title:catalog_data->>title',
+  'description:catalog_data->>description',
+  'price:catalog_data->price',
+  'originalPrice:catalog_data->originalPrice',
+  'discountPercentage:catalog_data->discountPercentage',
+  'priceCurrency:catalog_data->>priceCurrency',
+  'coverImage:catalog_data->>coverImage',
+  'schoolYear:catalog_data->>schoolYear',
+  'division:catalog_data->>division',
+  'instructor:catalog_data->>instructor',
+  'instructorId:catalog_data->>instructorId',
+  'teacherName:catalog_data->>teacherName',
+  'teacherSubject:catalog_data->>teacherSubject',
+  'subject:catalog_data->>subject',
+  'branch:catalog_data->>branch',
+  'deliveryMode:catalog_data->>deliveryMode',
+  'courseType:catalog_data->>courseType',
+  'paymentPhone:catalog_data->>paymentPhone',
+  'isLocked:catalog_data->isLocked',
+  'isPublished:catalog_data->isPublished',
+  'requireSequentialLessons:catalog_data->requireSequentialLessons',
+  'createdAt:catalog_data->>createdAt',
+  'lessonsCount:catalog_data->lessonsCount',
+  'videosCount:catalog_data->videosCount',
+  'pdfsCount:catalog_data->pdfsCount',
+  'examsCount:catalog_data->examsCount',
+  'revision:catalog_data->revision',
+].join(', ');
+
+/**
+ * Fetches ONLY lightweight course metadata (no lessons, videos, PDFs, or exam questions)
+ * using PostgREST JSON path projection with a strict 4-second timeout.
+ */
+export async function loadCoursesCatalogFromSupabase(): Promise<Course[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
   try {
-    const fetchPromise = (async () => {
-      const { data: catalogRows, error } = await client
-        .from('courses')
-        .select('id, catalog_data, updated_at');
+    const res = await withTimeout(
+      client.from('courses').select(COURSE_CATALOG_SUMMARY_SELECT),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!res) return null;
+    if (res.error || !Array.isArray(res.data)) {
+      if (res.error) setLastSupabaseError(res.error.message);
+      // Fallback to full catalog without protected media if JSON projection isn't supported
+      return loadCoursesFromSupabase({ includeProtectedMedia: false });
+    }
+    setLastSupabaseError(null);
+    return (res.data as any[])
+      .map((row) => {
+        if (!row?.id) return null;
+        const summary: Course & { revision?: number } = {
+          id: String(row.id),
+          title: String(row.title || 'كورس بدون عنوان'),
+          description: String(row.description || ''),
+          price: Number(row.price ?? 0) || 0,
+          ...(row.originalPrice !== null && row.originalPrice !== undefined
+            ? { originalPrice: Number(row.originalPrice) || 0 }
+            : {}),
+          ...(row.discountPercentage !== null && row.discountPercentage !== undefined
+            ? { discountPercentage: Number(row.discountPercentage) || 0 }
+            : {}),
+          priceCurrency: String(row.priceCurrency || 'جنيه'),
+          coverImage: String(row.coverImage || ''),
+          schoolYear: String(row.schoolYear || 'الصف الأول الثانوي'),
+          ...(row.division ? { division: String(row.division) } : {}),
+          instructor: String(row.instructor || 'أ/ سوزان كريم فهمي'),
+          ...(row.instructorId ? { instructorId: String(row.instructorId) } : {}),
+          ...(row.teacherName ? { teacherName: String(row.teacherName) } : {}),
+          ...(row.teacherSubject ? { teacherSubject: String(row.teacherSubject) } : {}),
+          subject: String(row.subject || 'الفلسفة والمنطق'),
+          branch: (row.branch || 'both') as any,
+          ...(row.deliveryMode ? { deliveryMode: row.deliveryMode as any } : {}),
+          ...(row.courseType ? { courseType: row.courseType as any } : {}),
+          ...(row.paymentPhone ? { paymentPhone: String(row.paymentPhone) } : {}),
+          isLocked: Boolean(row.isLocked),
+          isPublished: row.isPublished === undefined || row.isPublished === null ? true : Boolean(row.isPublished),
+          requireSequentialLessons: Boolean(row.requireSequentialLessons),
+          createdAt: String(row.createdAt || row.updated_at || new Date().toISOString()),
+          updatedAt: row.updated_at || undefined,
+          lessons: [],
+          exams: [],
+          _isCatalogSummary: true,
+          lessonsCount: Number(row.lessonsCount ?? 0) || 0,
+          videosCount: Number(row.videosCount ?? 0) || 0,
+          pdfsCount: Number(row.pdfsCount ?? 0) || 0,
+          examsCount: Number(row.examsCount ?? 0) || 0,
+          ...(row.revision !== null && row.revision !== undefined ? { revision: Number(row.revision) || 1 } : {}),
+        };
+        return summary;
+      })
+      .filter((c): c is Course => Boolean(c));
+  } catch (err: any) {
+    setLastSupabaseError(err?.message || 'تعذر قراءة قائمة الكورسات من Supabase');
+    return null;
+  }
+}
 
+/**
+ * Lazy-loads a single course (full lessons, exams, and optionally protected media)
+ * in parallel with a strict 4-second timeout.
+ */
+export async function loadSingleCourseFromSupabase(
+  courseId: string,
+  options?: { includeProtectedMedia?: boolean }
+): Promise<Course | null> {
+  const client = getSupabaseClient();
+  const cleanId = String(courseId || '').trim();
+  if (!client || !cleanId) return null;
+
+  const includeMedia = options?.includeProtectedMedia !== false;
+  const cacheKey = `${cleanId}::${includeMedia ? 'm' : 'c'}`;
+  const existing = inFlightCourseRequests.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Course | null> => {
+    try {
+      const fetchPair = Promise.all([
+        client.from('courses').select('id, catalog_data, updated_at').eq('id', cleanId).maybeSingle(),
+        includeMedia
+          ? client
+              .from('protected_course_media')
+              .select('course_id, media_payload')
+              .eq('course_id', cleanId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      const pair = await withTimeout(fetchPair, DEFAULT_READ_TIMEOUT_MS, null);
+      if (!pair) return null;
+      const [catRes, mediaRes] = pair;
+      if (catRes.error || !catRes.data?.catalog_data) {
+        return null;
+      }
+      const cat = {
+        ...(catRes.data.catalog_data as Course),
+        _isCatalogSummary: false,
+      };
+      const mediaPayload = (mediaRes?.data?.media_payload as ProtectedCourseMediaPayload) || null;
+      return hydrateCourseWithProtectedMedia(cat, mediaPayload);
+    } catch {
+      return null;
+    }
+  })();
+
+  inFlightCourseRequests.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightCourseRequests.delete(cacheKey);
+  }
+}
+
+export async function loadCoursesFromSupabase(
+  options?: { includeProtectedMedia?: boolean }
+): Promise<Course[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const includeMedia = options?.includeProtectedMedia !== false;
+
+  try {
+    const fetchPromise = (async () => {
+      const [catalogRes, mediaRes] = await Promise.all([
+        client.from('courses').select('id, catalog_data, updated_at'),
+        includeMedia
+          ? client
+              .from('protected_course_media')
+              .select('course_id, media_payload')
+              .then((r) => r, () => ({ data: null, error: null }))
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      const { data: catalogRows, error } = catalogRes;
       if (error || !Array.isArray(catalogRows)) {
         if (error) setLastSupabaseError(error.message);
         return null;
       }
       setLastSupabaseError(null);
 
-      // Fetch protected media (RLS automatically filters out any course the user is not enrolled in!)
+      // Protected media (RLS automatically filters out any course the user is not enrolled in)
       const mediaMap = new Map<string, ProtectedCourseMediaPayload>();
-      try {
-        const { data: mediaRows } = await client
-          .from('protected_course_media')
-          .select('course_id, media_payload');
-        if (Array.isArray(mediaRows)) {
-          mediaRows.forEach((m: any) => {
-            if (m?.course_id && m?.media_payload) {
-              mediaMap.set(m.course_id, m.media_payload as ProtectedCourseMediaPayload);
-            }
-          });
-        }
-      } catch {}
+      const mediaRows = mediaRes?.data;
+      if (Array.isArray(mediaRows)) {
+        mediaRows.forEach((m: any) => {
+          if (m?.course_id && m?.media_payload) {
+            mediaMap.set(m.course_id, m.media_payload as ProtectedCourseMediaPayload);
+          }
+        });
+      }
 
       return catalogRows
         .map((row: any) => {
           const cat = row?.catalog_data as Course | undefined;
           if (!cat?.id) return null;
-          return hydrateCourseWithProtectedMedia(cat, mediaMap.get(cat.id) || null);
+          return hydrateCourseWithProtectedMedia(
+            { ...cat, _isCatalogSummary: false },
+            mediaMap.get(cat.id) || null
+          );
         })
         .filter(Boolean) as Course[];
     })();
 
-    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
-    const result = await Promise.race([fetchPromise, timeoutPromise]);
-    return result;
+    return await withTimeout(fetchPromise, DEFAULT_READ_TIMEOUT_MS, null);
   } catch (err: any) {
     setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من Supabase');
     return null;
@@ -964,6 +1308,8 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
     for (const course of courses) {
       if (!course?.id || deletedCourseIds.includes(course.id)) continue;
       activeIds.add(course.id);
+      // Never overwrite a full course row with an unhydrated lightweight catalog summary
+      if (course._isCatalogSummary) continue;
       const { catalog, mediaPayload } = splitCourseForSupabase(course);
       catalogRows.push({
         id: course.id,
@@ -1095,16 +1441,58 @@ function formatSupabaseSyncError(err: any, fallback: string): string {
   return msg;
 }
 
+export async function loadPublicTeachersFromSupabase(): Promise<User[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const res = await withTimeout(
+      client.from('public_teachers').select(PUBLIC_TEACHER_COLUMNS),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!res || res.error || !Array.isArray(res.data)) return null;
+    return res.data
+      .map((t: any) => {
+        if (!t?.id) return null;
+        return {
+          id: t.id,
+          name: t.name || 'معلم المنصة',
+          role: 'teacher',
+          status: t.status || 'active',
+          phone: '',
+          parentPhone: '',
+          email: '',
+          schoolYear: t.school_year || 'الصف الأول الثانوي',
+          subject: t.subject || '',
+          specialty: t.specialty || '',
+          avatarUrl: t.avatar_url || undefined,
+          teacherBio: t.teacher_bio || undefined,
+          registeredAt: '',
+          platform: 'al_motafalsifa',
+        } as User;
+      })
+      .filter((u): u is User => Boolean(u));
+  } catch {
+    return null;
+  }
+}
+
 export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: string): Promise<User[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
   try {
     if (isPrivileged) {
-      const [{ data, error }, storeUsers] = await Promise.all([
-        client.from('platform_users').select('*'),
-        loadStoreKeyFromSupabase('users').catch(() => null),
-      ]);
+      const pair = await withTimeout(
+        Promise.all([
+          client.from('platform_users').select(PLATFORM_USER_COLUMNS),
+          loadStoreKeyFromSupabase('users').catch(() => null),
+        ]),
+        DEFAULT_READ_TIMEOUT_MS,
+        null
+      );
+      if (!pair) return null;
+      const [{ data, error }, storeUsers] = pair;
       const tableUsers = !error && Array.isArray(data)
         ? data.map(mapRowToUser).filter((u): u is User => Boolean(u))
         : [];
@@ -1132,10 +1520,21 @@ export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: s
       return Array.from(mergedMap.values());
     }
 
-    const resultMap = new Map<string, User>();
+    // Run non-PII public_teachers and own platform_users in PARALLEL with strict 4s timeout
+    const pair = await withTimeout(
+      Promise.all([
+        client.from('public_teachers').select(PUBLIC_TEACHER_COLUMNS),
+        ownUserId
+          ? client.from('platform_users').select(PLATFORM_USER_COLUMNS)
+          : Promise.resolve({ data: null, error: null }),
+      ]),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!pair) return null;
+    const [{ data: teacherRows }, { data: ownRows }] = pair;
 
-    // 1. Safe non-PII teacher list from public_teachers view (no email, no phone exposed)
-    const { data: teacherRows } = await client.from('public_teachers').select('*');
+    const resultMap = new Map<string, User>();
     if (Array.isArray(teacherRows)) {
       teacherRows.forEach((t: any) => {
         if (!t?.id) return;
@@ -1158,15 +1557,11 @@ export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: s
       });
     }
 
-    // 2. Authenticated student's own profile (strictly restricted by RLS auth_uid = auth.uid())
-    if (ownUserId) {
-      const { data: ownRows } = await client.from('platform_users').select('*');
-      if (Array.isArray(ownRows)) {
-        ownRows.forEach((r: any) => {
-          const mapped = mapRowToUser(r);
-          if (mapped) resultMap.set(mapped.id, mapped);
-        });
-      }
+    if (Array.isArray(ownRows)) {
+      ownRows.forEach((r: any) => {
+        const mapped = mapRowToUser(r);
+        if (mapped) resultMap.set(mapped.id, mapped);
+      });
     }
 
     return Array.from(resultMap.values());
@@ -1191,11 +1586,16 @@ export async function saveSingleUserToSupabase(user: User): Promise<boolean> {
 
     let userToSave = user;
     try {
-      const { data: existingRows } = await client
-        .from('platform_users')
-        .select('*')
-        .eq('id', user.id)
-        .limit(1);
+      const existingRes = await withTimeout(
+        client
+          .from('platform_users')
+          .select(PLATFORM_USER_COLUMNS)
+          .eq('id', user.id)
+          .limit(1),
+        DEFAULT_READ_TIMEOUT_MS,
+        null
+      );
+      const existingRows = existingRes?.data;
       if (Array.isArray(existingRows) && existingRows[0]) {
         const existingMapped = mapRowToUser(existingRows[0]);
         if (existingMapped) {
@@ -1263,11 +1663,17 @@ export async function loadStoreKeyFromSupabase<T = any>(key: string): Promise<T 
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data, error } = await client
-      .from('platform_store')
-      .select('data')
-      .eq('key', key)
-      .maybeSingle();
+    const res = await withTimeout(
+      client
+        .from('platform_store')
+        .select('data')
+        .eq('key', key)
+        .maybeSingle(),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!res) return null;
+    const { data, error } = res;
     if (error) {
       setLastSupabaseError(formatSupabaseSyncError(error, `تعذر قراءة ${key} من Supabase`));
       return null;
@@ -1307,8 +1713,13 @@ export async function loadAccessCodesFromSupabase(): Promise<CourseAccessCode[] 
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data, error } = await client.from('access_codes').select('payload, code, course_id, is_used, used_by');
-    if (error || !Array.isArray(data)) return null;
+    const res = await withTimeout(
+      client.from('access_codes').select('payload, code, course_id, is_used, used_by'),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!res || res.error || !Array.isArray(res.data)) return null;
+    const { data } = res;
     return data.map((row: any) => ({
       ...(row.payload || {}),
       code: row.code,
@@ -1354,8 +1765,13 @@ export async function loadWalletCodesFromSupabase(): Promise<WalletRechargeCode[
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data, error } = await client.from('wallet_codes').select('payload, code, amount, is_used, used_by');
-    if (error || !Array.isArray(data)) return null;
+    const res = await withTimeout(
+      client.from('wallet_codes').select('payload, code, amount, is_used, used_by'),
+      DEFAULT_READ_TIMEOUT_MS,
+      null
+    );
+    if (!res || res.error || !Array.isArray(res.data)) return null;
+    const { data } = res;
     return data.map((row: any) => ({
       ...(row.payload || {}),
       code: row.code,
@@ -1442,7 +1858,9 @@ export async function loadSubmissionsFromSupabase(studentIds?: string[]): Promis
     if (cleanIds.length > 0) {
       query = query.in('student_id', cleanIds);
     }
-    let { data, error } = await query;
+    const firstRes = await withTimeout(query, DEFAULT_READ_TIMEOUT_MS, null);
+    if (!firstRes) return null;
+    let { data, error } = firstRes;
     if (error && /column .* does not exist/i.test(String(error.message || ''))) {
       let fallback = client
         .from('exam_submissions')
@@ -1451,7 +1869,8 @@ export async function loadSubmissionsFromSupabase(studentIds?: string[]): Promis
       if (cleanIds.length > 0) {
         fallback = fallback.in('student_id', cleanIds);
       }
-      const fbRes = await fallback;
+      const fbRes = await withTimeout(fallback, DEFAULT_READ_TIMEOUT_MS, null);
+      if (!fbRes) return null;
       data = fbRes.data as any;
       error = fbRes.error;
     }

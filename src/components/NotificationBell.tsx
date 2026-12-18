@@ -188,7 +188,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
           {unreadCount > 0 && (
             <span
               className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full text-white text-[9px] font-black flex items-center justify-center ring-2 ring-white dark:ring-slate-900 shadow-xs ${
-                isActive ? 'bg-rose-700' : 'bg-rose-600'
+                isActive ? 'bg-[#B5121B]' : 'bg-[#E31B23]'
               }`}
             >
               {unreadCount > 9 ? '+9' : unreadCount}
@@ -263,7 +263,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                 setIsOpen(false);
                 onNavigateToNotifications();
               }}
-              className="w-full py-2.5 px-3 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs border-b border-indigo-800"
+              className="w-full py-2.5 px-3 bg-gradient-to-r from-[#E31B23] to-[#B5121B] hover:from-[#B5121B] hover:to-[#B5121B] text-white font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs border-b border-[#B5121B]"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>عرض صفحة الإشعارات المستقلة بالكامل ↗</span>
@@ -289,7 +289,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                 </button>
               </div>
               {permissionFeedback && (
-                <p className="text-[10px] font-bold text-rose-700 dark:text-rose-300 leading-snug">
+                <p className="text-[10px] font-bold text-[#E31B23] dark:text-[#FFFFFF] leading-snug">
                   {permissionFeedback}
                 </p>
               )}
@@ -328,19 +328,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 
                     <div className="flex items-center gap-1 shrink-0">
                       {n.priority === 'urgent' && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] font-bold">
                           عاجل
                         </span>
                       )}
                       {n.target && n.target !== 'all' && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] font-bold">
                           {n.target === 'students' ? 'الطلاب' : 'أولياء الأمور'}
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={(e) => handleDeleteItem(e, n.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 transition-opacity"
+                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-[#B5121B] transition-opacity"
                         title="حذف الإشعار"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -353,7 +353,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                   </p>
 
                   <div className="flex items-center justify-between text-[10px] text-slate-400 mt-2 pr-3.5">
-                    <span className="flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400">
+                    <span className="flex items-center gap-1 font-medium text-[#E31B23] dark:text-[#E31B23]">
                       <ShieldCheck className="w-3 h-3" />
                       {n.senderName}
                     </span>
@@ -373,7 +373,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                   setIsOpen(false);
                   onNavigateToNotifications();
                 }}
-                className="text-indigo-600 dark:text-indigo-400 font-black hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-[#E31B23] dark:text-[#E31B23] font-black hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <span>فتح صفحة الإشعارات ↗</span>
               </button>

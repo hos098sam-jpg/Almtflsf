@@ -183,7 +183,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
   if (!selectedStudent) {
     return (
       <div className="max-w-2xl mx-auto my-12 p-8 bg-white border border-slate-200 rounded-[32px] text-center space-y-6 shadow-sm">
-        <div className="w-16 h-16 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+        <div className="w-16 h-16 bg-[#E31B23]/10 text-[#E31B23] rounded-2xl flex items-center justify-center mx-auto">
           <AlertCircle className="w-8 h-8" />
         </div>
         <div className="space-y-2">
@@ -195,7 +195,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
         <div className="flex items-center justify-center gap-3">
           <button
             onClick={onLogout}
-            className="px-6 py-2.5 bg-indigo-600 text-white rounded-2xl font-bold text-xs hover:bg-indigo-700"
+            className="px-6 py-2.5 bg-[#E31B23] text-white rounded-2xl font-bold text-xs hover:bg-[#B5121B]"
           >
             تسجيل الدخول برقم آخر
           </button>
@@ -213,7 +213,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
   return (
     <div className="max-w-6xl mx-auto space-y-8 animate-fadeIn pb-16">
       {/* Top Banner & Child Selector */}
-      <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 rounded-[36px] p-6 sm:p-10 text-white shadow-xl relative overflow-hidden print:bg-none print:text-black print:p-0 print:shadow-none">
+      <div className="bg-gradient-to-r from-slate-950 via-[#151515] to-slate-900 rounded-[36px] p-6 sm:p-10 text-white shadow-xl relative overflow-hidden print:bg-none print:text-black print:p-0 print:shadow-none">
         <div className="relative z-10 space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-2">
@@ -261,13 +261,13 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                 onClick={handleShareWithSupervisor}
                 className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-black transition-all flex items-center gap-2 border border-white/15 backdrop-blur-md cursor-pointer"
               >
-                <Users className="w-4 h-4 text-indigo-300" />
+                <Users className="w-4 h-4 text-[#E4E4E7]" />
                 <span>مراسلة المشرف</span>
               </button>
 
               <button
                 onClick={onLogout}
-                className="px-4 py-2.5 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-black transition-all flex items-center gap-1.5 border border-rose-400/30 cursor-pointer"
+                className="px-4 py-2.5 rounded-2xl bg-[#E31B23]/20 hover:bg-[#E31B23]/30 text-[#FFFFFF] text-xs font-black transition-all flex items-center gap-1.5 border border-[#E31B23]/30 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>خروج</span>
@@ -336,7 +336,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-black text-xl">
+            <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black text-xl">
               {(selectedStudent?.name || 'ط').charAt(0)}
             </div>
             <div>
@@ -359,18 +359,18 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
             <span className="text-slate-400 font-bold block flex items-center gap-1">
-              <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+              <GraduationCap className="w-3.5 h-3.5 text-[#E31B23]" />
               <span>الصف الدراسي والشعبة:</span>
             </span>
             <span className="text-slate-900 font-black block">{selectedStudent.schoolYear}</span>
             {selectedStudent.division && (
-              <span className="text-[11px] text-indigo-700 font-bold block">{selectedStudent.division}</span>
+              <span className="text-[11px] text-[#E31B23] font-bold block">{selectedStudent.division}</span>
             )}
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
             <span className="text-slate-400 font-bold block flex items-center gap-1">
-              <School className="w-3.5 h-3.5 text-indigo-600" />
+              <School className="w-3.5 h-3.5 text-[#E31B23]" />
               <span>المدرسة المقيد بها:</span>
             </span>
             <span className="text-slate-900 font-black block">{selectedStudent.schoolName || 'مدرسة الثانوية الرسمية'}</span>
@@ -383,14 +383,14 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {/* Metric 1: Enrolled Courses */}
         <div className="bg-white border border-slate-200 rounded-[28px] p-5 sm:p-6 shadow-xs space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-black text-slate-900">{totalEnrolledCount}</div>
             <div className="text-xs font-bold text-slate-500">الكورسات المشترك فيها</div>
           </div>
-          <div className="text-[11px] text-indigo-700 font-bold">
+          <div className="text-[11px] text-[#E31B23] font-bold">
             مفعلة بأكواد رسمية معتمدة
           </div>
         </div>
@@ -425,14 +425,14 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
 
         {/* Metric 4: Average Score */}
         <div className="bg-white border border-slate-200 rounded-[28px] p-5 sm:p-6 shadow-xs space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[#F3F4F6] text-[#151515] flex items-center justify-center">
             <TrendingUp className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-2xl sm:text-3xl font-black text-purple-950">{averagePercentage}%</div>
+            <div className="text-2xl sm:text-3xl font-black text-[#151515]">{averagePercentage}%</div>
             <div className="text-xs font-bold text-slate-500">النسبة المئوية العامة للتفوق</div>
           </div>
-          <div className="text-[11px] text-purple-700 font-bold">
+          <div className="text-[11px] text-[#151515] font-bold">
             {averagePercentage >= 85 ? '🌟 تقدير عام: ممتاز جداً' : averagePercentage >= 70 ? '👍 تقدير عام: جيد جداً' : 'يحتاج لمزيد من المتابعة'}
           </div>
         </div>
@@ -443,7 +443,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-              <Clock className="w-5 h-5 text-indigo-600" />
+              <Clock className="w-5 h-5 text-[#E31B23]" />
               <span>سجل الامتحانات ومواعيد الدخول والخروج بالتفصيل</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -471,13 +471,13 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
               return (
                 <div
                   key={sub.submissionId ? `${sub.submissionId}-${idx}` : `sub-${idx}`}
-                  className="border border-slate-200 hover:border-indigo-300 rounded-[24px] p-5 sm:p-6 transition-all space-y-4 bg-slate-50/50 hover:bg-white shadow-2xs"
+                  className="border border-slate-200 hover:border-[#E31B23] rounded-[24px] p-5 sm:p-6 transition-all space-y-4 bg-slate-50/50 hover:bg-white shadow-2xs"
                 >
                   {/* Top Row: Exam Title & Result Badge */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full">
+                        <span className="text-[11px] font-black text-[#E31B23] bg-[#E31B23]/10 border border-[#E31B23]/20 px-2.5 py-0.5 rounded-full">
                           {sub.courseTitle || 'كورس معتمد'}
                         </span>
                         {sub.lessonTitle && (
@@ -504,7 +504,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                             ? 'bg-amber-100 text-amber-900 border border-amber-300'
                             : isPassed
                             ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                            : 'bg-rose-100 text-rose-900 border border-rose-300'
+                            : 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] border border-[#E31B23]/35'
                         }`}
                       >
                         {isUnderReview ? (
@@ -519,7 +519,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                           </>
                         ) : (
                           <>
-                            <XCircle className="w-4 h-4 text-rose-700" />
+                            <XCircle className="w-4 h-4 text-[#E31B23]" />
                             <span>يحتاج إعادة ({sub.percentage}%)</span>
                           </>
                         )}
@@ -531,7 +531,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/60 text-xs">
                     {/* Start Time */}
                     <div className="p-3 bg-white rounded-xl border border-slate-200/80 flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center shrink-0">
                         <Clock className="w-4 h-4" />
                       </div>
                       <div>
@@ -571,8 +571,8 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
 
                   {/* Supervisor Note if available */}
                   {sub.reviewedBy && (
-                    <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-xs text-indigo-950 flex items-start gap-2">
-                      <ShieldCheck className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <div className="p-3 bg-[#E31B23]/10 border border-[#E31B23]/20 rounded-xl text-xs text-[#151515] dark:text-[#FFFFFF] flex items-start gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#E31B23] shrink-0 mt-0.5" />
                       <div>
                         <span className="font-black block">ملاحظة وتوجيه المشرف ({sub.reviewedBy}):</span>
                         <span className="text-slate-700">تم تدقيق الإجابات المقالية واعتماد الدرجة النهائية بنجاح.</span>
@@ -590,7 +590,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-xs space-y-6">
         <div className="border-b border-slate-100 pb-4">
           <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-indigo-600" />
+            <BookOpen className="w-5 h-5 text-[#E31B23]" />
             <span>مستوى التقدم في الكورسات المشترك بها</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -617,7 +617,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="space-y-1">
-                      <span className="text-[11px] font-black text-indigo-700 bg-white px-2.5 py-0.5 rounded-full border border-indigo-100">
+                      <span className="text-[11px] font-black text-[#E31B23] bg-white px-2.5 py-0.5 rounded-full border border-[#E31B23]/20">
                         {c.subject}
                       </span>
                       <h4 className="text-sm font-black text-slate-900 leading-snug">{c.title}</h4>
@@ -630,7 +630,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                   {/* Progress Bar */}
                   <div className="w-full bg-slate-200 h-2.5 rounded-full overflow-hidden">
                     <div
-                      className="bg-indigo-600 h-full rounded-full transition-all duration-500"
+                      className="bg-[#E31B23] h-full rounded-full transition-all duration-500"
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>

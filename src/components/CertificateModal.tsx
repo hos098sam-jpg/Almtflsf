@@ -97,14 +97,14 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
               href={facebookShareUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white font-black px-3.5 py-2 rounded-xl text-xs sm:text-sm transition"
+              className="flex items-center gap-1.5 bg-[#151515] hover:bg-[#27272A] text-white font-black px-3.5 py-2 rounded-xl text-xs sm:text-sm transition"
             >
               فيسبوك
             </a>
 
             <button
               onClick={onClose}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-slate-700 transition cursor-pointer"
+              className="p-2 rounded-xl bg-slate-800 hover:bg-[#E31B23]/20 text-slate-300 hover:text-[#E4E4E7] border border-slate-700 transition cursor-pointer"
               title="إغلاق"
             >
               <X className="w-5 h-5" />
@@ -128,7 +128,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
             {/* Top Platform Header */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b-2 border-amber-500/20 pb-5 mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 flex items-center justify-center text-white shadow-md">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-emerald-700 flex items-center justify-center text-white shadow-md">
                   <GraduationCap className="w-7 h-7" />
                 </div>
                 <div className="text-right">
@@ -176,7 +176,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
               ) : (
                 <>متطلبات كورس </>
               )}
-              <span className="text-indigo-900 font-black">«{courseTitle}»</span> بتقدير عام ممتاز ونسبة نجاح:
+              <span className="text-[#151515] font-black">«{courseTitle}»</span> بتقدير عام ممتاز ونسبة نجاح:
             </p>
 
             {/* Score Badge */}

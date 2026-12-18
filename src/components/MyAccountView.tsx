@@ -53,12 +53,12 @@ const CustomProgressionTooltip: React.FC<any> = ({ active, payload }) => {
     const item = payload[0].payload;
     if (!item) return null;
     return (
-      <div className="bg-slate-950/95 backdrop-blur-md text-white p-3.5 rounded-2xl border border-indigo-500/40 shadow-2xl text-xs space-y-2 min-w-[220px]" dir="rtl">
+      <div className="bg-slate-950/95 backdrop-blur-md text-white p-3.5 rounded-2xl border border-[#E31B23]/40 shadow-2xl text-xs space-y-2 min-w-[220px]" dir="rtl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2 gap-2">
-          <span className="font-black text-indigo-300 text-xs truncate max-w-[150px]">
+          <span className="font-black text-[#E4E4E7] text-xs truncate max-w-[150px]">
             {item.displayTitle || item.examTitle || item.name}
           </span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${item.passed ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'}`}>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${item.passed ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-[#E31B23]/20 text-[#E4E4E7] border border-[#E31B23]/30'}`}>
             {item.passed ? 'اجتياز بنجاح ✅' : 'يحتاج إعادة ⚠️'}
           </span>
         </div>
@@ -79,7 +79,7 @@ const CustomProgressionTooltip: React.FC<any> = ({ active, payload }) => {
         {item.delta !== undefined && (
           <div className="text-slate-300 text-[11px] flex items-center justify-between">
             <span className="text-slate-400">التغير عن السابق:</span>
-            <span className={`font-black font-mono text-xs ${item.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <span className={`font-black font-mono text-xs ${item.delta >= 0 ? 'text-emerald-400' : 'text-[#E31B23]'}`}>
               {item.delta >= 0 ? `+${item.delta}% ↗` : `${item.delta}% ↘`}
             </span>
           </div>
@@ -188,7 +188,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   if (!currentUser) {
     return (
       <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 max-w-md mx-auto my-8">
-        <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center mx-auto font-black">
+        <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] flex items-center justify-center mx-auto font-black">
           <UserIcon className="w-8 h-8" />
         </div>
         <h2 className="text-xl font-black text-slate-900 dark:text-white">يرجى تسجيل الدخول لعرض الحساب</h2>
@@ -197,7 +197,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
         </p>
         <button
           onClick={() => onOpenAuth && onOpenAuth('login')}
-          className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm"
+          className="px-6 py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm"
         >
           <span>تسجيل الدخول الآن</span>
           <ChevronLeft className="w-4 h-4" />
@@ -455,10 +455,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   });
 
   const performancePieData = [
-    { name: 'ممتاز (85%+)', value: excellentCount, color: '#10b981' },
-    { name: 'جيد جداً (75-84%)', value: veryGoodCount, color: '#6366f1' },
-    { name: 'ناجح (60-74%)', value: passCount, color: '#f59e0b' },
-    { name: 'يحتاج تدريب (<60%)', value: needsPracticeCount, color: '#f43f5e' },
+    { name: 'ممتاز (85%+)', value: excellentCount, color: '#16A34A' },
+    { name: 'جيد جداً (75-84%)', value: veryGoodCount, color: '#E31B23' },
+    { name: 'ناجح (60-74%)', value: passCount, color: '#D97706' },
+    { name: 'يحتاج تدريب (<60%)', value: needsPracticeCount, color: '#E31B23' },
   ].filter((item) => item.value > 0);
 
   const lowerUserEmail = String(currentUser.email || '').trim().toLowerCase();
@@ -473,10 +473,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   return (
     <div className="space-y-6 animate-fadeIn pb-12" dir="rtl">
       {/* Account Hero Card */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 text-white shadow-xl border border-indigo-900/50 relative overflow-hidden">
+      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-[#151515] to-slate-900 text-white shadow-xl border border-[#B5121B]/50 relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-indigo-600 text-white font-black text-2xl sm:text-3xl flex items-center justify-center ring-4 ring-white/10 shadow-lg shrink-0">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#E31B23] text-white font-black text-2xl sm:text-3xl flex items-center justify-center ring-4 ring-white/10 shadow-lg shrink-0">
               {isAdminAccount ? (
                 <ShieldCheck className="w-10 h-10 text-amber-400" />
               ) : isTeacherAccount ? (
@@ -518,13 +518,13 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                   </span>
                 )}
                 {isAssistantAccount && !isTeacherAccount && !isAdminAccount && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-400 text-slate-950 font-black text-xs">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] font-black text-xs">
                     مساعد المعلمة
                   </span>
                 )}
               </div>
 
-              <p className="text-xs text-indigo-200 font-medium">
+              <p className="text-xs text-[#FFFFFF] font-medium">
                 {isTeacherAccount
                   ? `${currentUser.subject || 'الفلسفة والمنطق'} • حساب المعلمة المالكة بالمنصة`
                   : isAdminAccount
@@ -538,14 +538,14 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 {(currentUser.phone || currentUser.email) && (
                   <>
                     <span className="flex items-center gap-1 font-mono" dir="ltr">
-                      <Phone className="w-3.5 h-3.5 text-indigo-400" />
+                      <Phone className="w-3.5 h-3.5 text-[#E31B23]" />
                       {currentUser.phone || currentUser.email}
                     </span>
                     <span>•</span>
                   </>
                 )}
                 <span className="flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+                  <Calendar className="w-3.5 h-3.5 text-[#E31B23]" />
                   تاريخ الانضمام: {currentUser.registeredAt ? String(currentUser.registeredAt).split('T')[0] : '2026'}
                 </span>
               </div>
@@ -556,21 +556,21 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             {isTeacherAccount ? (
               <button
                 onClick={() => onNavigate && onNavigate('teacher_dashboard')}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
               >
                 لوحة تحكم المعلمة 👩‍🏫
               </button>
             ) : isAdminAccount ? (
               <button
                 onClick={() => onNavigate && onNavigate('admin')}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
               >
                 لوحة الكنترول الرئيسية 🛡️
               </button>
             ) : isAssistantAccount ? (
               <button
                 onClick={() => onNavigate && onNavigate('assistant_workspace')}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
               >
                 مساحة عمل المساعد 💼
               </button>
@@ -579,7 +579,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate && onNavigate('my_courses')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>كورساتي الحالية</span>
@@ -613,7 +613,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-rose-300 border border-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-[#0D0D0F]/80 text-[#E4E4E7] border border-slate-700 text-xs font-bold transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>تسجيل الخروج</span>
@@ -626,7 +626,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
         <div className="space-y-6">
           <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
             <h3 className="font-black text-base text-slate-900 dark:text-white flex items-center gap-2">
-              <UserIcon className="w-5 h-5 text-indigo-600" />
+              <UserIcon className="w-5 h-5 text-[#E31B23]" />
               <span>{isTeacherAccount ? 'بيانات حساب المعلمة بالمنصة' : isAdminAccount ? 'بيانات حساب الإدارة بالمنصة' : 'بيانات حساب المساعد بالمنصة'}</span>
             </h3>
 
@@ -644,7 +644,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
               {isTeacherAccount && (
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400 font-medium">المادة الدراسية:</span>
-                  <span className="font-black text-indigo-600 dark:text-indigo-400">{currentUser.subject || 'الفلسفة والمنطق'}</span>
+                  <span className="font-black text-[#E31B23] dark:text-[#E31B23]">{currentUser.subject || 'الفلسفة والمنطق'}</span>
                 </div>
               )}
 
@@ -669,9 +669,9 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
       <div className="space-y-6">
           {/* Single-Session Protection Status Card */}
           {currentUser.role === 'student' && (
-            <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-950/60 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-[#E31B23]/20 dark:border-[#E31B23]/60 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/40 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center shrink-0 shadow-xs">
                   <Smartphone className="w-6 h-6" />
                 </div>
                 <div className="space-y-0.5">
@@ -708,10 +708,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate && onNavigate('my_courses')}
-              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#E31B23] shadow-xs space-y-1 text-right transition-colors cursor-pointer"
             >
               <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">الكورسات المشترك بها</div>
-              <div className="text-xl sm:text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums">
+              <div className="text-xl sm:text-2xl font-black text-[#E31B23] dark:text-[#E31B23] tabular-nums">
                 {enrolledCourses.length} كورس
               </div>
             </button>
@@ -741,10 +741,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             <button
               type="button"
               onClick={scrollToHistorySection}
-              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 shadow-xs space-y-1 text-right transition-colors cursor-pointer"
+              className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#E31B23] shadow-xs space-y-1 text-right transition-colors cursor-pointer"
             >
               <div className="text-xs text-slate-500 dark:text-slate-400 font-bold">محاولات تم اجتيازها</div>
-              <div className="text-xl sm:text-2xl font-black text-blue-600 dark:text-blue-400 tabular-nums">
+              <div className="text-xl sm:text-2xl font-black text-[#151515] dark:text-[#FFFFFF] tabular-nums">
                 {passedCount} ناجح
               </div>
             </button>
@@ -769,12 +769,12 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-indigo-600" />
+                <BarChart3 className="w-5 h-5 text-[#E31B23]" />
                 <h3 className="font-black text-base text-slate-900 dark:text-white">
                   لوحة التحليل البياني والإحصاءات التعليمية للطالب 📈
                 </h3>
               </div>
-              <span className="text-[11px] font-bold px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/50">
+              <span className="text-[11px] font-bold px-3 py-1 rounded-lg bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/20 dark:border-[#E31B23]/50">
                 تحديث تلقائي من سجل النتائج
               </span>
             </div>
@@ -789,7 +789,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                      <div className="w-8 h-8 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center">
                         <TrendingUp className="w-4 h-4" />
                       </div>
                       <h4 className="font-black text-base text-slate-900 dark:text-white">
@@ -809,7 +809,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setProgressionChartType('area')}
                         className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                           progressionChartType === 'area'
-                            ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs font-black'
+                            ? 'bg-white dark:bg-slate-700 text-[#E31B23] dark:text-white shadow-xs font-black'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
@@ -819,7 +819,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setProgressionChartType('composed')}
                         className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                           progressionChartType === 'composed'
-                            ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs font-black'
+                            ? 'bg-white dark:bg-slate-700 text-[#E31B23] dark:text-white shadow-xs font-black'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
@@ -829,7 +829,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setProgressionChartType('bar')}
                         className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                           progressionChartType === 'bar'
-                            ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs font-black'
+                            ? 'bg-white dark:bg-slate-700 text-[#E31B23] dark:text-white shadow-xs font-black'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
@@ -843,7 +843,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setProgressionMetricMode('percentage')}
                         className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                           progressionMetricMode === 'percentage'
-                            ? 'bg-indigo-600 text-white shadow-xs font-black'
+                            ? 'bg-[#E31B23] text-white shadow-xs font-black'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
@@ -853,7 +853,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setProgressionMetricMode('score')}
                         className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                           progressionMetricMode === 'score'
-                            ? 'bg-indigo-600 text-white shadow-xs font-black'
+                            ? 'bg-[#E31B23] text-white shadow-xs font-black'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
@@ -886,7 +886,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         onClick={() => setSelectedProgressionSubject(subj)}
                         className={`px-3 py-1 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${
                           selectedProgressionSubject === subj
-                            ? 'bg-indigo-600 text-white'
+                            ? 'bg-[#E31B23] text-white'
                             : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 hover:bg-slate-200'
                         }`}
                       >
@@ -915,7 +915,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                   <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 space-y-1">
                     <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">المعدل العام للدرجات 📊</div>
                     <div className="flex items-baseline gap-2">
-                      <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">
+                      <span className="text-2xl font-black text-[#E31B23] dark:text-[#E31B23] font-mono">
                         {progressionStats.avg}%
                       </span>
                       <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
@@ -929,7 +929,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                     <div className="flex items-baseline gap-1.5">
                       <span
                         className={`text-2xl font-black font-mono ${
-                          progressionStats.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          progressionStats.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#E31B23] dark:text-[#E31B23]'
                         }`}
                       >
                         {progressionStats.delta >= 0 ? `+${progressionStats.delta}%` : `${progressionStats.delta}%`}
@@ -937,7 +937,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                       {progressionStats.delta >= 0 ? (
                         <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
                       ) : (
-                        <TrendingDown className="w-4 h-4 text-rose-600 shrink-0" />
+                        <TrendingDown className="w-4 h-4 text-[#E31B23] shrink-0" />
                       )}
                     </div>
                   </div>
@@ -945,7 +945,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                   <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 space-y-1">
                     <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">نسبة اجتياز الاختبارات ✅</div>
                     <div className="flex items-baseline gap-2">
-                      <span className="text-2xl font-black text-blue-600 dark:text-blue-400 font-mono">
+                      <span className="text-2xl font-black text-[#151515] dark:text-[#FFFFFF] font-mono">
                         {progressionStats.passRate}%
                       </span>
                       <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
@@ -976,8 +976,8 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                       >
                         <defs>
                           <linearGradient id="examProgressionGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#6366f1" stopOpacity={0.85} />
-                            <stop offset="95%" stopColor="#6366f1" stopOpacity={0.05} />
+                            <stop offset="5%" stopColor="#E31B23" stopOpacity={0.85} />
+                            <stop offset="95%" stopColor="#E31B23" stopOpacity={0.05} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
@@ -999,17 +999,17 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                           <>
                             <ReferenceLine
                               y={60}
-                              stroke="#f59e0b"
+                              stroke="#D97706"
                               strokeDasharray="4 4"
                               strokeWidth={1.5}
                               label={{ value: 'حد النجاح (60%)', fill: '#d97706', fontSize: 10, position: 'insideTopRight' }}
                             />
                             <ReferenceLine
                               y={85}
-                              stroke="#10b981"
+                              stroke="#16A34A"
                               strokeDasharray="4 4"
                               strokeWidth={1.5}
-                              label={{ value: 'مرتبة الامتياز (85%)', fill: '#059669', fontSize: 10, position: 'insideTopRight' }}
+                              label={{ value: 'مرتبة الامتياز (85%)', fill: '#16A34A', fontSize: 10, position: 'insideTopRight' }}
                             />
                           </>
                         )}
@@ -1017,12 +1017,12 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                           type="monotone"
                           dataKey={progressionMetricMode === 'percentage' ? 'النسبة_المئوية' : 'الدرجة_المحققة'}
                           name={progressionMetricMode === 'percentage' ? 'النسبة المئوية' : 'الدرجة المحققة'}
-                          stroke="#4f46e5"
+                          stroke="#E31B23"
                           strokeWidth={3}
                           fillOpacity={1}
                           fill="url(#examProgressionGradient)"
-                          dot={{ r: 4, strokeWidth: 2, fill: '#fff', stroke: '#4f46e5' }}
-                          activeDot={{ r: 7, strokeWidth: 2, fill: '#4f46e5', stroke: '#fff' }}
+                          dot={{ r: 4, strokeWidth: 2, fill: '#fff', stroke: '#E31B23' }}
+                          activeDot={{ r: 7, strokeWidth: 2, fill: '#E31B23', stroke: '#fff' }}
                         />
                       </AreaChart>
                     ) : progressionChartType === 'composed' ? (
@@ -1052,22 +1052,22 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         />
                         <ReferenceLine
                           y={60}
-                          stroke="#f59e0b"
+                          stroke="#D97706"
                           strokeDasharray="4 4"
                           strokeWidth={1.5}
                           label={{ value: 'حد النجاح (60%)', fill: '#d97706', fontSize: 10, position: 'insideTopRight' }}
                         />
                         <ReferenceLine
                           y={85}
-                          stroke="#10b981"
+                          stroke="#16A34A"
                           strokeDasharray="4 4"
                           strokeWidth={1.5}
-                          label={{ value: 'الامتياز (85%)', fill: '#059669', fontSize: 10, position: 'insideTopRight' }}
+                          label={{ value: 'الامتياز (85%)', fill: '#16A34A', fontSize: 10, position: 'insideTopRight' }}
                         />
                         <Bar
                           dataKey="النسبة_المئوية"
                           name="النسبة المئوية (%)"
-                          fill="#818cf8"
+                          fill="#E31B23"
                           radius={[6, 6, 0, 0]}
                           barSize={28}
                         />
@@ -1075,9 +1075,9 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                           type="monotone"
                           dataKey="النسبة_المئوية"
                           name="منحنى التطور"
-                          stroke="#10b981"
+                          stroke="#16A34A"
                           strokeWidth={3}
-                          dot={{ r: 5, fill: '#fff', stroke: '#10b981', strokeWidth: 2 }}
+                          dot={{ r: 5, fill: '#fff', stroke: '#16A34A', strokeWidth: 2 }}
                           activeDot={{ r: 8 }}
                         />
                       </ComposedChart>
@@ -1104,7 +1104,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         {progressionMetricMode === 'percentage' && (
                           <ReferenceLine
                             y={60}
-                            stroke="#f59e0b"
+                            stroke="#D97706"
                             strokeDasharray="4 4"
                             strokeWidth={1.5}
                             label={{ value: 'حد النجاح 60%', fill: '#d97706', fontSize: 10, position: 'insideTopRight' }}
@@ -1118,7 +1118,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         >
                           {rechartsProgressionData.map((entry, index) => {
                             const pct = entry.النسبة_المئوية;
-                            const color = pct >= 85 ? '#10b981' : pct >= 75 ? '#6366f1' : pct >= 60 ? '#f59e0b' : '#f43f5e';
+                            const color = pct >= 85 ? '#16A34A' : pct >= 75 ? '#E31B23' : pct >= 60 ? '#D97706' : '#E31B23';
                             return <Cell key={`bar-cell-${index}`} fill={color} />;
                           })}
                         </Bar>
@@ -1132,7 +1132,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h5 className="font-bold text-xs text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      <Target className="w-3.5 h-3.5 text-indigo-600" />
+                      <Target className="w-3.5 h-3.5 text-[#E31B23]" />
                       <span>تفاصيل الاختبارات ومسار التطور الزمني</span>
                     </h5>
                     <span className="text-[10px] text-slate-400 font-medium">
@@ -1146,10 +1146,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         test.percentage >= 85
                           ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200'
                           : test.percentage >= 75
-                          ? 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200'
+                          ? 'text-[#E31B23] bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/20'
                           : test.percentage >= 60
                           ? 'text-amber-600 bg-amber-50 dark:bg-amber-950/60 border-amber-200'
-                          : 'text-rose-600 bg-rose-50 dark:bg-rose-950/60 border-rose-200';
+                          : 'text-[#E31B23] bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/20';
 
                       return (
                         <div
@@ -1184,10 +1184,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                                   test.percentage >= 85
                                     ? 'bg-emerald-500'
                                     : test.percentage >= 75
-                                    ? 'bg-indigo-600'
+                                    ? 'bg-[#E31B23]'
                                     : test.percentage >= 60
                                     ? 'bg-amber-500'
-                                    : 'bg-rose-500'
+                                    : 'bg-[#E31B23]'
                                 }`}
                                 style={{ width: `${Math.min(100, Math.max(0, test.percentage))}%` }}
                               />
@@ -1201,7 +1201,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                               {test.delta !== undefined ? (
                                 <span
                                   className={`font-black flex items-center gap-0.5 ${
-                                    test.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                                    test.delta >= 0 ? 'text-emerald-600' : 'text-[#E31B23]'
                                   }`}
                                 >
                                   {test.delta >= 0 ? `+${test.delta}%` : `${test.delta}%`}
@@ -1227,7 +1227,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
               <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4 flex flex-col justify-between">
                 <div>
                   <h4 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                    <PieChartIcon className="w-4 h-4 text-indigo-600" />
+                    <PieChartIcon className="w-4 h-4 text-[#E31B23]" />
                     <span>توزيع مستويات الأداء في الامتحانات</span>
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1282,16 +1282,16 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                     <span>ممتاز (85%+)</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-indigo-600">
-                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
+                  <div className="flex items-center gap-1.5 text-[#E31B23]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#E31B23]" />
                     <span>جيد جداً (75%+)</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-amber-500">
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                     <span>ناجح (60%+)</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-rose-500">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <div className="flex items-center gap-1.5 text-[#E31B23]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#E31B23]" />
                     <span>يحتاج تدريب</span>
                   </div>
                 </div>
@@ -1302,7 +1302,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h4 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      <Activity className="w-4 h-4 text-purple-600" />
+                      <Activity className="w-4 h-4 text-[#151515]" />
                       <span>مقارنة التقدم والامتحانات المجتازة في الكورسات المشترك بها</span>
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1352,7 +1352,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                         />
                         <Bar
                           dataKey="المجتاز_بنجاح"
-                          fill="#10b981"
+                          fill="#16A34A"
                           radius={[6, 6, 0, 0]}
                         />
                       </BarChart>
@@ -1370,7 +1370,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
           {/* Student Profile Data Table */}
           <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
             <h3 className="font-black text-base text-slate-900 dark:text-white flex items-center gap-2">
-              <UserIcon className="w-5 h-5 text-indigo-600" />
+              <UserIcon className="w-5 h-5 text-[#E31B23]" />
               <span>بيانات الطالب واستمارة التسجيل الرسمية 2027</span>
             </h3>
 
@@ -1392,7 +1392,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400 font-medium">الصف الدراسي:</span>
-                <span className="font-black text-indigo-600 dark:text-indigo-400">{currentUser.schoolYear || 'غير محدد'}</span>
+                <span className="font-black text-[#E31B23] dark:text-[#E31B23]">{currentUser.schoolYear || 'غير محدد'}</span>
               </div>
 
               {(currentUser.division || currentUser.educationSystem) && (

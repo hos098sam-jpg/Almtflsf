@@ -17,46 +17,46 @@ export interface ThemePreset {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'light-classic',
-    label: '☀️ كلاسيك فاتح (نهاري)',
-    primaryColor: '#4f46e5',
-    bgColor: '#f8fafc',
-    textColor: '#0f172a',
+    label: 'كلاسيك فاتح (نهاري)',
+    primaryColor: '#E31B23',
+    bgColor: '#FFFFFF',
+    textColor: '#151515',
     badge: 'افتراضي',
   },
   {
-    id: 'royal-motafalsifa',
-    label: '🏛️ المتفلسفة الملكي (ذهبي ونيلي)',
-    primaryColor: '#d4af37',
-    bgColor: '#0d0824',
-    textColor: '#f8fafc',
+    id: 'light-soft',
+    label: 'نهاري رمادي محايد',
+    primaryColor: '#E31B23',
+    bgColor: '#F3F4F6',
+    textColor: '#151515',
   },
   {
-    id: 'dark-slate',
-    label: '🌌 كلاسيك داكن (Dark Slate)',
-    primaryColor: '#f59e0b',
-    bgColor: '#0f172a',
-    textColor: '#f8fafc',
+    id: 'dark-charcoal',
+    label: 'ليلي فحمي (داكن)',
+    primaryColor: '#E31B23',
+    bgColor: '#0D0D0F',
+    textColor: '#FFFFFF',
   },
   {
-    id: 'royal-purple',
-    label: '🔮 بنفسجي ملكي عميق',
-    primaryColor: '#8b5cf6',
-    bgColor: '#090514',
-    textColor: '#f8fafc',
+    id: 'dark-crimson',
+    label: 'فحمي وأحمر داكن',
+    primaryColor: '#B5121B',
+    bgColor: '#151515',
+    textColor: '#FFFFFF',
   },
   {
-    id: 'emerald-green',
-    label: '🌿 زمردي هادئ',
-    primaryColor: '#10b981',
-    bgColor: '#06130e',
-    textColor: '#ecfdf5',
+    id: 'light-monochrome',
+    label: 'أحادي فاتح (أبيض وأسود)',
+    primaryColor: '#151515',
+    bgColor: '#FFFFFF',
+    textColor: '#151515',
   },
   {
-    id: 'sky-light',
-    label: '🌊 أزرق سماوي مشرق',
-    primaryColor: '#0284c7',
-    bgColor: '#f0f9ff',
-    textColor: '#0c4a6e',
+    id: 'dark-monochrome',
+    label: 'أحادي داكن (أسود وأبيض)',
+    primaryColor: '#FFFFFF',
+    bgColor: '#0D0D0F',
+    textColor: '#FFFFFF',
   },
 ];
 
@@ -95,15 +95,15 @@ export function applyPlatformThemeColors(
   textColor?: string,
   persist: boolean = true
 ): PlatformThemeConfig {
-  const p = primaryColor || '#4f46e5';
-  const bg = bgColor || '#0d0824';
+  const p = primaryColor || '#E31B23';
+  const bg = bgColor || '#0D0D0F';
   const lightBg = isLightHex(bg);
-  const txt = textColor || (lightBg ? '#0f172a' : '#f8fafc');
-  const surface = lightBg ? '#ffffff' : adjustHexColor(bg, 14);
-  const surfaceAlt = lightBg ? adjustHexColor(bg, -8) : adjustHexColor(bg, 24);
-  const border = lightBg ? adjustHexColor(bg, -24) : adjustHexColor(bg, 36);
-  const muted = lightBg ? '#475569' : '#cbd5e1';
-  const primaryContrast = isLightHex(p) ? '#0f172a' : '#ffffff';
+  const txt = textColor || (lightBg ? '#151515' : '#FFFFFF');
+  const surface = lightBg ? '#FFFFFF' : '#16161A';
+  const surfaceAlt = lightBg ? '#F3F4F6' : adjustHexColor(bg, 16);
+  const border = lightBg ? '#E4E4E7' : '#27272A';
+  const muted = lightBg ? '#52525B' : '#A1A1AA';
+  const primaryContrast = isLightHex(p) ? '#151515' : '#FFFFFF';
 
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
@@ -182,9 +182,9 @@ export function loadSavedThemeColors(): PlatformThemeConfig | null {
   try {
     const enabled = localStorage.getItem('sozan_custom_theme_enabled') === 'true';
     if (!enabled) return null;
-    const primaryColor = localStorage.getItem('sozan_primary_color') || '#d4af37';
-    const bgColor = localStorage.getItem('sozan_bg_color') || '#0d0824';
-    const textColor = localStorage.getItem('sozan_text_color') || '#f8fafc';
+    const primaryColor = localStorage.getItem('sozan_primary_color') || '#E31B23';
+    const bgColor = localStorage.getItem('sozan_bg_color') || '#0D0D0F';
+    const textColor = localStorage.getItem('sozan_text_color') || '#FFFFFF';
     return { enabled: true, primaryColor, bgColor, textColor };
   } catch {
     return null;

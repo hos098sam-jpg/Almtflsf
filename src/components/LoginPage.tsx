@@ -15,16 +15,19 @@ import {
   MessageCircle,
   KeyRound,
   UserPlus,
-  LogIn,
-  Sun,
-  Moon
+  LogIn
 } from 'lucide-react';
+import { ThemeToggleSwitch } from './ThemeToggleSwitch';
 import { User, AppView } from '../types';
 import { getSavedUsers, saveCurrentUser } from '../data/initialData';
 import { clearServerJwtOnly, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
-import { supabaseLoginWithIdentifier } from '../lib/supabaseSync';
+import {
+  supabaseLoginWithIdentifier,
+  createAbortTimeout,
+  DEFAULT_READ_TIMEOUT_MS,
+} from '../lib/supabaseSync';
 import loginIllustration from '../assets/images/login_page_illustration_1790724497630.jpg';
 const motafalsifaLogo = '/logo.png';
 
@@ -185,109 +188,178 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         fingerprintHash: '',
       }));
 
-      // 2. Central Server Login Verification (handles Supervisor/Admin, Teachers, Assistants, and Students with UUID current_session_token)
+      // 2. Run central server login (4s timeout) and Supabase Auth (deferred profile hydration) concurrently
       let serverErrMsg: string | null = null;
-      try {
-        const loginController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const loginTimer = loginController ? setTimeout(() => loginController.abort(), 5000) : null;
-        const sRes = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            identifier: cleanIdentifier,
-            password: cleanPass,
-            deviceId: deviceInfo.deviceId,
-            deviceName: deviceInfo.deviceName,
-            deviceFingerprint: deviceInfo.fingerprintHash,
-          }),
-          ...(loginController ? { signal: loginController.signal } : {}),
-        }).catch(() => null).finally(() => {
-          if (loginTimer) clearTimeout(loginTimer);
+      const sbEnabled = isSupabaseConfigured();
+
+      const serverLoginPromise = (async () => {
+        const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+        try {
+          const sRes = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: cleanIdentifier,
+              password: cleanPass,
+              deviceId: deviceInfo.deviceId,
+              deviceName: deviceInfo.deviceName,
+              deviceFingerprint: deviceInfo.fingerprintHash,
+            }),
+            ...(timeout.signal ? { signal: timeout.signal } : {}),
+          });
+          const ct = sRes.headers.get('content-type') || '';
+          const data = ct.includes('application/json') ? await sRes.json().catch(() => ({})) : {};
+          return { status: sRes.status, ok: sRes.ok, data };
+        } catch (netErr) {
+          console.warn('Direct server login network notice:', netErr);
+          return null;
+        } finally {
+          timeout.clear();
+        }
+      })();
+
+      const sbLoginPromise = sbEnabled
+        ? supabaseLoginWithIdentifier(cleanIdentifier, cleanPass, { deferProfileFetch: true }).catch(() => ({ user: null as User | null }))
+        : Promise.resolve({ user: null as User | null });
+
+      const finishServerLogin = async (sData: any) => {
+        onDismissSessionConflict?.();
+        if (sData.token) {
+          saveServerAuthToken(sData.token);
+        }
+        const issuedSessionToken = sData.current_session_token || sData.sessionId || '';
+        if (issuedSessionToken) {
+          saveSessionToken(issuedSessionToken);
+        }
+        const authedUser: User = {
+          ...sData.user,
+          ...(issuedSessionToken
+            ? {
+                current_session_token: issuedSessionToken,
+                activeSessionId: issuedSessionToken,
+              }
+            : {}),
+          ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
+          _serverSessionRegistered: true,
+          _freshServerSession: true,
+        } as any;
+        const sbSyncEmail = isSupervisor
+          ? (sData.user.email || (isEmail ? cleanIdentifier.toLowerCase() : 'ho1029ssam@gmail.com'))
+          : (sData.user.email || '');
+        if (sbEnabled && sbSyncEmail && sbSyncEmail.toLowerCase() !== cleanIdentifier.toLowerCase()) {
+          void sbLoginPromise.then((sbRes) => {
+            if (!sbRes?.user) {
+              return supabaseLoginWithIdentifier(sbSyncEmail, cleanPass, { deferProfileFetch: true }).catch(() => null);
+            }
+            return null;
+          });
+        }
+        saveCurrentUser(authedUser);
+        await onAuthSuccess(authedUser);
+      };
+
+      const finishSupabaseLogin = async (sbUser: User) => {
+        const newSessionId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+        clearServerJwtOnly();
+        saveSessionToken(newSessionId);
+        onDismissSessionConflict?.();
+        const authedUser: User = {
+          ...sbUser,
+          current_session_token: newSessionId,
+          activeSessionId: newSessionId,
+          ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
+          _deviceInfo: deviceInfo,
+          _freshServerSession: true,
+        } as any;
+        saveCurrentUser(authedUser);
+        await onAuthSuccess(authedUser);
+      };
+
+      if (sbEnabled) {
+        const winner = await new Promise<
+          | { kind: 'server_ok'; data: any }
+          | { kind: 'server_403'; data: any }
+          | { kind: 'sb_ok'; user: User }
+          | { kind: 'done'; server: any; sb: { user: User | null; error?: string } }
+        >((resolve) => {
+          let settled = false;
+          let serverDone = false;
+          let sbDone = false;
+          let serverVal: any = null;
+          let sbVal: { user: User | null; error?: string } = { user: null };
+          const tryFinishAll = () => {
+            if (!settled && serverDone && sbDone) {
+              settled = true;
+              resolve({ kind: 'done', server: serverVal, sb: sbVal });
+            }
+          };
+          serverLoginPromise.then((res) => {
+            serverDone = true;
+            serverVal = res;
+            if (!settled && res?.ok && res.data?.user) {
+              settled = true;
+              resolve({ kind: 'server_ok', data: res.data });
+            } else if (!settled && res?.status === 403) {
+              settled = true;
+              resolve({ kind: 'server_403', data: res.data });
+            } else {
+              tryFinishAll();
+            }
+          });
+          sbLoginPromise.then((res) => {
+            sbDone = true;
+            sbVal = res;
+            if (!settled && res?.user) {
+              settled = true;
+              resolve({ kind: 'sb_ok', user: res.user });
+            } else {
+              tryFinishAll();
+            }
+          });
         });
 
-        if (sRes && sRes.ok) {
-          const sData = await sRes.json().catch(() => ({}));
-          if (sData && sData.user) {
-            onDismissSessionConflict?.();
-            if (sData.token) {
-              saveServerAuthToken(sData.token);
-            }
-            const issuedSessionToken = sData.current_session_token || sData.sessionId || '';
-            if (issuedSessionToken) {
-              saveSessionToken(issuedSessionToken);
-            }
-            const authedUser: User = {
-              ...sData.user,
-              ...(issuedSessionToken
-                ? {
-                    current_session_token: issuedSessionToken,
-                    activeSessionId: issuedSessionToken,
-                  }
-                : {}),
-              ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-              _deviceInfo: deviceInfo,
-              _serverSessionRegistered: true,
-              _freshServerSession: true,
-            } as any;
-            // Sign in Supabase Auth quietly in background so cloud RLS & listeners activate without delaying login
-            const sbSyncEmail = isSupervisor
-              ? (sData.user.email || (isEmail ? cleanIdentifier.toLowerCase() : 'ho1029ssam@gmail.com'))
-              : (sData.user.email || '');
-            if (isSupabaseConfigured()) {
-              void (async () => {
-                try {
-                  await supabaseLoginWithIdentifier(sbSyncEmail || cleanIdentifier, cleanPass).catch(() => null);
-                } catch {}
-              })();
-            }
-            saveCurrentUser(authedUser);
-            await onAuthSuccess(authedUser);
-            return;
-          }
-        } else if (sRes && sRes.status === 403) {
-          const errData = await sRes.json().catch(() => ({}));
-          setError(errData?.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.');
+        if (winner.kind === 'server_ok') {
+          await finishServerLogin(winner.data);
           return;
-        } else if (sRes && (sRes.status === 401 || sRes.status === 404)) {
-          const errData = await sRes.json().catch(() => ({}));
-          if (errData?.needsBootstrap) {
-            setNeedsAdminBootstrap(true);
-          }
-          serverErrMsg = errData?.error || null;
-          if (!isSupabaseConfigured()) {
-            setError(serverErrMsg || (sRes.status === 401 ? 'كلمة المرور غير صحيحة. يرجى التأكد من كلمة المرور أو استعادتها.' : 'رقم الهاتف هذا غير مسجل في المنصة.'));
-            return;
-          }
         }
-      } catch (netErr) {
-        console.warn('Direct server login network notice:', netErr);
-      }
-
-      // 2b. Supabase Authentication (authoritative cloud login & fallback when server has no local password)
-      if (isSupabaseConfigured()) {
-        try {
-          const sbRes = await supabaseLoginWithIdentifier(cleanIdentifier, cleanPass);
-          if (sbRes.user) {
-            const newSessionId =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? crypto.randomUUID()
-                : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-            clearServerJwtOnly();
-            saveSessionToken(newSessionId);
-            onDismissSessionConflict?.();
-            const authedUser: User = {
-              ...sbRes.user,
-              current_session_token: newSessionId,
-              activeSessionId: newSessionId,
-              ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
-              _deviceInfo: deviceInfo,
-              _freshServerSession: true,
-            } as any;
-            saveCurrentUser(authedUser);
-            await onAuthSuccess(authedUser);
-            return;
-          }
-        } catch {}
+        if (winner.kind === 'server_403') {
+          setError(winner.data?.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.');
+          return;
+        }
+        if (winner.kind === 'sb_ok') {
+          await finishSupabaseLogin(winner.user);
+          return;
+        }
+        if (winner.server && (winner.server.status === 401 || winner.server.status === 404)) {
+          if (winner.server.data?.needsBootstrap) setNeedsAdminBootstrap(true);
+          serverErrMsg = winner.server.data?.error || null;
+        } else if (winner.sb?.error) {
+          serverErrMsg = winner.sb.error;
+        }
+      } else {
+        const sRes = await serverLoginPromise;
+        if (sRes?.ok && sRes.data?.user) {
+          await finishServerLogin(sRes.data);
+          return;
+        }
+        if (sRes?.status === 403) {
+          setError(sRes.data?.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.');
+          return;
+        }
+        if (sRes && (sRes.status === 401 || sRes.status === 404)) {
+          if (sRes.data?.needsBootstrap) setNeedsAdminBootstrap(true);
+          setError(
+            sRes.data?.error ||
+              (sRes.status === 401
+                ? 'كلمة المرور غير صحيحة. يرجى التأكد من كلمة المرور أو استعادتها.'
+                : 'رقم الهاتف هذا غير مسجل في المنصة.')
+          );
+          return;
+        }
       }
 
       if (serverErrMsg) {
@@ -329,14 +401,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     >
       {/* Subtle Ambient Lighting matching platform palette */}
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-[#E31B23]/10 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-[#1769D2]/10 rounded-full blur-[160px] pointer-events-none" />
+      <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-[#151515]/8 dark:bg-white/5 rounded-full blur-[160px] pointer-events-none" />
 
       {/* Main Full Page Stage: 2-Columns Layout */}
       <main className="relative z-10 max-w-5xl mx-auto w-full px-4 sm:px-6 py-4 sm:py-6 flex-1 flex items-center justify-center">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch max-w-[870px] mx-auto w-full">
           {/* Illustration Column (Swapped to left side on desktop) */}
           <div className="hidden lg:flex lg:order-2 flex-col items-center justify-center text-center relative select-none">
-            <div className="relative w-full max-w-[410px] h-full rounded-3xl overflow-hidden shadow-2xl border border-[#E31B23]/30 bg-[#0B0B0F] group flex">
+            <div className="relative w-full max-w-[410px] h-full rounded-3xl overflow-hidden shadow-2xl border border-[#E31B23]/30 bg-[#0D0D0F] group flex">
               <img
                 src={loginIllustration}
                 alt="شخصية المتفلسفة الكرتونية الذكية"
@@ -344,12 +416,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               />
 
               {/* Overlay Badges */}
-              <div className="absolute top-3 right-3 bg-[#0B0B0F]/85 backdrop-blur-md px-3 py-1 rounded-xl border border-[#E31B23]/40 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
+              <div className="absolute top-3 right-3 bg-[#0D0D0F]/85 backdrop-blur-md px-3 py-1 rounded-xl border border-[#E31B23]/40 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
                 <span className="w-2 h-2 rounded-full bg-[#E31B23]" />
                 <span>بالعلم نصنع المستقبل</span>
               </div>
 
-              <div className="absolute bottom-3 inset-x-3 bg-[#0B0B0F]/85 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 text-right">
+              <div className="absolute bottom-3 inset-x-3 bg-[#0D0D0F]/85 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 text-right">
                 <p className="font-display text-xs font-extrabold text-white">منصة المتفلسفة التعليمية المعتمدة</p>
                 <p className="text-[11px] text-neutral-300 mt-0.5 leading-snug">
                   بيئة تعليمية شاملة ومحمية لدراسة الفلسفة والمنطق تحت إشراف أ/ سوزان كريم فهمي
@@ -371,36 +443,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <span>الرئيسية</span>
                 </button>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-[#1769D2] font-bold hidden sm:inline">
+                  <span className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] font-bold hidden sm:inline">
                     معاً نحو مستقبل أفضل
                   </span>
                   {onToggleTheme && (
-                    <button
-                      type="button"
-                      onClick={onToggleTheme}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] hover:bg-neutral-200 dark:hover:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-[11px] font-bold text-[#151515] dark:text-amber-300 transition-colors cursor-pointer"
-                      title={theme === 'dark' ? 'التحويل للوضع الفاتح' : 'التحويل للوضع الغامق'}
-                      aria-label={theme === 'dark' ? 'التحويل للوضع الفاتح' : 'التحويل للوضع الغامق'}
-                    >
-                      {theme === 'dark' ? (
-                        <>
-                          <Sun className="w-3.5 h-3.5 text-amber-400" />
-                          <span>فاتح</span>
-                        </>
-                      ) : (
-                        <>
-                          <Moon className="w-3.5 h-3.5 text-[#1769D2]" />
-                          <span>ليلي</span>
-                        </>
-                      )}
-                    </button>
+                    <ThemeToggleSwitch theme={theme} onToggle={onToggleTheme} />
                   )}
                 </div>
               </div>
 
               {/* Compact Brand Header + Title */}
-              <div className="flex items-center gap-3 mb-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
-                <div className="w-10 h-10 rounded-xl bg-[#0B0B0F] border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shadow-sm shrink-0 overflow-hidden">
+              <div className="flex items-center gap-3 mb-3 pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
+                <div className="w-10 h-10 rounded-xl bg-[#0D0D0F] border border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-center shadow-sm shrink-0 overflow-hidden">
                   <img
                     src={motafalsifaLogo}
                     alt="شعار منصة المتفلسفة"
@@ -448,16 +502,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               {/* Single-Device Eviction / Force Logout Alert */}
               {sessionConflictNotice && (
-                <div className="mb-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-500/50 text-rose-800 dark:text-rose-200 text-xs font-extrabold flex items-start justify-between gap-2 animate-fadeIn">
+                <div className="mb-3 p-3 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/35 text-[#B5121B] dark:text-white text-xs font-extrabold flex items-start justify-between gap-2 animate-fadeIn">
                   <div className="flex items-start gap-2">
-                    <ShieldCheck className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                    <ShieldCheck className="w-4 h-4 shrink-0 text-[#E31B23] mt-0.5" />
                     <span>{sessionConflictNotice}</span>
                   </div>
                   {onDismissSessionConflict && (
                     <button
                       type="button"
                       onClick={onDismissSessionConflict}
-                      className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 text-[11px] font-bold shrink-0 cursor-pointer"
+                      className="text-[#E31B23] hover:text-[#B5121B] text-[11px] font-bold shrink-0 cursor-pointer"
                     >
                       إغلاق
                     </button>
@@ -467,8 +521,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               {/* Alert Feedback Messages */}
               {error && (
-                <div className="mb-3 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2 animate-fadeIn">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 dark:text-rose-400" />
+                <div className="mb-3 p-2.5 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/30 text-[#B5121B] dark:text-white text-xs font-bold flex items-center gap-2 animate-fadeIn">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-[#E31B23]" />
                   <span>{error}</span>
                 </div>
               )}
@@ -519,13 +573,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     }}
                     className="space-y-2.5 animate-fadeIn"
                   >
-                    <div className="p-2.5 rounded-xl bg-[#1769D2]/10 border border-[#1769D2]/25 text-[11px] text-[#151515] dark:text-neutral-200 leading-relaxed">
-                      أدخل رقم هاتف ولي الأمر (الأب أو الأم) المسجل في حساب الطالب لمتابعة كشف الدرجات والحضور وتقارير الامتحانات <b>بالرقم فقط</b>.
+                    <div className="p-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] border border-[#E4E4E7] dark:border-[#27272A] text-[11px] text-[#151515] dark:text-[#A1A1AA] leading-relaxed">
+                      أدخل رقم هاتف ولي الأمر (الأب أو الأم) المسجل في حساب الطالب لمتابعة كشف الدرجات والحضور وتقارير الامتحانات <b className="text-[#151515] dark:text-white">بالرقم فقط</b>.
                     </div>
 
                     <div>
                       <div className="relative">
-                        <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-amber-500 dark:text-amber-400">
+                        <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#E31B23]">
                           <Phone className="w-4 h-4" />
                         </div>
                         <input
@@ -534,7 +588,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           onChange={(e) => setIdentifier(e.target.value)}
                           placeholder="رقم هاتف ولي الأمر (مثال: 010XXXXXXXX)"
                           required
-                          className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 focus:outline-none focus:border-[#1769D2] focus:ring-2 focus:ring-[#1769D2]/20 transition-all font-sans text-right"
+                          className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs sm:text-sm placeholder:text-[#52525B]/60 dark:placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#E31B23] focus:ring-2 focus:ring-[#E31B23]/20 transition-all font-sans text-right"
                         />
                       </div>
                     </div>
@@ -549,17 +603,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     </button>
 
                     <div className="relative flex py-0.5 items-center">
-                      <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800"></div>
-                      <span className="shrink-0 mx-3 text-[11px] text-neutral-400 font-bold">أو</span>
-                      <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800"></div>
+                      <div className="flex-grow border-t border-[#E4E4E7] dark:border-[#27272A]"></div>
+                      <span className="shrink-0 mx-3 text-[11px] text-[#52525B] dark:text-[#A1A1AA] font-bold">أو</span>
+                      <div className="flex-grow border-t border-[#E4E4E7] dark:border-[#27272A]"></div>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setRoleTab('student')}
-                      className="w-full py-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-800 font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#E31B23] font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <UserIcon className="w-4 h-4 text-[#1769D2]" />
+                      <UserIcon className="w-4 h-4 text-[#E31B23]" />
                       <span>العودة لتسجيل دخول الطالب</span>
                     </button>
                   </form>
@@ -568,7 +622,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   {/* Field 1: Phone / Username */}
                   <div>
                     <div className="relative">
-                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#1769D2]">
+                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#52525B] dark:text-[#A1A1AA]">
                         <UserIcon className="w-4 h-4" />
                       </div>
                       <input
@@ -577,7 +631,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         onChange={(e) => setIdentifier(e.target.value)}
                         placeholder="رقم الهاتف أو البريد الإلكتروني"
                         required
-                        className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 focus:outline-none focus:border-[#1769D2] focus:ring-2 focus:ring-[#1769D2]/20 transition-all font-sans text-right"
+                        className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs sm:text-sm placeholder:text-[#52525B]/60 dark:placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#E31B23] focus:ring-2 focus:ring-[#E31B23]/20 transition-all font-sans text-right"
                       />
                     </div>
                   </div>
@@ -585,7 +639,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   {/* Field 2: Password */}
                   <div>
                     <div className="relative">
-                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#1769D2]">
+                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#52525B] dark:text-[#A1A1AA]">
                         <Lock className="w-4 h-4" />
                       </div>
                       <input
@@ -594,12 +648,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="كلمة المرور"
                         required
-                        className="w-full pr-10 pl-10 py-2.5 bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs sm:text-sm placeholder:text-neutral-400 focus:outline-none focus:border-[#1769D2] focus:ring-2 focus:ring-[#1769D2]/20 transition-all font-sans text-right"
+                        className="w-full pr-10 pl-10 py-2.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs sm:text-sm placeholder:text-[#52525B]/60 dark:placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#E31B23] focus:ring-2 focus:ring-[#E31B23]/20 transition-all font-sans text-right"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute inset-y-0 left-0 pl-3 flex items-center text-neutral-500 dark:text-neutral-400 hover:text-[#151515] dark:hover:text-white transition-colors cursor-pointer"
+                        className="absolute inset-y-0 left-0 pl-3 flex items-center text-[#52525B] dark:text-[#A1A1AA] hover:text-[#151515] dark:hover:text-white transition-colors cursor-pointer"
                         title={showPassword ? 'إخفاء' : 'إظهار'}
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -619,18 +673,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                   {/* Divider "أو" */}
                   <div className="relative flex py-0.5 items-center">
-                    <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800"></div>
-                    <span className="shrink-0 mx-3 text-[11px] text-neutral-400 font-bold">أو</span>
-                    <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800"></div>
+                    <div className="flex-grow border-t border-[#E4E4E7] dark:border-[#27272A]"></div>
+                    <span className="shrink-0 mx-3 text-[11px] text-[#52525B] dark:text-[#A1A1AA] font-bold">أو</span>
+                    <div className="flex-grow border-t border-[#E4E4E7] dark:border-[#27272A]"></div>
                   </div>
 
                   {/* Secondary Action: Create New Account */}
                   <button
                     type="button"
                     onClick={() => onNavigate('signup')}
-                    className="w-full py-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-800 font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#E31B23] font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <UserPlus className="w-4 h-4 text-[#1769D2]" />
+                    <UserPlus className="w-4 h-4 text-[#E31B23]" />
                     <span>إنشاء حساب جديد</span>
                   </button>
 
@@ -644,7 +698,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         setError(null);
                         setSuccessMsg(null);
                       }}
-                      className="text-[11px] text-[#1769D2] hover:underline transition-colors inline-flex items-center gap-1 font-bold cursor-pointer"
+                      className="text-[11px] text-[#151515] dark:text-white hover:text-[#E31B23] hover:underline transition-colors inline-flex items-center gap-1 font-bold cursor-pointer"
                     >
                       <MessageCircle className="w-3 h-3" />
                       <span>نسيت كلمة المرور؟</span>
@@ -698,7 +752,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-extrabold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {loading ? 'جارٍ التفعيل...' : 'حفظ كلمة المرور والدخول للوحة الإدارة'}
                   </button>
@@ -782,7 +836,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 py-4 text-center text-xs text-neutral-500 border-t border-neutral-200 dark:border-neutral-800 bg-white/60 dark:bg-[#121216]/80">
+      <footer className="relative z-10 py-4 text-center text-xs text-[#52525B] dark:text-[#A1A1AA] border-t border-[#E4E4E7] dark:border-[#27272A] bg-white/80 dark:bg-[#16161A]/90">
         <p>© {new Date().getFullYear()} منصة المتفلسفة التعليمية. جميع الحقوق محفوظة.</p>
       </footer>
     </div>

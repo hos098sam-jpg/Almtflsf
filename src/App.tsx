@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback, startTransition, lazy, Suspense } from 'react';
 import { 
   Sparkles, 
   CheckCircle2, 
@@ -27,8 +27,6 @@ import {
   Clock,
   Radio,
   X,
-  Sun,
-  Moon,
   Home
 } from 'lucide-react';
 import {
@@ -40,6 +38,7 @@ import {
   TEACHER_PERMISSIONS
 } from './types';
 import { Navbar } from './components/Navbar';
+import { ThemeToggleSwitch } from './components/ThemeToggleSwitch';
 import { TikTokIcon } from './components/TikTokIcon';
 import { AnimatedSidebar } from './components/AnimatedSidebar';
 import { LandingHome } from './components/LandingHome';
@@ -47,7 +46,6 @@ import { CoursesView } from './components/CoursesView';
 import { CourseDetailView } from './components/CourseDetailView';
 import { ExamTakeView } from './components/ExamTakeView';
 import { ExamAttemptReviewPage } from './components/ExamAttemptReviewPage';
-import { AdminDashboard } from './components/AdminDashboard';
 import { ParentPortalView } from './components/ParentPortalView';
 import { AuthModal } from './components/AuthModal';
 import { ForumView } from './components/ForumView';
@@ -55,26 +53,37 @@ import { NotificationsView } from './components/NotificationsView';
 import { MyCoursesView } from './components/MyCoursesView';
 import { MyAccountView } from './components/MyAccountView';
 import { StudentDashboard } from './components/StudentDashboard';
-import { TeacherPermissionsDashboard } from './components/TeacherPermissionsDashboard';
 import { TeacherShowcaseView } from './components/TeacherShowcaseView';
 import { LoginPage } from './components/LoginPage';
 import { SignupPage } from './components/SignupPage';
-import { TeacherAddCoursePage } from './components/TeacherAddCoursePage';
-import { TeacherStudentsPage } from './components/TeacherStudentsPage';
-import { TeacherStudentProgressPage } from './components/TeacherStudentProgressPage';
-import { TeacherEssayGradingPage } from './components/TeacherEssayGradingPage';
 import { StudentReviewStatus } from './components/StudentReviewStatus';
 import { PrivacyTermsModal } from './components/PrivacyTermsModal';
 import { FloatingSupportChat } from './components/FloatingSupportChat';
-import { AssistantWorkspaceView } from './components/AssistantWorkspaceView';
 import { ThemeCustomizerModal } from './components/ThemeCustomizerModal';
-import { CourseLessonManagerModal } from './components/CourseLessonManagerModal';
-import {
-  AdminAddCoursePage,
-  AdminCourseDiscountPage,
-  AdminEditCoursePage,
-  AdminStandaloneHeader,
-} from './components/AdminCoursePages';
+
+// Keep only heavy staff-only dashboards & editors split into separate chunks (prefetched on idle for staff)
+const loadAdminDashboard = () => import('./components/AdminDashboard');
+const loadTeacherPermissionsDashboard = () => import('./components/TeacherPermissionsDashboard');
+const loadCourseLessonManagerModal = () => import('./components/CourseLessonManagerModal');
+const loadAdminCoursePages = () => import('./components/AdminCoursePages');
+const loadTeacherAddCoursePage = () => import('./components/TeacherAddCoursePage');
+const loadTeacherStudentsPage = () => import('./components/TeacherStudentsPage');
+const loadTeacherStudentProgressPage = () => import('./components/TeacherStudentProgressPage');
+const loadTeacherEssayGradingPage = () => import('./components/TeacherEssayGradingPage');
+const loadAssistantWorkspaceView = () => import('./components/AssistantWorkspaceView');
+
+const AdminDashboard = lazy(() => loadAdminDashboard().then((m) => ({ default: m.AdminDashboard })));
+const TeacherPermissionsDashboard = lazy(() => loadTeacherPermissionsDashboard().then((m) => ({ default: m.TeacherPermissionsDashboard })));
+const CourseLessonManagerModal = lazy(() => loadCourseLessonManagerModal().then((m) => ({ default: m.CourseLessonManagerModal })));
+const AdminAddCoursePage = lazy(() => loadAdminCoursePages().then((m) => ({ default: m.AdminAddCoursePage })));
+const AdminCourseDiscountPage = lazy(() => loadAdminCoursePages().then((m) => ({ default: m.AdminCourseDiscountPage })));
+const AdminEditCoursePage = lazy(() => loadAdminCoursePages().then((m) => ({ default: m.AdminEditCoursePage })));
+const AdminStandaloneHeader = lazy(() => loadAdminCoursePages().then((m) => ({ default: m.AdminStandaloneHeader })));
+const TeacherAddCoursePage = lazy(() => loadTeacherAddCoursePage().then((m) => ({ default: m.TeacherAddCoursePage })));
+const TeacherStudentsPage = lazy(() => loadTeacherStudentsPage().then((m) => ({ default: m.TeacherStudentsPage })));
+const TeacherStudentProgressPage = lazy(() => loadTeacherStudentProgressPage().then((m) => ({ default: m.TeacherStudentProgressPage })));
+const TeacherEssayGradingPage = lazy(() => loadTeacherEssayGradingPage().then((m) => ({ default: m.TeacherEssayGradingPage })));
+const AssistantWorkspaceView = lazy(() => loadAssistantWorkspaceView().then((m) => ({ default: m.AssistantWorkspaceView })));
 import {
   applyPlatformThemeColors,
   resetPlatformThemeColors,
@@ -102,6 +111,7 @@ import {
   getStudentEnrolledCourses,
   saveStudentEnrolledCourses,
   saveStudentEnrolledCourse,
+  loadEssentialCatalogFromCloud,
   loadAllFromCloud,
   subscribeToCloudRealtime,
   getSavedNotifications,
@@ -131,6 +141,9 @@ import {
 import { isSupabaseConfigured, initSupabaseConfigFromServer } from './lib/supabase';
 import {
   loadCoursesFromSupabase,
+  loadSingleCourseFromSupabase,
+  createAbortTimeout,
+  DEFAULT_READ_TIMEOUT_MS,
   supabaseSignOut,
   subscribeToSupabaseAuthChanges,
   saveSingleUserToSupabase,
@@ -258,9 +271,9 @@ const defaultSafePlatformSettings: PlatformSettings = {
 };
 
 export default function App() {
-  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(getSavedPlatformSettings());
-  const [courses, setCourses] = useState<Course[]>(getSavedCourses());
-  const [students, setStudents] = useState<User[]>(getSavedUsers());
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() => getSavedPlatformSettings());
+  const [courses, setCourses] = useState<Course[]>(() => getSavedCourses());
+  const [students, setStudents] = useState<User[]>(() => getSavedUsers());
   const initialParsedRoute =
     typeof window !== 'undefined'
       ? parsePathnameToRoute(`${window.location.pathname}${window.location.search || ''}`)
@@ -270,7 +283,7 @@ export default function App() {
     const saved = getCurrentUser();
     return saved ? ensureUserPrivileges(saved) : null;
   });
-  const [currentView, setCurrentView] = useState<AppView>(() => {
+  const [currentView, setCurrentViewRaw] = useState<AppView>(() => {
     const saved = getCurrentUser();
     const priv = saved ? ensureUserPrivileges(saved) : null;
     const lower = String(priv?.email || '').trim().toLowerCase();
@@ -287,11 +300,20 @@ export default function App() {
     if (isSavedTeacher) return 'teacher_dashboard';
     return 'home';
   });
+  const setCurrentView = useCallback((next: React.SetStateAction<AppView>) => {
+    startTransition(() => {
+      setCurrentViewRaw(next);
+    });
+  }, []);
   const currentUserRef = useRef<User | null>(currentUser);
   currentUserRef.current = currentUser;
   const coursesRef = useRef<Course[]>(courses);
   coursesRef.current = courses;
-  const [isCloudLoading, setIsCloudLoading] = useState(true);
+  const currentViewRef = useRef<AppView>(currentView);
+  currentViewRef.current = currentView;
+  const hydratedCourseKeysRef = useRef<Set<string>>(new Set());
+  const [isCloudLoading, setIsCloudLoading] = useState(() => getSavedCourses().length === 0);
+  const [isSelectedCourseHydrating, setIsSelectedCourseHydrating] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<CloudSyncState>(getCloudSyncStatus());
 
   // Realtime notification banner when status transitions to 'active'
@@ -1132,23 +1154,121 @@ export default function App() {
     };
   }, []);
 
-  // === SUPABASE PROTECTED MEDIA HYDRATION ON ENROLLMENT CHANGE ===
+  // === IDLE PREFETCH FOR HEAVY STAFF DASHBOARD CHUNKS ===
+  useEffect(() => {
+    if (!currentUser) return;
+    const lower = String(currentUser.email || '').trim().toLowerCase();
+    const isStaffAdmin =
+      currentUser.role === 'admin' || lower === 'hos098sam@gmail.com' || lower === 'ho1029ssam@gmail.com';
+    const isStaffTeacher = !isStaffAdmin && (currentUser.role === 'teacher' || lower === 'almtflsft@gmail.com');
+    const isStaffAssistant =
+      currentUser.role === 'assistant' || currentUser.isAssistant || Boolean(currentUser.assistantSpecialty);
+    if (!isStaffAdmin && !isStaffTeacher && !isStaffAssistant) return;
+
+    const prefetch = () => {
+      if (isStaffAdmin) {
+        void loadAdminDashboard().catch(() => {});
+        void loadAdminCoursePages().catch(() => {});
+        void loadCourseLessonManagerModal().catch(() => {});
+      } else if (isStaffTeacher) {
+        void loadTeacherPermissionsDashboard().catch(() => {});
+        void loadCourseLessonManagerModal().catch(() => {});
+        void loadTeacherAddCoursePage().catch(() => {});
+        void loadTeacherStudentsPage().catch(() => {});
+        void loadTeacherStudentProgressPage().catch(() => {});
+        void loadTeacherEssayGradingPage().catch(() => {});
+      } else if (isStaffAssistant) {
+        void loadAssistantWorkspaceView().catch(() => {});
+      }
+    };
+    const win = window as any;
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(prefetch, 250);
+    return () => clearTimeout(timer);
+  }, [currentUser?.id, currentUser?.role, currentUser?.email, currentUser?.isAssistant, currentUser?.assistantSpecialty]);
+
+  // === ON-DEMAND SINGLE-COURSE & STAFF FULL HYDRATION ===
   const enrolledCoursesKey = (currentUser?.enrolledCourseIds || []).join(',');
   useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const isCourseScopedView =
+      currentView === 'course_detail' ||
+      currentView === 'exam_take' ||
+      currentView === 'admin_course_lessons' ||
+      currentView === 'admin_course_edit' ||
+      currentView === 'admin_course_discount';
+    if (!isCourseScopedView) {
+      setIsSelectedCourseHydrating(false);
+      return;
+    }
+    const rawTargetId = selectedCourse?.id || activeExamRoute?.courseId || pendingCourseId || '';
+    if (!rawTargetId) return;
+    const matchedCourse = coursesRef.current.find((c) => matchesUrlId(c.id, rawTargetId));
+    const resolvedId = matchedCourse?.id || rawTargetId;
+    const needsSummaryHydration = Boolean(!matchedCourse || matchedCourse._isCatalogSummary || selectedCourse?._isCatalogSummary);
+    const hydrationKey = `${resolvedId}:${currentUser?.id || 'anon'}:${enrolledCoursesKey}`;
+    if (!needsSummaryHydration && hydratedCourseKeysRef.current.has(hydrationKey)) {
+      setIsSelectedCourseHydrating(false);
+      return;
+    }
+    let cancelled = false;
+    if (needsSummaryHydration) setIsSelectedCourseHydrating(true);
+    loadSingleCourseFromSupabase(resolvedId, { includeProtectedMedia: Boolean(currentUser?.id) })
+      .then((fullCourse) => {
+        if (cancelled || !fullCourse) return;
+        hydratedCourseKeysRef.current.add(hydrationKey);
+        setCourses((prev) => mergeCourses(prev, [fullCourse]));
+        setSelectedCourse((prev) => {
+          if (!prev || matchesUrlId(prev.id, fullCourse.id)) {
+            return prev ? mergeCourses([prev], [fullCourse])[0] || fullCourse : fullCourse;
+          }
+          return prev;
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsSelectedCourseHydrating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentView,
+    selectedCourse?.id,
+    pendingCourseId,
+    activeExamRoute?.courseId,
+    currentUser?.id,
+    currentUser?.role,
+    enrolledCoursesKey,
+  ]);
+
+  useEffect(() => {
     if (!isSupabaseConfigured() || !currentUser?.id) return;
-    loadCoursesFromSupabase()
+    const isStaffDashboardView =
+      currentView === 'admin' ||
+      currentView === 'admin_course_add' ||
+      currentView === 'teacher_dashboard' ||
+      currentView === 'teacher_add_course' ||
+      currentView === 'teacher_students' ||
+      currentView === 'teacher_progress' ||
+      currentView === 'teacher_grading' ||
+      currentView === 'assistant_workspace';
+    if (!isStaffDashboardView) return;
+    if (!coursesRef.current.some((c) => c._isCatalogSummary) && coursesRef.current.length > 0) return;
+    let cancelled = false;
+    loadCoursesFromSupabase({ includeProtectedMedia: true })
       .then((sbCourses) => {
-        if (Array.isArray(sbCourses) && sbCourses.length > 0) {
-          setCourses((prev) => mergeCourses(prev, sbCourses));
-          setSelectedCourse((prev) => {
-            if (!prev) return prev;
-            const match = sbCourses.find((c) => c.id === prev.id);
-            return match ? mergeCourses([prev], [match])[0] || prev : prev;
-          });
-        }
+        if (cancelled || !Array.isArray(sbCourses) || sbCourses.length === 0) return;
+        setCourses((prev) => mergeCourses(prev, sbCourses));
       })
       .catch(() => {});
-  }, [currentUser?.id, currentUser?.role, enrolledCoursesKey]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, currentUser?.id, currentUser?.role]);
 
   // === SUPABASE CLOUD SYNC & REALTIME SUBSCRIPTION ===
   useEffect(() => {
@@ -1265,72 +1385,89 @@ export default function App() {
       if (!isMounted) return;
 
       const isSb = isSupabaseConfigured();
-      if (!isSb) {
-        try {
-          const fastRes = await fetch('/api/platform-data').then((r) => r.ok ? r.json() : null).catch(() => null);
-          if (isMounted && fastRes) {
-            syncDeletedIds(
-              fastRes.deletedCourseIds,
-              fastRes.deletedUserIds,
-              fastRes.deletedExamIds,
-              fastRes.deletedNotificationIds,
-              fastRes.deletedCouponIds
-            );
-            if (Array.isArray(fastRes.courses) && fastRes.courses.length > 0) {
-              setCourses((prev) => mergeCourses(prev, fastRes.courses));
-            }
-            if (Array.isArray(fastRes.users) && fastRes.users.length > 0) {
-              setStudents((prev) => mergeUsers(prev, fastRes.users));
-            }
-            if (fastRes.settings && fastRes.settings.platformName) {
-              setPlatformSettings(fastRes.settings);
-            }
-            if (Array.isArray(fastRes.notifications)) {
-              const delNotifs = getDeletedNotificationIds();
-              const cleanNotifs = fastRes.notifications.filter((n: any) => n && n.id && !delNotifs.includes(n.id));
-              saveNotifications(cleanNotifs);
-            }
-          }
-        } catch {}
-      }
-
+      // Phase 1: Fast essential catalog (lightweight metadata, settings, public teachers) with strict 4s timeout
       try {
-        console.log("☁️ جاري التحميل من سحابة Supabase...");
-        const data = await loadAllFromCloud();
-        if (isMounted) {
-          if (Array.isArray(data.courses)) {
-            if (isSb) {
-              setCourses(data.courses);
-            } else if (data.courses.length > 0) {
-              setCourses((prev) => mergeCourses(prev, data.courses));
-            }
-            console.log("✅ تم اعتماد الكورسات من السحابة:", data.courses.length);
+        const essential = await loadEssentialCatalogFromCloud();
+        if (isMounted && essential) {
+          if (Array.isArray(essential.courses) && (isSb || essential.courses.length > 0)) {
+            setCourses((prev) => mergeCourses(prev, essential.courses!));
           }
-          if (Array.isArray(data.users)) {
-            if (data.users.length > 0) {
-              setStudents((prev) => mergeUsers(prev, data.users));
-            }
-            console.log("✅ تم اعتماد المستخدمين من السحابة:", data.users.length);
+          if (Array.isArray(essential.teachers) && essential.teachers.length > 0) {
+            setStudents((prev) => mergeUsers(prev, essential.teachers!));
           }
-          if (data.settings) {
-            setPlatformSettings(data.settings);
+          if (essential.settings) {
+            setPlatformSettings(essential.settings);
           }
         }
       } catch (e) {
-        console.error("Cloud sync error", e);
+        console.error("Essential catalog sync error", e);
       } finally {
         if (isMounted) setIsCloudLoading(false);
       }
 
-      if (isMounted) {
-        attachRealtime();
+      if (!isMounted) return;
+      attachRealtime();
+
+      // Phase 2: Silent background hydration without blocking initial UI (full heavy payload only for staff/dashboards)
+      const activeUser = currentUserRef.current;
+      const lowerEmail = String(activeUser?.email || '').trim().toLowerCase();
+      const isStaffUser = Boolean(
+        activeUser &&
+          (activeUser.role === 'admin' ||
+            activeUser.role === 'teacher' ||
+            activeUser.role === 'assistant' ||
+            activeUser.isAssistant ||
+            lowerEmail === 'hos098sam@gmail.com' ||
+            lowerEmail === 'ho1029ssam@gmail.com' ||
+            lowerEmail === 'almtflsft@gmail.com')
+      );
+      const activeView = currentViewRef.current;
+      const isPrivView =
+        activeView === 'admin' ||
+        activeView === 'admin_course_add' ||
+        activeView === 'admin_course_lessons' ||
+        activeView === 'admin_course_edit' ||
+        activeView === 'admin_course_discount' ||
+        activeView === 'teacher_dashboard' ||
+        activeView === 'teacher_add_course' ||
+        activeView === 'teacher_students' ||
+        activeView === 'teacher_progress' ||
+        activeView === 'teacher_grading' ||
+        activeView === 'assistant_workspace';
+      const needsHeavy = isStaffUser || isPrivView;
+
+      if (activeUser?.id || needsHeavy || !isSb) {
+        void loadAllFromCloud({ fullCourses: needsHeavy, includeHeavy: needsHeavy })
+          .then((data) => {
+            if (!isMounted || !data) return;
+            if (Array.isArray(data.courses)) {
+              if (isSb) {
+                setCourses((prev) => {
+                  const prevById = new Map(prev.map((c) => [c.id, c]));
+                  return data.courses!.map((incoming) => {
+                    const existing = prevById.get(incoming.id);
+                    return existing ? mergeCourses([existing], [incoming])[0] || incoming : incoming;
+                  });
+                });
+              } else if (data.courses.length > 0) {
+                setCourses((prev) => mergeCourses(prev, data.courses!));
+              }
+            }
+            if (Array.isArray(data.users) && data.users.length > 0) {
+              setStudents((prev) => mergeUsers(prev, data.users!));
+            }
+            if (data.settings) {
+              setPlatformSettings(data.settings);
+            }
+          })
+          .catch(() => {});
       }
     };
 
     syncFromCloud();
     const safetyTimer = setTimeout(() => {
       if (isMounted) setIsCloudLoading(false);
-    }, 5000);
+    }, DEFAULT_READ_TIMEOUT_MS);
 
     const handleConfigured = () => {
       syncFromCloud();
@@ -1889,100 +2026,101 @@ export default function App() {
     delete (privileged as any)._serverSessionRegistered;
     delete (privileged as any)._deviceInfo;
 
-    // Save user to localStorage before registering so getClientAuthHeaders() reads the matching identity.
-    saveCurrentUser(privileged);
-
-    let finalUser = privileged;
-    if (!isServerSessionRegistered) {
-      const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const regController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const regTimer = regController ? setTimeout(() => regController.abort(), 5000) : null;
-      const regRes = await fetch('/api/auth/register-session', {
-        method: 'POST',
-        headers: regHeaders,
-        body: JSON.stringify({
-          userId: privileged.id,
-          phone: privileged.phone || '',
-          name: !isPlaceholderPersonName(privileged.name) ? privileged.name : '',
-          firstName: privileged.firstName || '',
-          secondName: privileged.secondName || '',
-          thirdName: privileged.thirdName || '',
-          lastName: privileged.lastName || '',
-          parentPhone: privileged.parentPhone || '',
-          fatherPhone: privileged.fatherPhone || '',
-          motherPhone: privileged.motherPhone || '',
-          schoolName: privileged.schoolName || '',
-          governorate: privileged.governorate || '',
-          schoolYear: privileged.schoolYear || '',
-          division: privileged.division || '',
-          educationSystem: privileged.educationSystem || '',
-          gender: privileged.gender || '',
-          religion: privileged.religion || '',
-          current_session_token: newSessionId,
-          activeSessionId: newSessionId,
-          deviceId: deviceInfo.deviceId,
-          deviceName: deviceInfo.deviceName,
-          deviceFingerprint: deviceInfo.fingerprintHash,
-        }),
-        ...(regController ? { signal: regController.signal } : {}),
-      })
-        .catch(() => null)
-        .finally(() => {
-          if (regTimer) clearTimeout(regTimer);
-        });
-
-      if (regRes && !regRes.ok && regRes.status === 403) {
-        const regErr = await regRes.json().catch(() => ({}));
-        const isDeleted = regErr?.code === 'ACCOUNT_DELETED';
-        setSessionConflictNotice(
-          isDeleted
-            ? 'تم حذف هذا الحساب نهائياً من قبل الإدارة ولا يمكن تسجيل الدخول به مجدداً.'
-            : regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
-        );
-        performLogout('login', { remoteCleanup: !isDeleted });
-        return;
-      }
-
-      if (regRes && regRes.ok) {
-        const regData = await regRes.json().catch(() => null);
-        if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
-          newSessionId = regData.current_session_token;
-          saveSessionToken(newSessionId);
-        }
-        if (regData?.user || regData?.current_session_token) {
-          finalUser = ensureUserPrivileges({
-            ...privileged,
-            ...(regData?.user && typeof regData.user === 'object' ? regData.user : {}),
-            current_session_token: newSessionId,
-            activeSessionId: newSessionId,
-            currentDeviceId: regData?.user?.currentDeviceId || privileged.currentDeviceId || deviceInfo.deviceId,
-            currentDeviceName: regData?.user?.currentDeviceName || privileged.currentDeviceName || deviceInfo.deviceName,
-            device_fingerprint: regData?.user?.device_fingerprint || privileged.device_fingerprint || deviceInfo.fingerprintHash,
-            isOnline: true,
-            lastLoginAt: regData?.user?.lastLoginAt || nowIso,
-            lastActiveAt: regData?.user?.lastActiveAt || nowIso,
-            lastSeenAt: regData?.user?.lastSeenAt || nowIso,
-            updatedAt: nowIso,
-          });
-        }
-      }
-    }
-
+    // Apply authenticated user immediately so login redirects without waiting on background session registration
     try {
       localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
     } catch {}
-    currentUserRef.current = finalUser;
-    saveCurrentUser(finalUser);
-    setCurrentUser(finalUser);
+    currentUserRef.current = privileged;
+    saveCurrentUser(privileged);
+    setCurrentUser(privileged);
 
-    // Sync profile metadata after session registration for non-Express fallback logins
-    if (!isServerSessionRegistered) {
-      void saveSingleUserToServer(finalUser).catch(() => {});
-    }
-
-    const mergedUsersList = mergeUsers(getSavedUsers(), [finalUser]);
+    const mergedUsersList = mergeUsers(getSavedUsers(), [privileged]);
     saveUsers(mergedUsersList);
     setStudents(mergedUsersList);
+
+    if (!isServerSessionRegistered) {
+      void (async () => {
+        const regTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+        try {
+          const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          const regRes = await fetch('/api/auth/register-session', {
+            method: 'POST',
+            headers: regHeaders,
+            body: JSON.stringify({
+              userId: privileged.id,
+              phone: privileged.phone || '',
+              name: !isPlaceholderPersonName(privileged.name) ? privileged.name : '',
+              firstName: privileged.firstName || '',
+              secondName: privileged.secondName || '',
+              thirdName: privileged.thirdName || '',
+              lastName: privileged.lastName || '',
+              parentPhone: privileged.parentPhone || '',
+              fatherPhone: privileged.fatherPhone || '',
+              motherPhone: privileged.motherPhone || '',
+              schoolName: privileged.schoolName || '',
+              governorate: privileged.governorate || '',
+              schoolYear: privileged.schoolYear || '',
+              division: privileged.division || '',
+              educationSystem: privileged.educationSystem || '',
+              gender: privileged.gender || '',
+              religion: privileged.religion || '',
+              current_session_token: newSessionId,
+              activeSessionId: newSessionId,
+              deviceId: deviceInfo.deviceId,
+              deviceName: deviceInfo.deviceName,
+              deviceFingerprint: deviceInfo.fingerprintHash,
+            }),
+            ...(regTimeout.signal ? { signal: regTimeout.signal } : {}),
+          }).catch(() => null);
+
+          if (regRes && !regRes.ok && regRes.status === 403) {
+            const regErr = await regRes.json().catch(() => ({}));
+            const isDeleted = regErr?.code === 'ACCOUNT_DELETED';
+            setSessionConflictNotice(
+              isDeleted
+                ? 'تم حذف هذا الحساب نهائياً من قبل الإدارة ولا يمكن تسجيل الدخول به مجدداً.'
+                : regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
+            );
+            performLogout('login', { remoteCleanup: !isDeleted });
+            return;
+          }
+
+          let syncedUser = currentUserRef.current || privileged;
+          if (regRes && regRes.ok) {
+            const regData = await regRes.json().catch(() => null);
+            if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
+              newSessionId = regData.current_session_token;
+              saveSessionToken(newSessionId);
+            }
+            if (regData?.user || regData?.current_session_token) {
+              syncedUser = ensureUserPrivileges({
+                ...syncedUser,
+                ...(regData?.user && typeof regData.user === 'object' ? regData.user : {}),
+                current_session_token: newSessionId,
+                activeSessionId: newSessionId,
+                currentDeviceId: regData?.user?.currentDeviceId || syncedUser.currentDeviceId || deviceInfo.deviceId,
+                currentDeviceName: regData?.user?.currentDeviceName || syncedUser.currentDeviceName || deviceInfo.deviceName,
+                device_fingerprint: regData?.user?.device_fingerprint || syncedUser.device_fingerprint || deviceInfo.fingerprintHash,
+                isOnline: true,
+                lastLoginAt: regData?.user?.lastLoginAt || nowIso,
+                lastActiveAt: regData?.user?.lastActiveAt || nowIso,
+                lastSeenAt: regData?.user?.lastSeenAt || nowIso,
+                updatedAt: new Date().toISOString(),
+              });
+              currentUserRef.current = syncedUser;
+              saveCurrentUser(syncedUser);
+              setCurrentUser(syncedUser);
+              const nextList = mergeUsers(getSavedUsers(), [syncedUser]);
+              saveUsers(nextList);
+              setStudents(nextList);
+            }
+          }
+          void saveSingleUserToServer(syncedUser).catch(() => {});
+        } catch {} finally {
+          regTimeout.clear();
+        }
+      })();
+    }
 
     // Check if user clicked "اشتراك في الكورس" and needs immediate checkout redirect!
     const pendingCourseIdEnroll = sessionStorage.getItem('pending_enroll_course_id');
@@ -2320,15 +2458,26 @@ export default function App() {
   };
 
   const handleSelectCourse = (course: Course, tab: 'lessons' | 'enroll' | 'about' = 'lessons') => {
-    const targetPath = buildPathFromState({
-      view: 'course_detail',
-      courseId: course.id,
-      tab,
-    });
-    window.location.assign(targetPath);
+    // Kick off single-course hydration immediately on click (deduplicated with effect)
+    if (isSupabaseConfigured() && course.id) {
+      void loadSingleCourseFromSupabase(course.id, { includeProtectedMedia: Boolean(currentUserRef.current?.id) }).catch(() => {});
+    }
+    setSelectedCourse(course);
+    setPendingCourseId(null);
+    setCourseInitialTab(tab);
+    setActiveCourseMedia(null);
+    setCurrentView('course_detail');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const themeModalNode = (
+  const viewLoadingFallback = (
+    <div className="min-h-[40vh] w-full flex flex-col items-center justify-center gap-2.5 py-16 text-center" dir="rtl">
+      <RefreshCw className="w-7 h-7 text-[#E31B23] animate-spin" />
+      <p className="text-xs font-bold text-slate-500 dark:text-slate-400">جاري الفتح...</p>
+    </div>
+  );
+
+  const themeModalNode = isThemeCustomizerOpen ? (
     <ThemeCustomizerModal
       isOpen={isThemeCustomizerOpen}
       onClose={() => setIsThemeCustomizerOpen(false)}
@@ -2344,37 +2493,41 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }}
     />
-  );
+  ) : null;
 
   if (currentView === 'login') {
     return (
-      <LoginPage
-        initialRole={authInitialMode === 'parent' ? 'parent' : 'student'}
-        onNavigate={(view) => {
-          setCurrentView(view);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onAuthSuccess={handleAuthSuccess}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        sessionConflictNotice={sessionConflictNotice}
-        onDismissSessionConflict={() => setSessionConflictNotice(null)}
-        supportWhatsapp={platformSettings.supportWhatsapp}
-      />
+      <Suspense fallback={viewLoadingFallback}>
+        <LoginPage
+          initialRole={authInitialMode === 'parent' ? 'parent' : 'student'}
+          onNavigate={(view) => {
+            setCurrentView(view);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onAuthSuccess={handleAuthSuccess}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          sessionConflictNotice={sessionConflictNotice}
+          onDismissSessionConflict={() => setSessionConflictNotice(null)}
+          supportWhatsapp={platformSettings.supportWhatsapp}
+        />
+      </Suspense>
     );
   }
 
   if (currentView === 'signup') {
     return (
-      <SignupPage
-        onNavigate={(view) => {
-          setCurrentView(view);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onAuthSuccess={handleAuthSuccess}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
+      <Suspense fallback={viewLoadingFallback}>
+        <SignupPage
+          onNavigate={(view) => {
+            setCurrentView(view);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onAuthSuccess={handleAuthSuccess}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+      </Suspense>
     );
   }
 
@@ -2387,7 +2540,7 @@ export default function App() {
     return (
       <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-sans" dir="rtl">
         {/* Clean Static Top Navigation Bar for Standalone Course Page */}
-        <header className="w-full border-b border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#141418]">
+        <header className="w-full border-b border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#16161A]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <a
@@ -2420,14 +2573,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="تبديل المظهر"
-                className="w-9 h-9 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-900 flex items-center justify-center text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-              </button>
+              <ThemeToggleSwitch theme={theme} onToggle={toggleTheme} />
 
               {currentUser ? (
                 <a
@@ -2500,7 +2646,7 @@ export default function App() {
                       } catch {}
                       handleOpenAuth('login');
                     }}
-                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#c8161d] text-white font-black text-xs transition-all shadow-md cursor-pointer"
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md cursor-pointer"
                   >
                     تسجيل الدخول للمتابعة
                   </button>
@@ -2521,7 +2667,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveCourseMedia(null)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E31B23] dark:text-[#E31B23] hover:underline cursor-pointer"
                   >
                     <ArrowRight className="w-3.5 h-3.5" />
                     <span>عرض تفاصيل الاشتراك في الكورس ({selectedCourse.title})</span>
@@ -2561,7 +2707,7 @@ export default function App() {
                 saveCurrentUser(updated);
               }}
             />
-          ) : isCloudLoading ? (
+          ) : isCloudLoading || isSelectedCourseHydrating ? (
             <div className="max-w-md mx-auto py-20 text-center space-y-3">
               <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
               <p className="text-sm font-black text-slate-700 dark:text-slate-200">
@@ -2585,7 +2731,11 @@ export default function App() {
           )}
         </main>
 
-        <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+        {isAuthModalOpen && (
+          <Suspense fallback={null}>
+            <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+          </Suspense>
+        )}
         {isAdminUser && themeModalNode}
       </div>
     );
@@ -2647,7 +2797,7 @@ export default function App() {
     return (
       <div className="min-h-screen w-full bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-[#F4F4F5] flex flex-col font-['Cairo','Tajawal',sans-serif]" dir="rtl">
         {/* Top Dark Brand Bar matching the dedicated exam workspace */}
-        <header className="w-full border-b border-white/10 bg-[#151821] text-white">
+        <header className="w-full border-b border-white/10 bg-[#0D0D0F] text-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
             <a href="/" className="flex items-center gap-3 min-w-0 shrink-0">
               <img src="/logo.png" alt="منصة المتفلسفة" className="h-10 w-10 rounded-full object-cover border border-amber-400/40 shrink-0" />
@@ -2676,14 +2826,7 @@ export default function App() {
                   </span>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="تبديل المظهر"
-                className="w-9 h-9 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 flex items-center justify-center text-neutral-200 transition-colors cursor-pointer"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-              </button>
+              <ThemeToggleSwitch theme={theme} onToggle={toggleTheme} />
               <button
                 type="button"
                 onClick={handleExitExamPage}
@@ -2718,7 +2861,7 @@ export default function App() {
                       } catch {}
                       handleOpenAuth('login');
                     }}
-                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#c8161d] text-white font-black text-xs cursor-pointer"
+                    className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer"
                   >
                     تسجيل الدخول
                   </button>
@@ -2737,7 +2880,7 @@ export default function App() {
                 </div>
               </div>
             </div>
-          ) : !resolvedExam && (isCloudLoading || (remoteExamState?.examId === activeExamRoute?.examId && remoteExamState?.loading)) ? (
+          ) : !resolvedExam && (isCloudLoading || isSelectedCourseHydrating || (remoteExamState?.examId === activeExamRoute?.examId && remoteExamState?.loading)) ? (
             <div className="max-w-md mx-auto py-20 text-center space-y-3">
               <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
               <p className="text-sm font-black text-slate-700 dark:text-slate-200">
@@ -2746,8 +2889,8 @@ export default function App() {
             </div>
           ) : remoteExamState?.requiresEnrollment || (resolvedExam && !isEnrolledInResolvedCourse) ? (
             <div className="max-w-lg mx-auto py-14 text-center">
-              <div className="bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-800 rounded-[32px] p-8 shadow-xl space-y-5">
-                <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+              <div className="bg-white dark:bg-slate-900 border-2 border-[#E31B23]/20 dark:border-[#E31B23]/35 rounded-[32px] p-8 shadow-xl space-y-5">
+                <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center mx-auto">
                   <Lock className="w-8 h-8" />
                 </div>
                 <div className="space-y-1.5">
@@ -2765,28 +2908,30 @@ export default function App() {
                       setCurrentView('courses');
                     }
                   }}
-                  className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+                  className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer"
                 >
                   الانتقال للاشتراك في الكورس
                 </button>
               </div>
             </div>
           ) : resolvedExam ? (
-            <ExamTakeView
-              key={`${resolvedExam.id}:${activeExamRoute?.reviewOnly ? 'review' : 'take'}`}
-              exam={resolvedExam}
-              courseTitle={resolvedCourseTitle}
-              currentUser={currentUser}
-              onBack={handleExitExamPage}
-              onExamCompleted={handleExamCompleted}
-              onOpenAuth={() => {
-                try {
-                  sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
-                } catch {}
-                handleOpenAuth('login');
-              }}
-              isReviewOnly={Boolean(activeExamRoute?.reviewOnly)}
-            />
+            <Suspense fallback={viewLoadingFallback}>
+              <ExamTakeView
+                key={`${resolvedExam.id}:${activeExamRoute?.reviewOnly ? 'review' : 'take'}`}
+                exam={resolvedExam}
+                courseTitle={resolvedCourseTitle}
+                currentUser={currentUser}
+                onBack={handleExitExamPage}
+                onExamCompleted={handleExamCompleted}
+                onOpenAuth={() => {
+                  try {
+                    sessionStorage.setItem('post_auth_redirect_path', `${window.location.pathname}${window.location.search || ''}`);
+                  } catch {}
+                  handleOpenAuth('login');
+                }}
+                isReviewOnly={Boolean(activeExamRoute?.reviewOnly)}
+              />
+            </Suspense>
           ) : (
             <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm">
               <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
@@ -2805,7 +2950,11 @@ export default function App() {
           )}
         </main>
 
-        <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+        {isAuthModalOpen && (
+          <Suspense fallback={null}>
+            <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -2820,14 +2969,16 @@ export default function App() {
     if (!isAdminUser) {
       return (
         <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
-          <AdminStandaloneHeader
-            title="صلاحية الإدارة مطلوبة"
-            theme={theme}
-            onToggleTheme={toggleTheme}
-          />
+          <Suspense fallback={null}>
+            <AdminStandaloneHeader
+              title="صلاحية الإدارة مطلوبة"
+              theme={theme}
+              onToggleTheme={toggleTheme}
+            />
+          </Suspense>
           <main className="flex-1 flex items-center justify-center p-4">
             <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-4 shadow-sm">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
+              <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center mx-auto">
                 <ShieldCheck className="w-8 h-8" />
               </div>
               <h3 className="text-xl font-black text-slate-900 dark:text-white">صلاحية الإدارة مطلوبة</h3>
@@ -2843,7 +2994,7 @@ export default function App() {
                     } catch {}
                     handleOpenAuth('login');
                   }}
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+                  className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer"
                 >
                   تسجيل الدخول للإدارة
                 </button>
@@ -2862,71 +3013,81 @@ export default function App() {
 
     if (currentView === 'admin_course_add') {
       return (
-        <AdminAddCoursePage
-          courses={courses}
-          onUpdateCourses={handleUpdateCourses}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-        />
+        <Suspense fallback={viewLoadingFallback}>
+          <AdminAddCoursePage
+            courses={courses}
+            onUpdateCourses={handleUpdateCourses}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        </Suspense>
       );
     }
 
-    if (selectedCourse) {
+    if (selectedCourse && (!selectedCourse._isCatalogSummary || !isSelectedCourseHydrating)) {
       if (currentView === 'admin_course_lessons') {
         return (
-          <CourseLessonManagerModal
-            key={selectedCourse.id}
-            course={selectedCourse}
-            currentUser={currentUser}
-            isOpen={true}
-            standalonePage={true}
-            onClose={() => window.location.assign('/admin/courses')}
-            onSaveCourse={(updatedCourse) => {
-              const exists = courses.some((c) => c.id === updatedCourse.id);
-              const updated = exists
-                ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
-                : [updatedCourse, ...courses];
-              handleUpdateCourses(updated);
-            }}
-          />
+          <Suspense fallback={viewLoadingFallback}>
+            <CourseLessonManagerModal
+              key={selectedCourse.id}
+              course={selectedCourse}
+              currentUser={currentUser}
+              isOpen={true}
+              standalonePage={true}
+              onClose={() => window.location.assign('/admin/courses')}
+              onSaveCourse={(updatedCourse) => {
+                const exists = courses.some((c) => c.id === updatedCourse.id);
+                const updated = exists
+                  ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+                  : [updatedCourse, ...courses];
+                handleUpdateCourses(updated);
+              }}
+            />
+          </Suspense>
         );
       }
 
       if (currentView === 'admin_course_edit') {
         return (
-          <AdminEditCoursePage
-            key={selectedCourse.id}
-            course={selectedCourse}
-            courses={courses}
-            platformSettings={platformSettings}
-            onUpdateCourses={handleUpdateCourses}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-          />
+          <Suspense fallback={viewLoadingFallback}>
+            <AdminEditCoursePage
+              key={selectedCourse.id}
+              course={selectedCourse}
+              courses={courses}
+              platformSettings={platformSettings}
+              onUpdateCourses={handleUpdateCourses}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+            />
+          </Suspense>
         );
       }
 
       if (currentView === 'admin_course_discount') {
         return (
-          <AdminCourseDiscountPage
-            key={selectedCourse.id}
-            course={selectedCourse}
-            courses={courses}
-            onUpdateCourses={handleUpdateCourses}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-          />
+          <Suspense fallback={viewLoadingFallback}>
+            <AdminCourseDiscountPage
+              key={selectedCourse.id}
+              course={selectedCourse}
+              courses={courses}
+              onUpdateCourses={handleUpdateCourses}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+            />
+          </Suspense>
         );
       }
     }
 
-    if (isCloudLoading) {
+    if (isCloudLoading || isSelectedCourseHydrating) {
       return (
         <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
-          <AdminStandaloneHeader title="جاري التحميل..." theme={theme} onToggleTheme={toggleTheme} />
+          <Suspense fallback={null}>
+            <AdminStandaloneHeader title="جاري التحميل..." theme={theme} onToggleTheme={toggleTheme} />
+          </Suspense>
           <main className="flex-1 flex items-center justify-center p-4">
             <div className="text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin mx-auto" />
+              <RefreshCw className="w-8 h-8 text-[#E31B23] animate-spin mx-auto" />
               <p className="text-sm font-black text-slate-700 dark:text-slate-200">
                 جاري تحميل بيانات الكورس...
               </p>
@@ -2938,7 +3099,9 @@ export default function App() {
 
     return (
       <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0D0D0F] text-slate-900 dark:text-slate-100 flex flex-col font-sans" dir="rtl">
-        <AdminStandaloneHeader title="الكورس غير موجود" theme={theme} onToggleTheme={toggleTheme} />
+        <Suspense fallback={null}>
+          <AdminStandaloneHeader title="الكورس غير موجود" theme={theme} onToggleTheme={toggleTheme} />
+        </Suspense>
         <main className="flex-1 flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-4 shadow-sm">
             <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
@@ -2948,7 +3111,7 @@ export default function App() {
             </p>
             <a
               href="/admin/courses"
-              className="inline-block px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs cursor-pointer"
+              className="inline-block px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs cursor-pointer"
             >
               العودة إلى إدارة الكورسات
             </a>
@@ -2964,18 +3127,20 @@ export default function App() {
     (currentUser.role === 'assistant' || currentUser.isAssistant || Boolean(currentUser.assistantSpecialty))
   ) {
     return (
-      <AssistantWorkspaceView
-        assistant={currentUser}
-        allCourses={courses}
-        allUsers={students}
-        onUpdateCourses={handleUpdateCourses}
-        onUpdateUsers={handleUpdateStudents}
-        onNavigate={(view) => {
-          setCurrentView(view);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onLogout={handleLogout}
-      />
+      <Suspense fallback={viewLoadingFallback}>
+        <AssistantWorkspaceView
+          assistant={currentUser}
+          allCourses={courses}
+          allUsers={students}
+          onUpdateCourses={handleUpdateCourses}
+          onUpdateUsers={handleUpdateStudents}
+          onNavigate={(view) => {
+            setCurrentView(view);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onLogout={handleLogout}
+        />
+      </Suspense>
     );
   }
 
@@ -3072,8 +3237,8 @@ export default function App() {
         {paymentToast && (
           <div className={`mb-6 p-4 sm:p-5 rounded-3xl text-white shadow-xl flex items-center justify-between gap-4 border animate-fadeIn ${
             paymentToast.type === 'success'
-              ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-700 border-emerald-400/50'
-              : 'bg-gradient-to-r from-rose-600 to-amber-600 border-rose-400/50'
+              ? 'bg-[#16A34A] border-emerald-400/50'
+              : 'bg-[#E31B23] border-[#B5121B]'
           }`}>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
@@ -3096,7 +3261,7 @@ export default function App() {
 
         {/* Realtime Account Activation Notice Banner */}
         {accountActivatedNotice && accountActivatedNotice.show && (
-          <div className="mb-6 p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-700 text-white shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 border border-emerald-400/40 animate-fadeIn">
+          <div className="mb-6 p-4 sm:p-5 rounded-3xl bg-[#16A34A] text-white shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 border border-emerald-400/40 animate-fadeIn">
             <div className="flex items-center gap-3.5">
               <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0 border border-white/30 shadow-xs">
                 <CheckCircle className="w-6 h-6 text-white" />
@@ -3141,14 +3306,14 @@ export default function App() {
         )}
 
         {activeLiveAlert && (
-          <div className="mb-5 p-4 rounded-3xl bg-gradient-to-l from-rose-600 via-rose-700 to-indigo-800 text-white shadow-xl border border-rose-400/40 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fadeIn">
+          <div className="mb-5 p-4 rounded-3xl bg-gradient-to-l from-[#E31B23] via-[#B5121B] to-[#151515] text-white shadow-xl border border-[#E31B23]/40 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fadeIn">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-                <Radio className="w-6 h-6 text-rose-200 animate-pulse" />
+                <Radio className="w-6 h-6 text-white animate-pulse" />
               </div>
               <div className="text-right space-y-0.5">
                 <div className="font-black text-sm sm:text-base">{activeLiveAlert.title}</div>
-                <div className="text-xs text-rose-100 font-bold">{activeLiveAlert.message}</div>
+                <div className="text-xs text-white/90 font-bold">{activeLiveAlert.message}</div>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
@@ -3175,7 +3340,7 @@ export default function App() {
                     window.location.assign('/courses');
                   }
                 }}
-                className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-white text-rose-700 hover:bg-rose-50 font-black text-xs shadow-md cursor-pointer transition-all"
+                className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-white text-[#E31B23] hover:bg-[#E31B23]/15 font-black text-xs shadow-md cursor-pointer transition-all"
               >
                 دخول المحاضرة المباشرة الآن 🔴
               </button>
@@ -3191,6 +3356,7 @@ export default function App() {
           </div>
         )}
 
+        <Suspense fallback={viewLoadingFallback}>
         {currentUser && currentUser.role === 'student' && (currentUser.status === 'pending' || currentUser.status === 'rejected') && currentView !== 'home' ? (
           <StudentReviewStatus
             currentUser={currentUser}
@@ -3385,7 +3551,7 @@ export default function App() {
                 />
               ) : (
                 <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">
-                  <div className="w-14 h-14 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center mx-auto">
+                  <div className="w-14 h-14 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] flex items-center justify-center mx-auto">
                     <Lock className="w-7 h-7" />
                   </div>
                   <h3 className="text-xl font-black text-slate-900 dark:text-white">حساب الطالب مطلوب</h3>
@@ -3479,7 +3645,7 @@ export default function App() {
                       setCurrentView('login');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors cursor-pointer"
+                    className="w-full py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors cursor-pointer"
                   >
                     تسجيل الدخول كمعلم
                   </button>
@@ -3492,7 +3658,7 @@ export default function App() {
               currentView === 'teacher_grading') && (
               !effectiveTeacher ? (
                 <div className="max-w-md mx-auto py-16 text-center space-y-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm" dir="rtl">
-                  <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
+                  <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center mx-auto">
                     <ShieldCheck className="w-8 h-8" />
                   </div>
                   <h2 className="text-xl font-black text-slate-900 dark:text-white">تسجيل الدخول كمعلم مطلوب</h2>
@@ -3505,7 +3671,7 @@ export default function App() {
                         setCurrentView('login');
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors cursor-pointer"
+                      className="w-full py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors cursor-pointer"
                     >
                       تسجيل الدخول كمعلم
                     </button>
@@ -3591,7 +3757,7 @@ export default function App() {
                   <p className="text-slate-700 font-bold text-base">لا يوجد مدرس محدد لعرض صفحته حالياً</p>
                   <button
                     onClick={() => setCurrentView(defaultFallbackView)}
-                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors"
+                    className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors"
                   >
                     العودة للرئيسية
                   </button>
@@ -3601,190 +3767,279 @@ export default function App() {
             {currentView === 'parent_portal' && <ParentPortalView parentPhone={currentUser?.phone || ''} linkedStudents={currentUser?.linkedStudents && currentUser.linkedStudents.length > 0 ? currentUser.linkedStudents : students.filter((s) => (s.parentPhone && currentUser?.phone && s.parentPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.fatherPhone && currentUser?.phone && s.fatherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.motherPhone && currentUser?.phone && s.motherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.phone && currentUser?.phone && s.phone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')))} allCourses={courses} platformSettings={platformSettings} onLogout={handleLogout} onBackToHome={() => setCurrentView(defaultFallbackView)} />}
           </>
         )}
+        </Suspense>
       </main>
-      <footer className="mt-auto border-t border-neutral-200 bg-[#F3F4F6] text-[#151515] transition-colors duration-200 dark:border-neutral-800 dark:bg-[#121216] dark:text-neutral-200 theme-surface">
-        <div style={{ backgroundColor: '#ffffff' }} className="w-full px-4 py-12 sm:px-6 lg:px-8 bg-white">
-          <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
-            <div className="space-y-4 md:col-span-8">
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentView(defaultFallbackView);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="cursor-pointer text-right opacity-100"
-              >
-                <img
-                  src="/assets/aistudio/image_b882b595.png"
-                  alt="منصة المتفلسفة"
-                  className="h-14 sm:h-16 w-auto max-w-full select-none object-contain opacity-100 filter-none brightness-100 saturate-100"
-                />
-              </button>
+      <footer className="mt-auto border-t border-[#E4E4E7] bg-[#F3F4F6] text-[#151515] transition-colors duration-200 dark:border-[#27272A] dark:bg-[#0D0D0F] dark:text-[#FFFFFF] theme-surface">
+        <div className="mx-auto w-full max-w-7xl px-5 pt-12 pb-8 sm:px-8 lg:px-10">
+          {/* Brand Header */}
+          <div className="flex flex-col items-start gap-2.5 border-b border-[#E4E4E7] pb-8 dark:border-[#27272A]">
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentView(defaultFallbackView);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="cursor-pointer rounded-xl text-right transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E31B23]"
+              aria-label="العودة إلى الصفحة الرئيسية"
+            >
+              <img
+                src="/assets/aistudio/image_b882b595.png"
+                alt="منصة المتفلسفة"
+                referrerPolicy="no-referrer"
+                className="h-14 w-auto max-w-full select-none object-contain sm:h-16"
+              />
+            </button>
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              المنصة التعليمية المتكاملة للفلسفة والمنطق · بإشراف أ/ سوزان كريم الخولى
+            </p>
+          </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <a
-                  href="https://wa.me/201040672314"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-bold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:text-emerald-300"
-                  title="الدعم الفني للمنصة"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span>الدعم الفني</span>
-                </a>
+          {/* Main Grid: Platform Sections under Logo | Follow Us beside it + Support underneath */}
+          <div className="grid grid-cols-1 items-start gap-10 py-10 sm:grid-cols-12 sm:gap-8 lg:gap-12">
+            {/* أقسام المنصة */}
+            <nav aria-label="أقسام المنصة" className="space-y-4 sm:col-span-4 lg:col-span-4">
+              <div className="space-y-1.5">
+                <h2 className="font-display text-base font-extrabold text-[#151515] dark:text-white">
+                  أقسام المنصة
+                </h2>
+                <div className="h-0.5 w-8 rounded-full bg-[#E31B23]" aria-hidden="true" />
               </div>
-            </div>
-
-            <div className="space-y-3 text-sm md:col-span-4">
-              <p className="font-display font-bold text-[#151515] dark:text-white">أقسام المنصة</p>
-              <div className="flex flex-col items-start gap-2.5 text-neutral-600 dark:text-neutral-400">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentView('courses');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                >
-                  كافة الكورسات والدروس
-                </button>
+              <ul className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentView('courses');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                  >
+                    كافة الكورسات والدروس
+                  </button>
+                </li>
                 {currentUser ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCurrentView(getMainDashboardView(currentUser));
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                    >
-                      {isAdminUser
-                        ? 'لوحة الإدارة والتحكم'
-                        : isTeacherUser
-                        ? 'لوحة تحكم المعلمة'
-                        : currentUser.role === 'parent'
-                        ? 'بوابة متابعة ولي الأمر'
-                        : currentUser.role === 'assistant' || currentUser.isAssistant
-                        ? 'مساحة عمل المساعد'
-                        : 'لوحة الطالب ومتابعة التقدم'}
-                    </button>
-                    {currentUser.role === 'student' && (
+                    <li>
                       <button
                         type="button"
                         onClick={() => {
-                          setCurrentView('my_courses');
+                          setCurrentView(getMainDashboardView(currentUser));
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
+                        className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
                       >
-                        كورساتي المشترك بها
+                        {isAdminUser
+                          ? 'لوحة الإدارة والتحكم'
+                          : isTeacherUser
+                          ? 'لوحة تحكم المعلمة'
+                          : currentUser.role === 'parent'
+                          ? 'بوابة متابعة ولي الأمر'
+                          : currentUser.role === 'assistant' || currentUser.isAssistant
+                          ? 'مساحة عمل المساعد'
+                          : 'لوحة الطالب ومتابعة التقدم'}
                       </button>
+                    </li>
+                    {currentUser.role === 'student' && (
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentView('my_courses');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                        >
+                          كورساتي المشترك بها
+                        </button>
+                      </li>
                     )}
                     {isAdminUser && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdminRequestedTab('courses');
-                          setAdminTabNonce((n) => n + 1);
-                          setCurrentView('admin');
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                      >
-                        إدارة الكورسات
-                      </button>
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminRequestedTab('courses');
+                            setAdminTabNonce((n) => n + 1);
+                            setCurrentView('admin');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                        >
+                          إدارة الكورسات
+                        </button>
+                      </li>
                     )}
                     {isTeacherUser && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentView('teacher_progress');
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                      >
-                        متابعة تقدم الطلاب
-                      </button>
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentView('teacher_progress');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                        >
+                          متابعة تقدم الطلاب
+                        </button>
+                      </li>
                     )}
-
                   </>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAuth('signup')}
-                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                    >
-                      إنشاء حساب طالب
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAuth('login')}
-                      className="cursor-pointer font-semibold transition-colors hover:text-[#E31B23]"
-                    >
-                      تسجيل الدخول
-                    </button>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAuth('signup')}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                      >
+                        إنشاء حساب طالب
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAuth('login')}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#E31B23] focus-visible:outline-none focus-visible:underline"
+                      >
+                        تسجيل الدخول
+                      </button>
+                    </li>
                   </>
                 )}
-              </div>
+              </ul>
+            </nav>
 
-              {/* Social Links: YouTube, Facebook, TikTok */}
-              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                <p className="font-display font-bold text-[#151515] dark:text-white text-xs sm:text-sm">تابعنا على منصات التواصل</p>
-                <div className="flex flex-wrap items-center gap-2">
+            {/* تابعنا على منصات التواصل + الدعم الفني */}
+            <div className="flex flex-col items-start gap-7 sm:col-span-8 lg:col-span-8">
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <h2 className="font-display text-base font-extrabold text-[#151515] dark:text-white">
+                    تابعنا على منصات التواصل
+                  </h2>
+                  <div className="h-0.5 w-8 rounded-full bg-[#E31B23]" aria-hidden="true" />
+                </div>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                  تابع أحدث الشروحات والمراجعات والأخبار أولاً بأول عبر حساباتنا الرسمية.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
                   <a
-                    href="https://youtube.com"
+                    href="https://youtu.be/-froqXMh2xI?si=zAt_eBIAZ8WoOWVu"
                     target="_blank"
-                    rel="noreferrer"
-                    style={{ backgroundColor: '#870000', color: '#ffffff' }}
-                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                    rel="noopener noreferrer"
+                    className="group inline-flex h-11 shrink-0 items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FFFFFF] px-4 text-sm font-bold whitespace-nowrap text-[#151515] transition-colors duration-150 hover:border-[#E31B23] hover:bg-[#E31B23] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E31B23] dark:border-[#27272A] dark:bg-[#16161A] dark:text-[#FFFFFF] dark:hover:border-[#E31B23] dark:hover:bg-[#E31B23] dark:hover:text-white"
                   >
-                    <span style={{ color: '#ffffff' }}>📺 يوتيوب</span>
+                    <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 shrink-0 text-[#E31B23] transition-colors duration-150 group-hover:text-white" aria-hidden="true">
+                      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+                    </svg>
+                    <span>يوتيوب</span>
                   </a>
                   <a
-                    href="https://facebook.com"
+                    href="https://www.facebook.com/share/1D5N6nsAsX/"
                     target="_blank"
-                    rel="noreferrer"
-                    style={{ backgroundColor: '#3d8af4', color: '#ffffff' }}
-                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                    rel="noopener noreferrer"
+                    className="group inline-flex h-11 shrink-0 items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FFFFFF] px-4 text-sm font-bold whitespace-nowrap text-[#151515] transition-colors duration-150 hover:border-[#151515] hover:bg-[#151515] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#151515] dark:border-[#27272A] dark:bg-[#16161A] dark:text-[#FFFFFF] dark:hover:border-[#FFFFFF] dark:hover:bg-[#FFFFFF] dark:hover:text-[#151515]"
                   >
-                    <span style={{ color: '#ffffff' }}>📘 فيسبوك</span>
+                    <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 shrink-0 text-[#151515] transition-colors duration-150 group-hover:text-white dark:text-[#FFFFFF] dark:group-hover:text-[#151515]" aria-hidden="true">
+                      <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+                    </svg>
+                    <span>فيسبوك</span>
                   </a>
                   <a
-                    href="https://tiktok.com"
+                    href="https://www.tiktok.com/@11_11_11enough?_r=1&_t=ZS-95CGmPOt29s"
                     target="_blank"
-                    rel="noreferrer"
-                    style={{ backgroundColor: '#000000', color: '#ffffff' }}
-                    className="px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs"
+                    rel="noopener noreferrer"
+                    className="group inline-flex h-11 shrink-0 items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FFFFFF] px-4 text-sm font-bold whitespace-nowrap text-[#151515] transition-colors duration-150 hover:border-[#151515] hover:bg-[#151515] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#151515] dark:border-[#27272A] dark:bg-[#16161A] dark:text-[#FFFFFF] dark:hover:border-[#FFFFFF] dark:hover:bg-[#FFFFFF] dark:hover:text-[#151515]"
                   >
-                    <TikTokIcon className="w-3.5 h-3.5" style={{ color: '#ffffff' }} />
-                    <span style={{ color: '#ffffff' }}>تيك توك</span>
+                    <TikTokIcon className="h-4 w-4 shrink-0 text-[#151515] transition-colors duration-150 group-hover:text-white dark:text-[#FFFFFF] dark:group-hover:text-[#151515]" />
+                    <span>تيك توك</span>
                   </a>
                 </div>
               </div>
+
+              {/* الدعم الفني */}
+              <div className="w-full space-y-3 border-t border-[#E4E4E7] pt-6 dark:border-[#27272A]">
+                <p className="font-display text-sm font-extrabold text-[#151515] dark:text-white">
+                  الدعم الفني
+                </p>
+                <div className="flex flex-col items-start gap-3 md:flex-row md:items-center md:gap-4">
+                  <a
+                    href="https://wa.me/201040672314"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-11 shrink-0 items-center gap-2.5 rounded-xl bg-emerald-700 px-5 text-sm font-bold whitespace-nowrap text-white transition-colors duration-150 hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0D0D0F]"
+                    title="الدعم الفني للمنصة"
+                  >
+                    <MessageCircle className="h-4 w-4 shrink-0" />
+                    <span>تواصل عبر واتساب</span>
+                  </a>
+                  <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    للمساعدة في الحساب أو الكورسات والاشتراكات
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Bar */}
+          <div className="flex flex-col items-start justify-between gap-3 border-t border-neutral-200/80 pt-6 text-xs text-neutral-500 sm:flex-row sm:items-center dark:border-neutral-800/80 dark:text-neutral-400">
+            <p className="font-medium">
+              © {new Date().getFullYear()} {platformSettings.platformName || 'منصة المتفلسفة التعليمية'}. جميع الحقوق محفوظة.
+            </p>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrivacyTermsInitialTab('privacy');
+                  setIsPrivacyTermsModalOpen(true);
+                }}
+                className="cursor-pointer font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#151515] dark:hover:text-white"
+              >
+                سياسة الخصوصية
+              </button>
+              <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700">·</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPrivacyTermsInitialTab('terms');
+                  setIsPrivacyTermsModalOpen(true);
+                }}
+                className="cursor-pointer font-semibold whitespace-nowrap transition-colors duration-150 hover:text-[#151515] dark:hover:text-white"
+              >
+                الشروط والأحكام
+              </button>
             </div>
           </div>
         </div>
       </footer>
       </div>
-      <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
-      <PrivacyTermsModal isOpen={isPrivacyTermsModalOpen} initialTab={privacyTermsInitialTab} onClose={() => setIsPrivacyTermsModalOpen(false)} />
-      <FloatingSupportChat
-        currentUser={currentUser}
-        platformName={platformSettings.platformName}
-        onOpenAdminSupport={() => {
-          setAdminRequestedTab('support_chat');
-          setAdminTabNonce((n) => n + 1);
-          setCurrentView('admin');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-      />
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal isOpen={isAuthModalOpen} initialMode={authInitialMode} onClose={() => setIsAuthModalOpen(false)} onAuthSuccess={handleAuthSuccess} supportWhatsapp={platformSettings.supportWhatsapp} />
+        </Suspense>
+      )}
+      {isPrivacyTermsModalOpen && (
+        <Suspense fallback={null}>
+          <PrivacyTermsModal isOpen={isPrivacyTermsModalOpen} initialTab={privacyTermsInitialTab} onClose={() => setIsPrivacyTermsModalOpen(false)} />
+        </Suspense>
+      )}
+      <Suspense fallback={null}>
+        <FloatingSupportChat
+          currentUser={currentUser}
+          platformName={platformSettings.platformName}
+          onOpenAdminSupport={() => {
+            setAdminRequestedTab('support_chat');
+            setAdminTabNonce((n) => n + 1);
+            setCurrentView('admin');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      </Suspense>
 
       {/* Concurrent Device / Session Conflict Notification Modal */}
       {sessionConflictNotice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/50 rounded-[32px] w-full max-w-md shadow-2xl p-6 sm:p-8 text-center space-y-5">
-            <div className="w-16 h-16 rounded-3xl bg-rose-100 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/40 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
+          <div className="bg-white dark:bg-slate-900 border border-[#E31B23]/20 dark:border-[#E31B23]/50 rounded-[32px] w-full max-w-md shadow-2xl p-6 sm:p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-3xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/40 text-[#E31B23] flex items-center justify-center mx-auto shadow-sm">
               <AlertCircle className="w-8 h-8" />
             </div>
             <div className="space-y-2">
@@ -3800,7 +4055,7 @@ export default function App() {
                 setSessionConflictNotice(null);
                 handleOpenAuth('login');
               }}
-              className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md cursor-pointer"
+              className="w-full py-3.5 px-4 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md cursor-pointer"
             >
               تسجيل الدخول من جديد
             </button>

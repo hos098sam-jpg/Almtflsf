@@ -14668,19 +14668,26 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
     }
     const isFreeCourse = Boolean(targetCourse && Number(targetCourse.price || 0) === 0);
 
-    // Resolve legacy Mux Asset IDs (stored as muxAssetId without muxPlaybackId) to a valid Playback ID
+    const withMuxTimeout = <T,>(promise: Promise<T>, fallback: T, ms = 4000): Promise<T> =>
+      new Promise<T>((resolve) => {
+        const timer = setTimeout(() => resolve(fallback), ms);
+        promise.then(
+          (val) => { clearTimeout(timer); resolve(val); },
+          () => { clearTimeout(timer); resolve(fallback); }
+        );
+      });
+
     let playbackId = requestedPlaybackId;
-    if (isMuxCredentialsConfigured() && playbackId.length >= 30) {
-      const pbCheck = await resolveAssetIdFromPlaybackId(playbackId);
-      if (!pbCheck.assetId) {
-        try {
-          const asset = await getMuxAsset(playbackId);
-          if (asset?.playbackId) {
-            playbackId = String(asset.playbackId).trim();
-          }
-        } catch {}
-      }
-    }
+    const matchesAsPlaybackId = (courseObj: any, candidate: string): boolean => {
+      if (!courseObj || !Array.isArray(courseObj.lessons) || !candidate) return false;
+      return courseObj.lessons.some((lesson: any) =>
+        Array.isArray(lesson?.videos) &&
+        lesson.videos.some((v: any) => {
+          const u = typeof v?.url === "string" ? v.url : "";
+          return v?.muxPlaybackId === candidate || u.includes(`stream.mux.com/${candidate}`);
+        })
+      );
+    };
 
     const matchesCourseMedia = (courseObj: any): boolean => {
       if (!courseObj || !Array.isArray(courseObj.lessons)) return false;
@@ -14700,6 +14707,21 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
       );
     };
 
+    // Only resolve legacy Mux Asset IDs via Mux REST API when requestedPlaybackId isn't already a known playback ID on the course
+    let cachedPlaybackPolicy: string | undefined = undefined;
+    if (isMuxCredentialsConfigured() && playbackId.length >= 30 && !matchesAsPlaybackId(targetCourse, requestedPlaybackId)) {
+      const pbCheck = await withMuxTimeout(resolveAssetIdFromPlaybackId(playbackId), { assetId: null, policy: undefined } as any, 4000);
+      if (pbCheck?.policy) cachedPlaybackPolicy = pbCheck.policy;
+      if (!pbCheck?.assetId) {
+        try {
+          const asset = await withMuxTimeout(getMuxAsset(playbackId), null as any, 4000);
+          if (asset?.playbackId) {
+            playbackId = String(asset.playbackId).trim();
+          }
+        } catch {}
+      }
+    }
+
     if (!user) {
       if (!isFreeCourse || !matchesCourseMedia(targetCourse)) {
         return res.status(401).json({ success: false, error: "غير مصرح: رمز المصادقة مفقود. يرجى تسجيل الدخول أولاً." });
@@ -14709,43 +14731,45 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
       if (!isAdminOrTeacher && courseId) {
         let enrolled = Array.isArray(user.enrolledCourseIds) && user.enrolledCourseIds.includes(courseId);
         if (!enrolled && !isFreeCourse) {
+          const userCols = 'id,auth_uid,email,phone,name,role,status,enrolled_course_ids,profile_data,updated_at';
+          const { url, key } = getSupabaseServerConfig();
+          const cleanUid = String(user.uid || "").trim().replace(/["\\]/g, "");
+          const isUuidUid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanUid);
+          const canQuerySb = Boolean(url && key && cleanUid && !/[(),]/.test(cleanUid));
           const lookupKey = String(user.email || user.phone_number || "").trim();
-          const fullUser = lookupKey ? await findUserByPhoneOrEmail(lookupKey) : null;
-          if (fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(courseId)) {
+
+          // Run direct course_subscriptions check in parallel with platform_users & lookupKey lookup
+          const [subRes, uidRes, fullUser] = await Promise.all([
+            canQuerySb
+              ? fetch(
+                  `${url}/rest/v1/course_subscriptions?select=id&course_id=eq.${encodeURIComponent(courseId)}&status=eq.active&or=(${encodeURIComponent(isUuidUid ? `student_id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `student_id.eq."${cleanUid}"`)})&limit=1`,
+                  { headers: buildSupabaseRestHeaders(key), signal: AbortSignal.timeout(4000) }
+                ).catch(() => null)
+              : Promise.resolve(null),
+            canQuerySb
+              ? fetch(
+                  `${url}/rest/v1/platform_users?select=${encodeURIComponent(userCols)}&or=(${encodeURIComponent(isUuidUid ? `id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `id.eq."${cleanUid}"`)})&limit=3`,
+                  { headers: buildSupabaseRestHeaders(key), signal: AbortSignal.timeout(4000) }
+                ).catch(() => null)
+              : Promise.resolve(null),
+            lookupKey ? findUserByPhoneOrEmail(lookupKey).catch(() => null) : Promise.resolve(null),
+          ]);
+
+          if (subRes && subRes.ok) {
+            const subRows = await subRes.json().catch(() => []);
+            if (Array.isArray(subRows) && subRows.length > 0) enrolled = true;
+          }
+          if (!enrolled && fullUser && Array.isArray(fullUser.enrolledCourseIds) && fullUser.enrolledCourseIds.includes(courseId)) {
             enrolled = true;
           }
-          if (!enrolled && user.uid) {
-            const { url, key } = getSupabaseServerConfig();
-            const cleanUid = String(user.uid).trim().replace(/["\\]/g, "");
-            if (url && key && cleanUid && !/[(),]/.test(cleanUid)) {
-              const isUuidUid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanUid);
-              const subOr = isUuidUid ? `student_id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `student_id.eq."${cleanUid}"`;
-              const subRes = await fetch(
-                `${url}/rest/v1/course_subscriptions?select=course_id,status&course_id=eq.${encodeURIComponent(courseId)}&status=eq.active&or=(${encodeURIComponent(subOr)})&limit=1`,
-                { headers: buildSupabaseRestHeaders(key), signal: AbortSignal.timeout(2500) }
-              ).catch(() => null);
-              if (subRes && subRes.ok) {
-                const subRows = await subRes.json().catch(() => []);
-                if (Array.isArray(subRows) && subRows.length > 0) enrolled = true;
-              }
-              const orFilter = isUuidUid ? `id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"` : `id.eq."${cleanUid}"`;
-              const uidRes = await fetch(
-                `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilter)})&limit=3`,
-                {
-                  headers: buildSupabaseRestHeaders(key),
-                  signal: AbortSignal.timeout(2500),
-                }
-              ).catch(() => null);
-              if (uidRes && uidRes.ok) {
-                const uidRows = await uidRes.json().catch(() => []);
-                if (Array.isArray(uidRows)) {
-                  for (const r of uidRows) {
-                    const mapped = mapPlatformUserRowServer(r);
-                    if (Array.isArray(mapped.enrolledCourseIds) && mapped.enrolledCourseIds.includes(courseId)) {
-                      enrolled = true;
-                      break;
-                    }
-                  }
+          if (!enrolled && uidRes && uidRes.ok) {
+            const uidRows = await uidRes.json().catch(() => []);
+            if (Array.isArray(uidRows)) {
+              for (const r of uidRows) {
+                const mapped = mapPlatformUserRowServer(r);
+                if (Array.isArray(mapped.enrolledCourseIds) && mapped.enrolledCourseIds.includes(courseId)) {
+                  enrolled = true;
+                  break;
                 }
               }
             }
@@ -14770,10 +14794,10 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
             if (url && key && cleanUid && !/[(),]/.test(cleanUid)) {
               const orFilter = `id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"${phoneFilter}`;
               const uidRes = await fetch(
-                `${url}/rest/v1/platform_users?select=*&or=(${encodeURIComponent(orFilter)})&limit=3`,
+                `${url}/rest/v1/platform_users?select=${encodeURIComponent(userCols)}&or=(${encodeURIComponent(orFilter)})&limit=3`,
                 {
                   headers: buildSupabaseRestHeaders(key),
-                  signal: AbortSignal.timeout(2500),
+                  signal: AbortSignal.timeout(4000),
                 }
               ).catch(() => null);
               if (uidRes && uidRes.ok) {
@@ -14798,12 +14822,12 @@ app.get("/api/mux/playback-token", async (req: AuthenticatedRequest, res) => {
       }
     }
 
-    // Check if the asset on Mux is configured for public playback (in which case a token must not be added)
-    let playbackPolicy: string | undefined = undefined;
-    if (isMuxCredentialsConfigured()) {
+    // Check if the asset on Mux is configured for public playback (reuse policy if already fetched above)
+    let playbackPolicy: string | undefined = cachedPlaybackPolicy;
+    if (!playbackPolicy && isMuxCredentialsConfigured()) {
       try {
-        const pbCheck = await resolveAssetIdFromPlaybackId(playbackId);
-        playbackPolicy = pbCheck.policy;
+        const pbCheck = await withMuxTimeout(resolveAssetIdFromPlaybackId(playbackId), { policy: undefined } as any, 4000);
+        playbackPolicy = pbCheck?.policy;
       } catch {}
     }
 
@@ -14929,7 +14953,12 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
         return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
       }
       if (!isTeacher && matchedSession.status !== 'live') {
-        return res.status(403).json({ success: false, error: 'لم تبدأ المعلمة البث لهذه الحصة بعد.' });
+        const isEnded = matchedSession.status === 'ended';
+        return res.status(403).json({
+          success: false,
+          ...(isEnded ? { sessionEnded: true } : {}),
+          error: isEnded ? 'انتهت هذه الحصة المباشرة.' : 'لم تبدأ المعلمة البث لهذه الحصة بعد.',
+        });
       }
       if (targetCourse.deliveryMode !== 'live') {
         return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });

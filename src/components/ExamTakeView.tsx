@@ -997,7 +997,7 @@ ${rawQuestions
           <button
             type="button"
             onClick={onOpenAuth}
-            className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#C8161D] text-white font-extrabold text-sm cursor-pointer transition-colors"
+            className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-extrabold text-sm cursor-pointer transition-colors"
           >
             تسجيل الدخول
           </button>
@@ -1041,7 +1041,7 @@ ${rawQuestions
             <button
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#C8161D] text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>إعادة التحقق</span>
@@ -1080,7 +1080,7 @@ ${rawQuestions
             </p>
           </div>
           {syncFeedback && (
-            <p className="text-xs font-bold text-rose-600 dark:text-rose-400">{syncFeedback}</p>
+            <p className="text-xs font-bold text-[#E31B23] dark:text-[#E31B23]">{syncFeedback}</p>
           )}
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
@@ -1176,7 +1176,7 @@ ${rawQuestions
                     className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full ${
                       latestGrade.passed
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        : 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300'
+                        : 'bg-[#E31B23]/10 text-[#B5121B] dark:bg-[#E31B23]/15 dark:text-[#FFFFFF]'
                     }`}
                   >
                     {latestGrade.passed ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
@@ -1238,7 +1238,7 @@ ${rawQuestions
             </div>
           )}
 
-          <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200 bg-rose-50 dark:bg-[#E31B23]/10 border border-rose-200 dark:border-[#E31B23]/30 rounded-xl px-4 py-3">
+          <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200 bg-[#E31B23]/10 dark:bg-[#E31B23]/10 border border-[#E31B23]/20 dark:border-[#E31B23]/30 rounded-xl px-4 py-3">
             لطلب محاولة إضافية يرجى التواصل مع الدعم الفني أو المعلمة
           </p>
 
@@ -1256,7 +1256,7 @@ ${rawQuestions
             <button
               type="button"
               onClick={onBack}
-              className="px-6 py-2.5 rounded-xl bg-[#18181B] hover:bg-neutral-800 dark:bg-white dark:text-[#151515] dark:hover:bg-neutral-200 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
+              className="px-6 py-2.5 rounded-xl bg-[#151515] hover:bg-neutral-800 dark:bg-white dark:text-[#151515] dark:hover:bg-neutral-200 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
               <ArrowRight className="w-4 h-4" />
               <span>العودة إلى الكورس</span>
@@ -1296,7 +1296,7 @@ ${rawQuestions
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                     : isPassed
                     ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300'
+                    : 'bg-[#E31B23]/10 text-[#B5121B] dark:bg-[#E31B23]/20 dark:text-[#FFFFFF]'
                 }`}
               >
                 {isUnderReview ? <Clock className="w-7 h-7" /> : `${submission.percentage ?? 0}%`}
@@ -1343,7 +1343,7 @@ ${rawQuestions
               <button
                 type="button"
                 onClick={onBack}
-                className="px-5 py-2.5 rounded-xl bg-[#18181B] hover:bg-neutral-800 dark:bg-white dark:text-[#151515] text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#151515] hover:bg-neutral-800 dark:bg-white dark:text-[#151515] text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <ArrowRight className="w-4 h-4" />
                 <span>العودة إلى الكورس</span>
@@ -1410,13 +1410,13 @@ ${rawQuestions
                               isCorr
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-200'
                                 : isSel
-                                ? 'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-500/15 dark:border-rose-500/40 dark:text-rose-200'
+                                ? 'bg-[#E31B23]/10 border-[#E31B23]/35 text-[#B5121B] dark:bg-[#E31B23]/15 dark:border-[#E31B23]/40 dark:text-[#FFFFFF]'
                                 : 'bg-neutral-50 border-neutral-200 text-neutral-700 dark:bg-[#0D0D0F] dark:border-neutral-800 dark:text-neutral-300'
                             }`}
                           >
                             <span>{ARABIC_OPTION_LETTERS[oIdx] || oIdx + 1}) {opt}</span>
                             {isCorr && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                            {isSel && !isCorr && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                            {isSel && !isCorr && <XCircle className="w-4 h-4 text-[#E31B23] shrink-0" />}
                           </div>
                         );
                       })}
@@ -1515,7 +1515,7 @@ ${rawQuestions
               className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl border text-xs sm:text-sm font-extrabold tabular-nums whitespace-nowrap shrink-0 transition-colors ${
                 isTimerUrgent
                   ? 'bg-[#E31B23] border-[#E31B23] text-white'
-                  : 'bg-rose-50 border-rose-200 text-[#B5121B] dark:bg-[#E31B23]/15 dark:border-[#E31B23]/40 dark:text-rose-200'
+                  : 'bg-[#E31B23]/10 border-[#E31B23]/20 text-[#B5121B] dark:bg-[#E31B23]/15 dark:border-[#E31B23]/40 dark:text-[#FFFFFF]'
               }`}
               role="timer"
               aria-live="off"
@@ -1529,7 +1529,7 @@ ${rawQuestions
               type="button"
               disabled={isSubmitting}
               onClick={() => setShowSubmitConfirm(true)}
-              className="px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#C8161D] disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-xs"
+              className="px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-xs"
             >
               <span>{isSubmitting ? 'جاري التسليم...' : 'إنهاء وتسليم الامتحان'}</span>
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowLeft className="w-4 h-4" />}
@@ -1542,7 +1542,7 @@ ${rawQuestions
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-5">
         {/* Anti-cheat warning (only rendered when triggered) */}
         {antiCheatWarning && (
-          <div className="p-3.5 sm:p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-500/50 text-rose-800 dark:text-rose-200 text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/35 dark:border-[#E31B23]/50 text-[#B5121B] dark:text-[#FFFFFF] text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <ShieldAlert className="w-5 h-5 text-[#E31B23] shrink-0" />
               <span>{antiCheatWarning}</span>
@@ -1580,7 +1580,7 @@ ${rawQuestions
             {/* Card Header */}
             <div className="px-5 sm:px-7 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="px-4 py-1.5 rounded-full bg-[#18181B] dark:bg-[#E31B23] text-white text-xs sm:text-sm font-extrabold tabular-nums">
+                <span className="px-4 py-1.5 rounded-full bg-[#151515] dark:bg-[#E31B23] text-white text-xs sm:text-sm font-extrabold tabular-nums">
                   السؤال {safeIndex + 1} من {totalQuestions}
                 </span>
                 <span className="px-3 py-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 text-xs font-bold">
@@ -1809,7 +1809,7 @@ ${rawQuestions
                 <button
                   type="button"
                   onClick={handleSaveCurrentAnswer}
-                  className="px-4 sm:px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#C8161D] text-white font-extrabold text-xs sm:text-sm cursor-pointer transition-colors shadow-xs"
+                  className="px-4 sm:px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-extrabold text-xs sm:text-sm cursor-pointer transition-colors shadow-xs"
                 >
                   حفظ الإجابة
                 </button>
@@ -1838,7 +1838,7 @@ ${rawQuestions
             {/* Status Legend */}
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] font-bold text-neutral-600 dark:text-neutral-300">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#2E9E5B]" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
                 <span>تمت الإجابة</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -1872,7 +1872,7 @@ ${rawQuestions
                     'bg-amber-100/90 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-400 dark:border-amber-500/60';
                 } else if (isAnswered) {
                   cellClasses =
-                    'bg-[#2E9E5B] dark:bg-emerald-600 text-white border border-[#2E9E5B] dark:border-emerald-600';
+                    'bg-[#16A34A] dark:bg-emerald-600 text-white border border-[#16A34A] dark:border-emerald-600';
                 }
 
                 return (
@@ -1892,7 +1892,7 @@ ${rawQuestions
                       <Flag className="w-3 h-3 text-amber-500 fill-amber-500 absolute -top-1.5 -left-1 drop-shadow-2xs" />
                     )}
                     {isFlagged && isAnswered && !isCurrent && (
-                      <span className="w-2 h-2 rounded-full bg-[#2E9E5B] absolute -bottom-0.5 -right-0.5 border border-white dark:border-[#16161A]" />
+                      <span className="w-2 h-2 rounded-full bg-[#16A34A] absolute -bottom-0.5 -right-0.5 border border-white dark:border-[#16161A]" />
                     )}
                   </button>
                 );
@@ -1907,7 +1907,7 @@ ${rawQuestions
               <div className="flex items-center gap-3">
                 <div className="flex-1 h-2.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-[#18181B] dark:bg-[#E31B23] transition-all duration-200"
+                    className="h-full rounded-full bg-[#E31B23] transition-all duration-200"
                     style={{ width: `${progressPercent}%` }}
                   />
                 </div>
@@ -1970,7 +1970,7 @@ ${rawQuestions
             </div>
 
             {unansweredCount > 0 && (
-              <p className="text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl px-3.5 py-2.5">
+              <p className="text-xs font-bold text-[#E31B23] dark:text-[#FFFFFF] bg-[#E31B23]/10 dark:bg-[#E31B23]/10 border border-[#E31B23]/20 dark:border-[#E31B23]/30 rounded-xl px-3.5 py-2.5">
                 تنبيه: لا يزال لديك {formatQuestionCountArabic(unansweredCount)} بدون إجابة.
               </p>
             )}
@@ -1987,7 +1987,7 @@ ${rawQuestions
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => handleSubmit()}
-                className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#C8161D] disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>تأكيد التسليم النهائي</span>

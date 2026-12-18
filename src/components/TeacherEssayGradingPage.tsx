@@ -259,7 +259,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
           className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl shadow-xl border text-xs sm:text-sm font-black flex items-center gap-2.5 ${
             toastMsg.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/30'
-              : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/30'
+              : 'bg-[#E31B23] text-white border-[#E31B23] shadow-[#E31B23]/30'
           }`}
         >
           {toastMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
@@ -285,7 +285,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
       </div>
 
       {/* Header Banner */}
-      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
           <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 shadow-lg">
             <ClipboardCheck className="w-8 h-8" />
@@ -333,7 +333,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950 px-2.5 py-0.5 rounded-full">
+                <span className="text-xs font-black text-[#E31B23] dark:text-[#E31B23] bg-[#E31B23]/10 dark:bg-[#E31B23]/15 px-2.5 py-0.5 rounded-full">
                   {getCourseTitle(activeSubmission)}
                 </span>
                 <span className="text-xs text-slate-600 dark:text-slate-300 font-bold bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full">
@@ -427,7 +427,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                     {/* Question Header & Marks Input */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/70 dark:border-slate-700/60">
                       <div className="space-y-1">
-                        <span className="text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950 px-3 py-1 rounded-full">
+                        <span className="text-xs font-black text-[#E31B23] dark:text-[#FFFFFF] bg-[#E31B23]/10 dark:bg-[#E31B23]/15 px-3 py-1 rounded-full">
                           السؤال المقالي رقم {idx + 1}
                         </span>
                         {questionDef?.questionText ? (
@@ -449,7 +449,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-indigo-200 shadow-xs">
+                      <div className="flex items-center gap-2 shrink-0 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-[#E31B23]/20 shadow-xs">
                         <label className="text-xs font-black text-slate-700 dark:text-slate-300">
                           الدرجة المستحقة:
                         </label>
@@ -469,7 +469,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                               },
                             }))
                           }
-                          className="w-20 p-2 rounded-xl bg-slate-50 dark:bg-slate-850 border border-indigo-400 font-mono text-center font-black text-sm text-slate-900 dark:text-white"
+                          className="w-20 p-2 rounded-xl bg-slate-50 dark:bg-slate-850 border border-[#E31B23]/35 font-mono text-center font-black text-sm text-slate-900 dark:text-white"
                         />
                         <span className="text-xs text-slate-500 font-bold">من {maxQuestionMarks}</span>
                       </div>
@@ -477,14 +477,14 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
 
                     {/* Student Answer Presentation */}
                     <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 space-y-3">
-                      <h4 className="text-xs font-black text-indigo-600 dark:text-indigo-400">إجابة الطالب النصية أو المرفقة:</h4>
+                      <h4 className="text-xs font-black text-[#E31B23] dark:text-[#E31B23]">إجابة الطالب النصية أو المرفقة:</h4>
                       <p className="text-sm font-medium text-slate-900 dark:text-white whitespace-pre-wrap leading-relaxed">
                         {studentAnswer || 'لم يكتب الطالب إجابة نصية لهذا السؤال.'}
                       </p>
 
                       {studentPhoto && (
                         <div className="pt-2 space-y-1.5 border-t border-slate-100 dark:border-slate-800">
-                          <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 block">
+                          <span className="text-xs font-black text-[#E31B23] dark:text-[#E31B23] block">
                             📸 صورة ورقة إجابة الطالب بخط اليد:
                           </span>
                           <img
@@ -498,7 +498,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
 
                       {studentAudio && (
                         <div className="pt-2 space-y-1.5 border-t border-slate-100 dark:border-slate-800">
-                          <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 block">
+                          <span className="text-xs font-black text-[#E31B23] dark:text-[#E31B23] block">
                             🎙️ التسجيل الصوتي لإجابة الطالب:
                           </span>
                           <audio controls src={studentAudio} className="w-full max-w-md h-9" />
@@ -508,10 +508,10 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
 
                     {/* Teacher Model Answer Section */}
                     {(modelAnswerText || draft.modelAnswerImage) && (
-                      <div className="bg-indigo-50/60 dark:bg-indigo-950/30 rounded-2xl p-4 sm:p-5 border border-indigo-200 dark:border-indigo-900/50 space-y-2">
-                        <h4 className="text-xs font-black text-indigo-700 dark:text-indigo-300">نموذج الإجابة الخاص بالمعلمة:</h4>
+                      <div className="bg-[#E31B23]/10 dark:bg-[#E31B23]/15 rounded-2xl p-4 sm:p-5 border border-[#E31B23]/20 dark:border-[#E31B23]/50 space-y-2">
+                        <h4 className="text-xs font-black text-[#E31B23] dark:text-[#FFFFFF]">نموذج الإجابة الخاص بالمعلمة:</h4>
                         {modelAnswerText && (
-                          <p className="text-xs sm:text-sm font-medium text-indigo-950 dark:text-indigo-100 whitespace-pre-wrap leading-relaxed">
+                          <p className="text-xs sm:text-sm font-medium text-[#151515] dark:text-[#FFFFFF] whitespace-pre-wrap leading-relaxed">
                             {modelAnswerText}
                           </p>
                         )}
@@ -519,7 +519,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                           <img
                             src={draft.modelAnswerImage}
                             alt="نموذج الإجابة المرفق"
-                            className="max-h-56 rounded-xl object-contain border border-indigo-200 bg-white"
+                            className="max-h-56 rounded-xl object-contain border border-[#E31B23]/20 bg-white"
                             referrerPolicy="no-referrer"
                           />
                         )}
@@ -559,7 +559,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                             type="file"
                             accept="image/*"
                             onChange={(e) => handleGradeImageUpload(questionId, e)}
-                            className="text-xs text-slate-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-indigo-50 file:text-indigo-700"
+                            className="text-xs text-slate-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-[#E31B23]/10 file:text-[#E31B23]"
                           />
                           {draft.modelAnswerImage && (
                             <span className="text-xs font-black text-emerald-600 flex items-center gap-1">
@@ -675,7 +675,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 flex items-center justify-center font-black text-sm shrink-0">
+                          <div className="w-11 h-11 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] flex items-center justify-center font-black text-sm shrink-0">
                             {getStudentName(sub).charAt(0)}
                           </div>
                           <div>
@@ -725,7 +725,7 @@ export const TeacherEssayGradingPage: React.FC<TeacherEssayGradingPageProps> = (
                       onClick={() => handleOpenReview(sub)}
                       className={`w-full py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs ${
                         isUnderReview
-                          ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/20'
+                          ? 'bg-[#E31B23] hover:bg-[#B5121B] text-white shadow-[#E31B23]/20'
                           : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
                       }`}
                     >

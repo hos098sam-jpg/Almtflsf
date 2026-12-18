@@ -287,6 +287,7 @@ export async function handleLiveRoomWsUpgrade(
           JSON.stringify({
             type: 'room:init',
             sessionId,
+            status: session?.status || 'scheduled',
             syncState: initialSync,
             strokes: initialStrokes,
             approvedSpeakerIds: Array.isArray(session?.approvedSpeakerIds) ? session.approvedSpeakerIds : [],
@@ -330,6 +331,8 @@ export async function handleLiveRoomWsUpgrade(
               'whiteboard:undo',
               'laser:move',
               'hand:decision',
+              'session:status',
+              'session:ended',
             ].includes(msg.type)
           ) {
             if (!client.isStaff) return; // Enforce server role authorization
@@ -695,7 +698,27 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         updatedAt: new Date().toISOString(),
       };
       await saveAllLiveSessions(deps, sessions);
-      broadcastRoomEvent(id, { type: 'session:status', status });
+      broadcastRoomEvent(id, {
+        type: 'session:status',
+        status,
+        ...(status === 'ended' ? { forceLeave: true, sessionId: id } : {}),
+      });
+      if (status === 'ended') {
+        const roomSet = roomClients.get(id);
+        if (roomSet && roomSet.size > 0) {
+          setTimeout(() => {
+            const currentSet = roomClients.get(id);
+            if (!currentSet) return;
+            for (const c of Array.from(currentSet)) {
+              if (!c.isStaff && c.ws.readyState === 1) {
+                try {
+                  c.ws.close(1000, 'session_ended');
+                } catch {}
+              }
+            }
+          }, 400);
+        }
+      }
       if (status === 'live' && session.status !== 'live') {
         try {
           const [diskUsers, cloudUsers, storedNotifications] = await Promise.all([
@@ -971,7 +994,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       if (!uid) return res.status(401).json({ success: false, error: 'مطلوب تسجيل الدخول.' });
 
       const action = req.body?.action === 'cancel' ? 'cancel' : 'raise';
-      const requestType = req.body?.requestType === 'av' ? 'av' : 'audio';
+      const requestType = 'audio';
 
       const sessions = await loadAllLiveSessions(deps);
       const idx = sessions.findIndex((s) => s.id === id);
@@ -980,7 +1003,12 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       const prevReqs = Array.isArray(sessions[idx].raiseHandRequests) ? [...sessions[idx].raiseHandRequests] : [];
       const filtered = prevReqs.filter((r: any) => String(r.studentId) !== uid);
 
-      if (action === 'raise') {
+      let nextApproved = Array.isArray(sessions[idx].approvedSpeakerIds)
+        ? sessions[idx].approvedSpeakerIds.map(String)
+        : [];
+      if (action === 'cancel') {
+        nextApproved = nextApproved.filter((sid: string) => sid !== uid);
+      } else {
         filtered.unshift({
           studentId: uid,
           studentName: String(u.name || 'طالب'),
@@ -991,7 +1019,12 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
         });
       }
 
-      sessions[idx] = { ...sessions[idx], raiseHandRequests: filtered, updatedAt: new Date().toISOString() };
+      sessions[idx] = {
+        ...sessions[idx],
+        raiseHandRequests: filtered,
+        approvedSpeakerIds: nextApproved,
+        updatedAt: new Date().toISOString(),
+      };
       await saveAllLiveSessions(deps, sessions);
 
       broadcastRoomEvent(
@@ -1002,6 +1035,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
           studentName: String(u.name || 'طالب'),
           studentPhone: String(u.phone_number || ''),
           requestType,
+          approvedSpeakerIds: nextApproved,
         },
         { teacherOnly: true }
       );

@@ -207,8 +207,8 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
   return (
     <div className="space-y-6 animate-fadeIn pb-12" dir="rtl">
       {/* Forum Header Banner */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 text-white shadow-xl relative overflow-hidden border border-indigo-900/50">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-[#151515] to-slate-900 text-white shadow-xl relative overflow-hidden border border-[#B5121B]/50">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-[#E31B23]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
@@ -225,7 +225,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                   setIsNewPostModalOpen(true);
                 }
               }}
-              className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
+              className="px-5 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-[#E31B23]/30 transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>طرح سؤال أو موضوع جديد</span>
@@ -243,7 +243,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="بحث في المنتدى والأسئلة..."
-            className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-900 dark:text-white"
+            className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 text-slate-900 dark:text-white"
           />
           <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
         </div>
@@ -263,7 +263,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                 if (!currentUser) onOpenAuth('login');
                 else setIsNewPostModalOpen(true);
               }}
-              className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs inline-flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-[#E31B23] text-white font-black text-xs inline-flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>إضافة موضوع جديد</span>
@@ -293,7 +293,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                         className={`w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-black shrink-0 ${
                           post.authorRole === 'admin'
                             ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-300 dark:ring-amber-600'
-                            : 'bg-indigo-600 text-white'
+                            : 'bg-[#E31B23] text-white'
                         }`}
                       >
                         {post.authorRole === 'admin' ? (
@@ -324,7 +324,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                         <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           <span>{post.createdAt}</span>
                           <span>•</span>
-                          <span className="text-indigo-600 dark:text-indigo-400 font-bold">
+                          <span className="text-[#E31B23] dark:text-[#E31B23] font-bold">
                             قسم: {post.subjectName || 'عام'}
                           </span>
                         </div>
@@ -347,7 +347,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                         </button>
                         <button
                           onClick={() => handleDeletePost(post.id)}
-                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          className="p-1.5 rounded-lg text-[#E31B23] hover:bg-[#E31B23]/15 dark:hover:bg-[#E31B23]/25"
                           title="حذف الموضوع"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -371,11 +371,11 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                         onClick={() => handleLikePost(post.id)}
                         className={`px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition-colors ${
                           hasLiked
-                            ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50'
+                            ? 'bg-[#E31B23]/10 text-[#E31B23] dark:bg-[#E31B23]/15'
                             : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
                       >
-                        <Heart className={`w-4 h-4 ${hasLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                        <Heart className={`w-4 h-4 ${hasLiked ? 'fill-[#E31B23] text-[#E31B23]' : ''}`} />
                         <span>{post.likesCount} إعجاب</span>
                       </button>
 
@@ -383,7 +383,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                         onClick={() => toggleExpand(post.id)}
                         className="px-3 py-1.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold flex items-center gap-1.5"
                       >
-                        <MessageSquare className="w-4 h-4 text-indigo-500" />
+                        <MessageSquare className="w-4 h-4 text-[#E31B23]" />
                         <span>{post.replies.length} ردود ومناقشات</span>
                         {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
@@ -448,11 +448,11 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                             ? 'اكتب رد الإدارة والتوجيه المعتمد...'
                             : 'اكتب تعليقك أو استفسارك هنا...'
                         }
-                        className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-900 dark:text-white"
+                        className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 text-slate-900 dark:text-white"
                       />
                       <button
                         onClick={() => handleAddReply(post.id)}
-                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-1.5 transition-colors shadow-xs"
+                        className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-1.5 transition-colors shadow-xs"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>إرسال</span>
@@ -472,7 +472,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-lg w-full p-6 text-right space-y-4 animate-fadeIn">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black">
+                <div className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black">
                   <Plus className="w-4 h-4" />
                 </div>
                 <div>
@@ -499,7 +499,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                   value={newPostTitle}
                   onChange={(e) => setNewPostTitle(e.target.value)}
                   placeholder="مثال: استفسار حول حل مسألة في مادة..."
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-900 dark:text-white"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -556,7 +556,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                   value={newPostContent}
                   onChange={(e) => setNewPostContent(e.target.value)}
                   placeholder="اكتب سؤالك أو مشاركتك بوضوح..."
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-900 dark:text-white"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -582,7 +582,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ currentUser, onOpenAuth })
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 shadow-xs"
+                  className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 shadow-xs"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>نشر الموضوع الآن</span>

@@ -245,7 +245,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         <div className="flex items-center justify-between gap-4">
           <button
             onClick={onNavigateHome}
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer bg-white dark:bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs"
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-[#B5121B] dark:hover:text-[#E31B23] transition-colors cursor-pointer bg-white dark:bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs"
           >
             <ArrowRight className="w-4 h-4" />
             <span>العودة للرئيسية</span>
@@ -253,7 +253,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         </div>
 
         {/* Hero Header Card */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white border border-slate-800 shadow-xl relative overflow-hidden">
+        <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-slate-900 via-[#151515] to-slate-900 text-white border border-slate-800 shadow-xl relative overflow-hidden">
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="space-y-2">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-black border border-amber-400/30">
@@ -311,7 +311,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-500 dark:text-slate-400">إجمالي الإشعارات</span>
-              <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <Bell className="w-4 h-4 text-[#E31B23] dark:text-[#E31B23]" />
             </div>
             <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
               {visibleNotifications.length}
@@ -331,9 +331,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-500 dark:text-slate-400">عاجل وهام</span>
-              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              <AlertTriangle className="w-4 h-4 text-[#E31B23]" />
             </div>
-            <p className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1">
+            <p className="text-2xl font-black text-[#E31B23] dark:text-[#E31B23] mt-1">
               {urgentCount}
             </p>
           </div>
@@ -385,7 +385,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="ابحث في عناوين الإشعارات، النصوص، أو أسماء المرسلين..."
-                className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 outline-hidden transition-all"
+                className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:ring-2 focus:ring-[#E31B23] outline-hidden transition-all"
               />
               {searchQuery && (
                 <button
@@ -403,7 +403,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               {unreadCount > 0 && (
                 <button
                   onClick={handleMarkAllAsRead}
-                  className="px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-indigo-200 dark:border-indigo-800"
+                  className="px-3 py-2 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 hover:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-[#E31B23]/20 dark:border-[#E31B23]/35"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
                   <span>تحديد الكل كمقروء</span>
@@ -413,7 +413,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               {visibleNotifications.length > 0 && (
                 <button
                   onClick={handleClearAll}
-                  className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-rose-200 dark:border-rose-800"
+                  className="px-3 py-2 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 hover:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-[#E31B23]/20 dark:border-[#E31B23]/35"
                   title="مسح كافة الإشعارات"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -429,7 +429,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               onClick={() => setSelectedFilter('all')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
                 selectedFilter === 'all'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
@@ -449,7 +449,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               onClick={() => setSelectedFilter('urgent')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
                 selectedFilter === 'urgent'
-                  ? 'bg-rose-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
@@ -459,7 +459,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               onClick={() => setSelectedFilter('students')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
                 selectedFilter === 'students'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
@@ -469,7 +469,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               onClick={() => setSelectedFilter('parents')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
                 selectedFilter === 'parents'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
@@ -479,7 +479,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               onClick={() => setSelectedFilter('general')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
                 selectedFilter === 'general'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#E31B23] text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
@@ -507,7 +507,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                     setSelectedFilter('all');
                     setSearchQuery('');
                   }}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#E31B23] text-white text-xs font-bold cursor-pointer"
                 >
                   عرض جميع الإشعارات
                 </button>
@@ -535,13 +535,13 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                       )}
 
                       {item.priority === 'urgent' && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 text-[10px] font-black border border-rose-200 dark:border-rose-800">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] text-[10px] font-black border border-[#E31B23]/20 dark:border-[#E31B23]/35">
                           <AlertTriangle className="w-3 h-3" />
                           عاجل وهام
                         </span>
                       )}
 
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] text-[10px] font-bold">
                         {item.target === 'students' ? (
                           <>
                             <GraduationCap className="w-3 h-3" />
@@ -579,7 +579,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                       className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 ${
                         isReadByMe(item)
                           ? 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          : 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
+                          : 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] hover:bg-[#E31B23]/15'
                       }`}
                       title={isReadByMe(item) ? 'تحديد كغير مقروء' : 'تحديد كمقروء'}
                     >
@@ -608,7 +608,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(item.id)}
-                      className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15 dark:hover:bg-[#E31B23]/25 transition-colors cursor-pointer"
                       title="حذف هذا الإشعار"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -623,7 +623,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
                 {/* Card Footer: Sender & Date */}
                 <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 pt-3 mt-1">
-                  <div className="flex items-center gap-1.5 font-bold text-indigo-600 dark:text-indigo-400">
+                  <div className="flex items-center gap-1.5 font-bold text-[#E31B23] dark:text-[#E31B23]">
                     <ShieldCheck className="w-4 h-4" />
                     <span>المصدر: {item.senderName}</span>
                   </div>

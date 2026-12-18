@@ -480,7 +480,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
   if (!isAuthorized) {
     return (
       <div className="w-full max-w-2xl mx-auto py-16 px-4 text-center space-y-4" dir="rtl">
-        <div className="w-16 h-16 rounded-3xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center mx-auto">
+        <div className="w-16 h-16 rounded-3xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] flex items-center justify-center mx-auto">
           <AlertCircle className="w-8 h-8" />
         </div>
         <h2 className="text-xl font-black text-neutral-900 dark:text-white">
@@ -537,7 +537,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
   return (
     <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6" dir="rtl">
       {/* Top Sticky/Header Navigation Bar */}
-      <div className="sticky top-16 z-30 bg-white/90 dark:bg-[#0E0E11]/90 backdrop-blur-md p-3 sm:p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="sticky top-16 z-30 bg-white/90 dark:bg-[#0D0D0F]/90 backdrop-blur-md p-3 sm:p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
@@ -561,7 +561,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
       </div>
 
       {/* Main Exam Title Banner */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-neutral-900 via-neutral-950 to-neutral-900 dark:from-[#131318] dark:via-[#0B0B0E] dark:to-[#131318] text-white border border-neutral-800 shadow-xl space-y-4">
+      <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-neutral-900 via-neutral-950 to-neutral-900 dark:from-[#16161A] dark:via-[#0D0D0F] dark:to-[#16161A] text-white border border-neutral-800 shadow-xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E31B23]/90 text-white text-xs font-black">
             <ClipboardList className="w-3.5 h-3.5" />
@@ -574,7 +574,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                 ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
                 : stats?.passed
                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
-                : 'bg-rose-500/20 text-rose-300 border-rose-400/30'
+                : 'bg-[#E31B23]/20 text-[#E4E4E7] border-[#E31B23]/30'
             }`}
           >
             {stats?.isUnderReview
@@ -636,7 +636,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
 
       {/* Solutions / Questions Loading Notification */}
       {isSolutionsLoading && (
-        <div className="flex items-center gap-2 p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/60 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+        <div className="flex items-center gap-2 p-3.5 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/30 dark:border-[#E31B23]/35 text-xs font-bold text-[#E31B23] dark:text-[#FFFFFF]">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>جاري تحميل نموذج الإجابة المعتمد وتفاصيل الأسئلة...</span>
         </div>
@@ -721,7 +721,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
             return (
               <div
                 key={q.id}
-                className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#141418] border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4 transition-all"
+                className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4 transition-all"
               >
                 {/* Question Header */}
                 <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -746,7 +746,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                         className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black ${
                           isMcqAnswerCorrect
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                            : 'bg-[#E31B23]/15 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/30'
                         }`}
                       >
                         {isMcqAnswerCorrect ? (
@@ -810,14 +810,14 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                         const isCorrect = correctOptIdx === optIdx;
                         const optImg = q.optionImages?.[optIdx];
 
-                        let borderClass = 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161C]';
+                        let borderClass = 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A]';
                         if (hasAuthoritativeCorrect) {
                           if (isCorrect) {
                             borderClass =
                               'border-emerald-500/80 bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-950 dark:text-emerald-100 ring-1 ring-emerald-500/30';
                           } else if (isChosen && !isCorrect) {
                             borderClass =
-                              'border-rose-500/80 bg-rose-500/10 dark:bg-rose-500/15 text-rose-950 dark:text-rose-100 ring-1 ring-rose-500/30';
+                              'border-[#E31B23]/30 bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#B5121B] dark:text-[#FFFFFF] ring-1 ring-[#E31B23]/30';
                           }
                         } else if (isChosen) {
                           borderClass =
@@ -835,7 +835,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                                   isCorrect
                                     ? 'bg-emerald-600 text-white'
                                     : isChosen
-                                    ? 'bg-rose-600 text-white'
+                                    ? 'bg-[#E31B23] text-white'
                                     : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
                                 }`}
                               >
@@ -860,7 +860,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                                   className={`px-2.5 py-1 rounded-lg ${
                                     isCorrect
                                       ? 'bg-emerald-600 text-white'
-                                      : 'bg-rose-600 text-white'
+                                      : 'bg-[#E31B23] text-white'
                                   }`}
                                 >
                                   اختيارك
@@ -888,7 +888,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                   /* Essay Question Section */
                   <div className="space-y-4 pt-2 text-xs">
                     {/* Student's Submission Answer Box */}
-                    <div className="p-4 sm:p-5 rounded-2xl bg-neutral-50 dark:bg-[#101014] border border-neutral-200 dark:border-neutral-800 space-y-3">
+                    <div className="p-4 sm:p-5 rounded-2xl bg-neutral-50 dark:bg-[#0D0D0F] border border-neutral-200 dark:border-neutral-800 space-y-3">
                       <span className="text-[11px] font-extrabold text-neutral-500 dark:text-neutral-400 block">
                         إجابتك المسجلة:
                       </span>
@@ -908,7 +908,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
 
                       {isSafeImageUrl(essayImage) && (
                         <div className="space-y-1.5 pt-2">
-                          <span className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 block">
+                          <span className="text-[11px] font-black text-[#E31B23] dark:text-[#E31B23] block">
                             📸 صورة ورقة إجابتك المرفقة:
                           </span>
                           <img
@@ -922,7 +922,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
 
                       {isSafeAudioUrl(essayAudio) && (
                         <div className="space-y-1.5 pt-2">
-                          <span className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 block">
+                          <span className="text-[11px] font-black text-[#E31B23] dark:text-[#E31B23] block">
                             🎙️ التسجيل الصوتي لإجابتك:
                           </span>
                           <audio controls src={essayAudio} className="w-full max-w-md h-10" />
@@ -958,12 +958,12 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
 
                     {/* Model Answer (if released) */}
                     {(q.modelAnswer || isSafeImageUrl(effectiveModelAnswer)) && (
-                      <div className="p-4 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/50 space-y-2">
-                        <span className="text-[11px] font-black text-indigo-700 dark:text-indigo-300 block">
+                      <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/50 space-y-2">
+                        <span className="text-[11px] font-black text-[#E31B23] dark:text-[#FFFFFF] block">
                           الإجابة النموذجية المعتمدة:
                         </span>
                         {q.modelAnswer && (
-                          <p className="text-indigo-950 dark:text-indigo-100 leading-relaxed whitespace-pre-line font-medium text-xs">
+                          <p className="text-[#151515] dark:text-[#FFFFFF] leading-relaxed whitespace-pre-line font-medium text-xs">
                             {q.modelAnswer}
                           </p>
                         )}
@@ -971,7 +971,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
                           <img
                             src={effectiveModelAnswer}
                             alt="الإجابة النموذجية"
-                            className="max-h-72 rounded-xl border border-indigo-200 dark:border-indigo-800 object-contain bg-white"
+                            className="max-h-72 rounded-xl border border-[#E31B23]/20 dark:border-[#E31B23]/35 object-contain bg-white"
                             referrerPolicy="no-referrer"
                           />
                         )}
@@ -1000,7 +1000,7 @@ export const ExamAttemptReviewPage: React.FC<ExamAttemptReviewPageProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#c9171e] text-white text-xs sm:text-sm font-black transition-all cursor-pointer shadow-lg shadow-[#E31B23]/25"
+          className="inline-flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs sm:text-sm font-black transition-all cursor-pointer shadow-lg shadow-[#E31B23]/25"
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة إلى سجل النتائج</span>

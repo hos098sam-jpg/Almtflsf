@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import {
   Radio,
   Calendar,
@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import type { Course, LiveClassSession, LiveSessionMaterial, User } from '../types';
 import { getClientAuthHeaders } from '../utils/authToken';
-import { LiveStudioRoom } from './LiveStudioRoom';
+import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
+const LiveStudioRoom = lazy(() => import('./LiveStudioRoom').then((m) => ({ default: m.LiveStudioRoom })));
 
 interface LiveSessionsHubProps {
   mode: 'teacher' | 'student';
@@ -319,10 +320,47 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        if (isSupabaseConfigured()) {
+          const sb = getSupabaseClient();
+          if (sb) {
+            try {
+              const ch = sb.channel(`live_room_${session.id}`, {
+                config: { broadcast: { self: false } },
+              });
+              await Promise.race([
+                new Promise<void>((resolve) => {
+                  ch.subscribe(async (status: string) => {
+                    if (status === 'SUBSCRIBED') {
+                      try {
+                        await ch.send({
+                          type: 'broadcast',
+                          event: 'live_event',
+                          payload: {
+                            type: 'session:status',
+                            status: 'ended',
+                            forceLeave: true,
+                            sessionId: session.id,
+                          },
+                        });
+                      } catch {}
+                      resolve();
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                      resolve();
+                    }
+                  });
+                }),
+                new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+              ]);
+              try {
+                sb.removeChannel(ch);
+              } catch {}
+            } catch {}
+          }
+        }
         setSessions((prev) =>
-          prev.map((s) => (s.id === session.id ? { ...s, status: 'ended' } : s))
+          prev.map((s) => (s.id === session.id ? { ...s, status: 'ended', approvedSpeakerIds: [] } : s))
         );
-        showToast('تم إنهاء الحصة المباشرة.', 'success');
+        showToast('تم إنهاء البث وإخراج جميع الطلاب من الغرفة تلقائياً.', 'success');
       } else {
         if (res.status === 401) setAuthError(data?.error || 'انتهت صلاحية الجلسة.');
         showToast(data?.error || 'تعذر إنهاء الحصة.', 'error');
@@ -404,18 +442,20 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
 
   if (activeStudioSession && currentUser) {
     return (
-      <LiveStudioRoom
-        session={activeStudioSession}
-        currentUser={currentUser}
-        onBack={() => {
-          setActiveStudioSession(null);
-          loadSessions();
-        }}
-        onUpdateSession={(updated) => {
-          setActiveStudioSession(updated);
-          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-        }}
-      />
+      <Suspense fallback={<div className="min-h-[420px] w-full flex items-center justify-center bg-slate-950 text-white text-sm font-bold">جاري تحميل استوديو البث...</div>}>
+        <LiveStudioRoom
+          session={activeStudioSession}
+          currentUser={currentUser}
+          onBack={() => {
+            setActiveStudioSession(null);
+            loadSessions();
+          }}
+          onUpdateSession={(updated) => {
+            setActiveStudioSession(updated);
+            setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -434,14 +474,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] flex items-center justify-center shrink-0">
               <Radio className="w-5 h-5" />
             </span>
             <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
               {isStaff ? 'استوديو الحصص المباشرة التفاعلية (Live Studio)' : 'الحصص المباشرة المجدولة'}
             </h2>
             {visibleSessions.some((s) => s.status === 'live') && (
-              <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black animate-pulse">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#E31B23] text-white text-[10px] font-black animate-pulse">
                 بث مباشر جارٍ الآن 🔴
               </span>
             )}
@@ -495,7 +535,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
             <button
               type="button"
               onClick={() => setIsCreating((v) => !v)}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 shadow-md shadow-rose-600/20 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 shadow-md shadow-[#E31B23]/20 cursor-pointer"
             >
               {isCreating ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
               <span>{isCreating ? 'إغلاق النموذج' : 'جدولة حصة جديدة'}</span>
@@ -529,7 +569,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
           className={`p-3.5 rounded-2xl text-xs font-black flex items-center justify-between gap-2 border ${
             notice.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-[#E31B23]/10 border-[#E31B23]/20 text-[#B5121B] dark:text-[#FFFFFF]'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -553,7 +593,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
           className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-4 text-xs font-bold"
         >
           <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-rose-600" />
+            <Calendar className="w-4 h-4 text-[#E31B23]" />
             <span>إنشاء موعد حصة بث مباشر جديدة</span>
           </h3>
 
@@ -637,7 +677,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
             <button
               type="submit"
               disabled={submitting || !selectedCourseId}
-              className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black cursor-pointer"
+              className="px-5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] disabled:opacity-50 text-white font-black cursor-pointer"
             >
               {submitting ? 'جاري الحفظ...' : 'حفظ وجدولة الحصة'}
             </button>
@@ -689,7 +729,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                 key={sess.id}
                 className={`p-4 sm:p-5 rounded-2xl border transition-all space-y-4 ${
                   isLive
-                    ? 'border-rose-500 bg-rose-50/40 dark:bg-rose-950/20 shadow-md'
+                    ? 'border-[#E31B23] bg-[#E31B23]/10 dark:bg-[#E31B23]/20 shadow-md'
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50'
                 }`}
               >
@@ -699,10 +739,10 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
                           isLive
-                            ? 'bg-rose-600 text-white animate-pulse'
+                            ? 'bg-[#E31B23] text-white animate-pulse'
                             : isEnded
                             ? 'bg-slate-200 text-slate-700'
-                            : 'bg-indigo-100 text-indigo-800'
+                            : 'bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF]'
                         }`}
                       >
                         {isLive ? '🔴 بث مباشر الآن' : isEnded ? 'انتهت الحصة' : '📅 مجدولة قريباً'}
@@ -710,7 +750,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
 
                       {sess.courseTitle && (
                         <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 flex items-center gap-1">
-                          <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
+                          <BookOpen className="w-3.5 h-3.5 text-[#E31B23]" />
                           <span>{sess.courseTitle}</span>
                         </span>
                       )}
@@ -725,7 +765,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
 
                     <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-500 pt-1">
                       <span className="flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-rose-500" />
+                        <Calendar className="w-3.5 h-3.5 text-[#E31B23]" />
                         <span>{schedText}</span>
                       </span>
                       <span className="flex items-center gap-1">
@@ -734,7 +774,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                       </span>
                       {isStaff && (
                         <>
-                          <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
+                          <span className="flex items-center gap-1 text-[#E31B23] dark:text-[#E31B23]">
                             <Users className="w-3.5 h-3.5" />
                             <span>{(sess.bookings || []).length} حجز</span>
                           </span>
@@ -765,14 +805,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                             <button
                               type="button"
                               onClick={() => handleStartBroadcast(sess, false)}
-                              className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-black cursor-pointer"
+                              className="px-3 py-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/20 text-xs font-black cursor-pointer"
                             >
                               تجهيز داخل الاستوديو
                             </button>
                             <button
                               type="button"
                               onClick={() => handleStartBroadcast(sess, true)}
-                              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 shadow-md shadow-rose-600/20 cursor-pointer"
+                              className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 shadow-md shadow-[#E31B23]/20 cursor-pointer"
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                               <span>{isLive ? 'دخول البث النشط' : 'بدء البث المباشر للطلاب'}</span>
@@ -795,7 +835,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDeleteSession(sess.id)}
-                              className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-black cursor-pointer"
+                              className="px-3 py-2 rounded-xl bg-[#E31B23] text-white text-xs font-black cursor-pointer"
                             >
                               تأكيد الحذف
                             </button>
@@ -811,7 +851,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(sess.id)}
-                            className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                            className="p-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] cursor-pointer"
                             title="حذف الحصة"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -831,7 +871,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                               }
                               setActiveStudioSession(sess);
                             }}
-                            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-2 shadow-lg shadow-rose-600/30 cursor-pointer"
+                            className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-2 shadow-lg shadow-[#E31B23]/30 cursor-pointer"
                           >
                             <Radio className="w-4 h-4 animate-pulse" />
                             <span>دخول البث المباشر الآن</span>
@@ -847,7 +887,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                               type="button"
                               disabled={bookingId === sess.id}
                               onClick={() => handleBookSeat(sess.id)}
-                              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer"
+                              className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer"
                             >
                               <Calendar className="w-4 h-4" />
                               <span>{bookingId === sess.id ? 'جاري الحجز...' : 'احجزي مقعدك في الحصة'}</span>
@@ -866,7 +906,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                       <span className="text-xs font-black text-slate-800 dark:text-slate-200">
                         تجهيز حقيبة الحصة (PDF، صور، فيديوهات MP4):
                       </span>
-                      <label className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs">
+                      <label className="px-3.5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs">
                         <Upload className="w-3.5 h-3.5" />
                         <span>
                           {uploadingForId === sess.id ? 'جاري الرفع...' : 'رفع ملف من الجهاز'}
@@ -919,13 +959,13 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                             className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+                              <FileText className="w-4 h-4 text-[#E31B23] shrink-0" />
                               <span className="font-bold truncate">{m.title}</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => handleRemoveMaterial(sess.id, m.id)}
-                              className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              className="p-1 text-[#E31B23] hover:bg-[#E31B23]/15 rounded-lg cursor-pointer"
                               title="حذف الملف"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

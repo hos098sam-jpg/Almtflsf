@@ -1191,8 +1191,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   if (!isAdmin) {
     return (
-      <div className="max-w-md mx-auto my-16 p-8 rounded-3xl bg-slate-900 border border-rose-500/30 text-white text-center space-y-4 shadow-2xl" dir="rtl">
-        <div className="w-16 h-16 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
+      <div className="max-w-md mx-auto my-16 p-8 rounded-3xl bg-slate-900 border border-[#E31B23]/30 text-white text-center space-y-4 shadow-2xl" dir="rtl">
+        <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/20 text-[#E31B23] flex items-center justify-center mx-auto border border-[#E31B23]/30">
           <Lock className="w-8 h-8" />
         </div>
         <h2 className="text-xl font-black">منطقة محمية — خاصة بالإدارة العامة فقط</h2>
@@ -1201,7 +1201,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </p>
         <button
           onClick={onOpenAuth}
-          className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors cursor-pointer"
+          className="w-full py-3 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors cursor-pointer"
         >
           تسجيل الدخول بحساب الإدارة
         </button>
@@ -1217,7 +1217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3.5 rounded-2xl shadow-xl border text-xs sm:text-sm font-black flex items-center gap-2.5 animate-bounce ${
             feedbackMsg.type === 'success'
               ? 'bg-emerald-600 text-white border-emerald-500 shadow-emerald-600/30'
-              : 'bg-rose-600 text-white border-rose-500 shadow-rose-600/30'
+              : 'bg-[#E31B23] text-white border-[#E31B23] shadow-[#E31B23]/30'
           }`}
         >
           {feedbackMsg.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
@@ -1316,11 +1316,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onClick={() => setActiveTab('manual_exam')}
             className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
               activeTab === 'manual_exam'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/25'
                 : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
             }`}
           >
-            <FileEdit className="w-4 h-4 text-indigo-500 shrink-0" />
+            <FileEdit className="w-4 h-4 text-[#E31B23] shrink-0" />
             <span>منشئ الامتحانات اليدوي 📝</span>
           </button>
 
@@ -1351,11 +1351,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onClick={() => setActiveTab('support_chat')}
             className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
               activeTab === 'support_chat'
-                ? 'bg-sky-600 text-white shadow-md shadow-sky-600/25'
+                ? 'bg-[#151515] text-white shadow-md shadow-black/25'
                 : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
             }`}
           >
-            <MessageSquare className="w-4 h-4 text-sky-500 shrink-0" />
+            <MessageSquare className="w-4 h-4 text-[#52525B] shrink-0" />
             <span>رسائل الدعم 💬</span>
           </button>
 
@@ -1376,9 +1376,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onNavigateHome}
-              className="px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700/50"
+              className="px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 bg-[#E31B23]/10 hover:bg-[#E31B23]/15 dark:bg-[#E31B23]/15 dark:hover:bg-[#E31B23]/25 text-[#E31B23] dark:text-[#FFFFFF] border border-[#E31B23]/35 dark:border-[#E31B23]/50"
             >
-              <Eye className="w-4 h-4 text-indigo-500 shrink-0" />
+              <Eye className="w-4 h-4 text-[#E31B23] shrink-0" />
               <span>عرض الرئيسية 🏠</span>
             </button>
           )}
@@ -1398,9 +1398,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenThemeCustomizer}
-              className="px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-700/50"
+              className="px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 bg-[#F3F4F6] hover:bg-[#E4E4E7] dark:bg-[#16161A]/40 dark:hover:bg-[#16161A]/50 text-[#151515] dark:text-[#FFFFFF] border border-[#E4E4E7] dark:border-[#27272A]/50"
             >
-              <Palette className="w-4 h-4 text-purple-500 shrink-0" />
+              <Palette className="w-4 h-4 text-[#52525B] shrink-0" />
               <span>مظهر المنصة 🎨</span>
             </button>
           )}
@@ -1430,12 +1430,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="space-y-6">
           {/* Quick Metrics Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-5 rounded-3xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-between">
+            <div className="p-5 rounded-3xl bg-[#E31B23]/10 border border-[#E31B23]/30 flex items-center justify-between">
               <div className="space-y-1">
-                <span className="text-xs font-bold text-indigo-800">إجمالي الطلاب المسجلين:</span>
-                <div className="text-2xl font-black text-indigo-950">{registeredStudents.length} طلاب</div>
+                <span className="text-xs font-bold text-[#151515]">إجمالي الطلاب المسجلين:</span>
+                <div className="text-2xl font-black text-[#151515]">{registeredStudents.length} طلاب</div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black">
+              <div className="w-12 h-12 rounded-2xl bg-[#E31B23] text-white flex items-center justify-center font-black">
                 <Users className="w-6 h-6" />
               </div>
             </div>
@@ -1450,12 +1450,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            <div className="p-5 rounded-3xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-between">
+            <div className="p-5 rounded-3xl bg-[#151515]/10 border border-[#27272A]/30 flex items-center justify-between">
               <div className="space-y-1">
-                <span className="text-xs font-bold text-sky-800">الحسابات المعتمدة (المقبولة):</span>
-                <div className="text-2xl font-black text-sky-950">{activeStudentsCount} طلاب</div>
+                <span className="text-xs font-bold text-[#151515]">الحسابات المعتمدة (المقبولة):</span>
+                <div className="text-2xl font-black text-[#151515]">{activeStudentsCount} طلاب</div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center font-black">
+              <div className="w-12 h-12 rounded-2xl bg-[#151515] text-white flex items-center justify-center font-black">
                 <UserCheck className="w-6 h-6" />
               </div>
             </div>
@@ -1479,7 +1479,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
                 placeholder="ابحث باسم الطالب، رقم الهاتف، المحافظة، أو المدرسة..."
-                className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23]"
               />
               <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
             </div>
@@ -1488,7 +1488,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 onClick={handleManualRefreshStudents}
                 disabled={isRefreshingStudents}
-                className="px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-black transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                className="px-3.5 py-2.5 rounded-2xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/20 text-xs font-black transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                 title="تحديث وسحب قائمة الطلاب فورياً من قاعدة بيانات Supabase"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingStudents ? 'animate-spin' : ''}`} />
@@ -1516,7 +1516,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   onClick={() => setStudentStatusFilter('active')}
                   className={`px-3 py-2 rounded-xl text-xs font-black transition-all ${
-                    studentStatusFilter === 'active' ? 'bg-sky-600 text-white shadow-xs' : 'text-slate-600'
+                    studentStatusFilter === 'active' ? 'bg-[#151515] text-white shadow-xs' : 'text-slate-600'
                   }`}
                 >
                   المقبولون ({activeStudentsCount})
@@ -1533,7 +1533,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   onClick={() => setStudentStatusFilter('rejected')}
                   className={`px-3 py-2 rounded-xl text-xs font-black transition-all ${
-                    studentStatusFilter === 'rejected' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600'
+                    studentStatusFilter === 'rejected' ? 'bg-[#E31B23] text-white shadow-xs' : 'text-slate-600'
                   }`}
                 >
                   المرفوضون ({rejectedStudentsCount})
@@ -1546,7 +1546,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="bg-white border border-slate-200 rounded-[28px] p-4 shadow-xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-black text-lg">
+                <div className="w-9 h-9 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black text-lg">
                   🎓
                 </div>
                 <div>
@@ -1578,7 +1578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onClick={() => setStudentGradeFilter('all')}
                 className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
                   studentGradeFilter === 'all'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20 ring-2 ring-indigo-300'
+                    ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20 ring-2 ring-[#E31B23]/25'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
@@ -1602,7 +1602,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setStudentGradeFilter(grade)}
                     className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
                       isSelected
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20 ring-2 ring-indigo-300'
+                        ? 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/20 ring-2 ring-[#E31B23]/25'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -1621,7 +1621,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {/* Aggregated Scores and Grade Statistics Banner (المنصة تجمع درجات وإحصائيات الحسابات) */}
-          <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 rounded-[32px] p-5 sm:p-6 text-white shadow-xl space-y-4 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-[#151515] via-slate-900 to-[#151515] rounded-[32px] p-5 sm:p-6 text-white shadow-xl space-y-4 relative overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -1631,7 +1631,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span className="text-amber-400 font-extrabold">{gradeAggregateStats.gradeName}</span>
                   </h3>
                 </div>
-                <p className="text-xs text-indigo-200 font-medium">
+                <p className="text-xs text-[#FFFFFF] font-medium">
                   حصر وتجميع شامل لكافة درجات الامتحانات والنسب المحصلة لحسابات طلاب هذه المرحلة
                 </p>
               </div>
@@ -1652,27 +1652,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* Stats Cards Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 relative z-10">
               <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10">
-                <span className="text-[11px] text-indigo-200 block mb-0.5">عدد طلاب المرحلة:</span>
+                <span className="text-[11px] text-[#FFFFFF] block mb-0.5">عدد طلاب المرحلة:</span>
                 <div className="text-xl font-black text-white">{gradeAggregateStats.totalStudents} طالب</div>
                 <span className="text-[10px] text-emerald-400 block mt-1">({gradeAggregateStats.activeStudents} مفعل)</span>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10">
-                <span className="text-[11px] text-indigo-200 block mb-0.5">الامتحانات المكتملة:</span>
-                <div className="text-xl font-black text-sky-400">{gradeAggregateStats.totalExamsTaken} امتحان</div>
-                <span className="text-[10px] text-indigo-300 block mt-1">تسليمات مصححة</span>
+                <span className="text-[11px] text-[#FFFFFF] block mb-0.5">الامتحانات المكتملة:</span>
+                <div className="text-xl font-black text-[#A1A1AA]">{gradeAggregateStats.totalExamsTaken} امتحان</div>
+                <span className="text-[10px] text-[#E4E4E7] block mt-1">تسليمات مصححة</span>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10">
-                <span className="text-[11px] text-indigo-200 block mb-0.5">مجموع الدرجات المحصلة:</span>
+                <span className="text-[11px] text-[#FFFFFF] block mb-0.5">مجموع الدرجات المحصلة:</span>
                 <div className="text-xl font-black text-amber-400 font-mono">
                   {gradeAggregateStats.totalScoreEarned}
                 </div>
-                <span className="text-[10px] text-indigo-300 block mt-1">من إجمالي {gradeAggregateStats.totalMaxScorePossible}</span>
+                <span className="text-[10px] text-[#E4E4E7] block mt-1">من إجمالي {gradeAggregateStats.totalMaxScorePossible}</span>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10">
-                <span className="text-[11px] text-indigo-200 block mb-0.5">متوسط نسبة المرحلة:</span>
+                <span className="text-[11px] text-[#FFFFFF] block mb-0.5">متوسط نسبة المرحلة:</span>
                 <div className="text-xl font-black text-emerald-400 font-mono">
                   %{gradeAggregateStats.gradeAveragePercentage}
                 </div>
@@ -1680,11 +1680,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10 col-span-2 sm:col-span-1">
-                <span className="text-[11px] text-indigo-200 block mb-0.5">نسبة النجاح والاجتياز:</span>
-                <div className="text-xl font-black text-indigo-200 font-mono">
+                <span className="text-[11px] text-[#FFFFFF] block mb-0.5">نسبة النجاح والاجتياز:</span>
+                <div className="text-xl font-black text-[#FFFFFF] font-mono">
                   %{gradeAggregateStats.overallPassRate}
                 </div>
-                <span className="text-[10px] text-sky-300 block mt-1">امتحانات مجتازة</span>
+                <span className="text-[10px] text-[#E4E4E7] block mt-1">امتحانات مجتازة</span>
               </div>
             </div>
 
@@ -1754,7 +1754,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setSelectedStudentForModal(st)}
-                                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
                                 title="عرض بيانات الطالب الكاملة وإدارته"
                               >
                                 <Eye className="w-4 h-4" />
@@ -1783,7 +1783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="bg-white border border-slate-200 rounded-[32px] w-full max-w-5xl mx-auto shadow-2xl p-6 sm:p-10 space-y-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-black">
+                    <div className="w-12 h-12 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-black">
                       <IdCard className="w-6 h-6" />
                     </div>
                     <div>
@@ -1825,7 +1825,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                     <button
                       onClick={() => handleRejectStudent(selectedStudentForModal.id, selectedStudentForModal.name)}
-                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs transition-all flex items-center gap-1.5 shadow-sm"
+                      className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all flex items-center gap-1.5 shadow-sm"
                     >
                       <XCircle className="w-4 h-4" />
                       <span>رفض الطلب ❌</span>
@@ -1856,7 +1856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
                     <span className="text-slate-400 font-bold block">الصف الدراسي:</span>
-                    <span className="text-indigo-700 font-black text-sm">{selectedStudentForModal.schoolYear}</span>
+                    <span className="text-[#E31B23] font-black text-sm">{selectedStudentForModal.schoolYear}</span>
                   </div>
 
                   {selectedStudentForModal.division && (
@@ -1933,7 +1933,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 sm:col-span-2 space-y-3">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                            <Smartphone className="w-4 h-4 text-indigo-600" />
+                            <Smartphone className="w-4 h-4 text-[#E31B23]" />
                             <span>أمان الحساب والجلسة النشطة:</span>
                           </span>
                           {isStudentCurrentlyOnline(secStudent) ? (
@@ -1985,13 +1985,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="flex flex-wrap items-center gap-2">
                             {hasActiveSession && (
                               isConfirmingReset ? (
-                                <div className="flex items-center gap-1.5 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-xl">
-                                  <span className="text-[11px] font-bold text-purple-900">تأكيد تصفير بيانات الجلسة؟</span>
+                                <div className="flex items-center gap-1.5 bg-[#F3F4F6] border border-[#E4E4E7] px-2.5 py-1 rounded-xl">
+                                  <span className="text-[11px] font-bold text-[#151515]">تأكيد تصفير بيانات الجلسة؟</span>
                                   <button
                                     type="button"
                                     disabled={isSecurityActionBusy}
                                     onClick={() => handleResetStudentDeviceBinding(secStudent.id, secStudent.name)}
-                                    className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+                                    className="px-2.5 py-1 rounded-lg bg-[#151515] hover:bg-[#0D0D0F] disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
                                   >
                                     {isSecurityActionBusy ? 'جاري التنفيذ...' : 'نعم، تصفير'}
                                   </button>
@@ -2009,7 +2009,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   type="button"
                                   disabled={isSecurityActionBusy}
                                   onClick={() => setPendingSecurityConfirm({ studentId: secStudent.id, action: 'reset_device' })}
-                                  className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                                  className="px-3 py-1.5 rounded-xl bg-[#151515] hover:bg-[#0D0D0F] disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
                                   title="تصفير بيانات الجلسة وإخراج الطالب"
                                 >
                                   <Smartphone className="w-3.5 h-3.5" />
@@ -2063,7 +2063,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="sm:col-span-2 pt-4 border-t border-slate-100 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                        <BookmarkCheck className="w-4 h-4 text-indigo-600" />
+                        <BookmarkCheck className="w-4 h-4 text-[#E31B23]" />
                         <span>الكورسات المشترك بها الطالب ({(selectedStudentForModal.enrolledCourseIds || []).length}):</span>
                       </h4>
                     </div>
@@ -2080,7 +2080,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           return (
                             <div
                               key={cId}
-                              className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center gap-2 text-xs font-bold text-indigo-950"
+                              className="px-3 py-1.5 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 flex items-center gap-2 text-xs font-bold text-[#151515] dark:text-[#FFFFFF]"
                             >
                               <span>{courseObj?.title || `كورس (${cId})`}</span>
                               <button
@@ -2149,7 +2149,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     setSavingEnrollmentCourseKey(null);
                                   }
                                 }}
-                                className="w-4 h-4 rounded-full bg-indigo-200 hover:bg-rose-500 hover:text-white flex items-center justify-center text-[10px] text-indigo-800 transition-all cursor-pointer disabled:opacity-40"
+                                className="w-4 h-4 rounded-full bg-[#E31B23]/15 hover:bg-[#B5121B] hover:text-white flex items-center justify-center text-[10px] text-[#151515] dark:text-[#FFFFFF] transition-all cursor-pointer disabled:opacity-40"
                               >
                                 {savingEnrollmentCourseKey === `revoke_${cId}` ? '…' : '✕'}
                               </button>
@@ -2163,7 +2163,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="pt-2 flex flex-col sm:flex-row items-center gap-2">
                       <select
                         id="admin-enroll-course-select"
-                        className="w-full sm:w-auto flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                        className="w-full sm:w-auto flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#E31B23]"
                         defaultValue=""
                       >
                         <option value="" disabled>
@@ -2253,7 +2253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSavingEnrollmentCourseKey(null);
                           }
                         }}
-                        className="w-full sm:w-auto px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
+                        className="w-full sm:w-auto px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>{savingEnrollmentCourseKey === 'grant_new' ? 'جاري الحفظ...' : 'منح وتثبيت الاشتراك'}</span>
@@ -2268,10 +2268,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                         <div className="flex items-center justify-between">
                           <h4 className="text-xs font-black text-slate-900 flex items-center gap-2">
-                            <BarChart3 className="w-4 h-4 text-indigo-600" />
+                            <BarChart3 className="w-4 h-4 text-[#E31B23]" />
                             <span>سجل درجات وإحصائيات الطالب الأكاديمية:</span>
                           </h4>
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF]">
                             {modalStudentStats.gradeBadge}
                           </span>
                         </div>
@@ -2284,7 +2284,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center">
                             <span className="text-[10px] text-slate-500 block">مجموع الدرجات</span>
-                            <span className="text-sm font-black text-indigo-600 font-mono">
+                            <span className="text-sm font-black text-[#E31B23] font-mono">
                               {modalStudentStats.totalScore} / {modalStudentStats.totalMaxScore || 100}
                             </span>
                           </div>
@@ -2299,7 +2299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span className="text-xs font-black text-slate-800">
                               <span className="text-emerald-600">{modalStudentStats.passedExamsCount} ✓</span>
                               <span className="text-slate-300 mx-1">|</span>
-                              <span className="text-rose-600">{modalStudentStats.failedExamsCount} ✕</span>
+                              <span className="text-[#E31B23]">{modalStudentStats.failedExamsCount} ✕</span>
                             </span>
                           </div>
                         </div>
@@ -2326,14 +2326,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <span className="text-[10px] text-slate-400 block truncate">{ex.courseTitle}</span>
                                     </div>
                                     <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                                      <span className="font-mono font-black text-indigo-700 text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                                      <span className="font-mono font-black text-[#E31B23] text-xs bg-[#E31B23]/10 px-2 py-0.5 rounded-md border border-[#E31B23]/20">
                                         الدرجة: {ex.score} / {ex.maxScore}
                                       </span>
                                       <span
                                         className={`text-[10px] font-mono px-2 py-0.5 rounded-md font-bold ${
                                           ex.passed
                                             ? 'bg-emerald-100 text-emerald-800'
-                                            : 'bg-rose-100 text-rose-800'
+                                            : 'bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF]'
                                         }`}
                                       >
                                         %{ex.percentage} {ex.passed ? '✓ ناجح' : '✕ راسب'}
@@ -2356,7 +2356,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         <span
                                           className={`font-bold px-2 py-0.5 rounded-md border ${
                                             attemptsUsed >= effectiveMax
-                                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                              ? 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20'
                                               : 'bg-slate-100 text-slate-700 border-slate-200'
                                           }`}
                                         >
@@ -2464,7 +2464,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => handleDeleteStudent(selectedStudentForModal.id, selectedStudentForModal.name)}
-                    className="px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-black text-xs transition-all flex items-center gap-1.5 border border-rose-200 hover:border-rose-600 cursor-pointer"
+                    className="px-4 py-2.5 rounded-2xl bg-[#E31B23]/10 hover:bg-[#B5121B] text-[#E31B23] hover:text-white font-black text-xs transition-all flex items-center gap-1.5 border border-[#E31B23]/20 hover:border-[#E31B23] cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                     <span>حذف الحساب نهائياً 🗑️</span>
@@ -2507,7 +2507,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <a
                   href="/admin/courses/new"
-                  className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200 flex items-center gap-2 shrink-0 cursor-pointer"
+                  className="px-5 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md shadow-[#E31B23]/20 flex items-center gap-2 shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>إضافة كورس جديد</span>
@@ -2561,7 +2561,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               referrerPolicy="no-referrer"
                             />
                           ) : (
-                            <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/40">
+                            <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-[#151515] flex items-center justify-center text-white/40">
                               <BookOpen className="w-10 h-10" />
                             </div>
                           )}
@@ -2577,7 +2577,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           {hasDiscount && (
                             <div className="absolute top-2.5 left-2.5">
-                              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-rose-600 text-white shadow-lg flex items-center gap-1">
+                              <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-[#E31B23] text-white shadow-lg flex items-center gap-1">
                                 🔥 خصم {discountPercent}%
                               </span>
                             </div>
@@ -2585,13 +2585,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="absolute bottom-2.5 left-2.5">
                             {hasDiscount ? (
                               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/90 backdrop-blur-md text-white shadow-md border border-white/15">
-                                <span className="text-[10px] font-bold text-rose-300 line-through decoration-rose-400 decoration-2">
+                                <span className="text-[10px] font-bold text-[#E4E4E7] line-through decoration-[#E31B23] decoration-2">
                                   {course.originalPrice} ج.م
                                 </span>
                                 <span className="text-xs font-black text-emerald-400">
                                   {course.price === 0 ? 'مجاني' : `${course.price} ج.م`}
                                 </span>
-                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-rose-600 text-white">
+                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-[#E31B23] text-white">
                                   -{discountPercent}%
                                 </span>
                               </div>
@@ -2605,12 +2605,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         {/* Attribution Badge: Teacher vs Platform */}
                         {isTeacherCourse ? (
-                          <div className="p-2 rounded-xl bg-indigo-50 border border-indigo-100 text-xs flex items-center justify-between">
-                            <span className="font-black text-indigo-900 flex items-center gap-1">
+                          <div className="p-2 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 text-xs flex items-center justify-between">
+                            <span className="font-black text-[#151515] flex items-center gap-1">
                               👨‍🏫 كورس المعلم: {course.teacherName || course.instructor}
                             </span>
                             {!isPrimaryOrPrepGrade(course.schoolYear) && course.division && (
-                              <span className="text-[10px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
+                              <span className="text-[10px] font-bold text-[#E31B23] bg-white px-2 py-0.5 rounded-md border border-[#E31B23]/20">
                                 {course.division}
                               </span>
                             )}
@@ -2634,37 +2634,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         {/* Price & Discount Status Box */}
                         {hasDiscount && (
-                          <div className="p-2.5 rounded-xl bg-gradient-to-l from-rose-50 via-amber-50/60 to-emerald-50 border border-rose-200/80 flex items-center justify-between gap-2">
+                          <div className="p-2.5 rounded-xl bg-gradient-to-l from-[#F3F4F6] via-amber-50/60 to-emerald-50 border border-[#E31B23]/80 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-[11px] font-bold text-slate-400 line-through decoration-rose-500 decoration-2">
+                              <span className="text-[11px] font-bold text-slate-400 line-through decoration-[#E31B23] decoration-2">
                                 {course.originalPrice} ج.م
                               </span>
                               <span className="text-sm font-black text-emerald-700">
                                 {course.price === 0 ? 'مجاني' : `${course.price} ج.م`}
                               </span>
                             </div>
-                            <span className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-black">
+                            <span className="px-2 py-0.5 rounded-lg bg-[#E31B23] text-white text-[10px] font-black">
                               خصم {discountPercent}% للطلاب 🔥
                             </span>
                           </div>
                         )}
 
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-100">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]">
                             {course.deliveryMode === 'live' ? 'كورس مباشر (Agora)' : 'كورس مسجل'}
                           </span>
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#E31B23]/10 text-[#E31B23]">
                             {course.lessons?.length || 0} دروس
                           </span>
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-50 text-amber-800">
                             {course.lessons?.reduce((acc, l) => acc + (l.videos?.length || 0), 0) || 0} فيديو
                           </span>
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-rose-50 text-rose-700">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#E31B23]/10 text-[#E31B23]">
                             {course.lessons?.reduce((acc, l) => acc + (l.pdfs?.length || 0), 0) || 0} PDF
                           </span>
                         </div>
 
-                        <div className="text-xs text-indigo-700 font-bold bg-indigo-50 p-2.5 rounded-xl border border-indigo-100 flex items-center justify-between">
+                        <div className="text-xs text-[#E31B23] font-bold bg-[#E31B23]/10 p-2.5 rounded-xl border border-[#E31B23]/20 flex items-center justify-between">
                           <span>الامتحانات التسلسلية:</span>
                           <span>{course.exams.length} امتحانات مرتبطة</span>
                         </div>
@@ -2677,7 +2677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="pt-3 border-t border-slate-100 space-y-2">
                             <a
                               href={`/admin/courses/${cleanCourseUrlId}/lessons`}
-                              className="w-full py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                              className="w-full py-2 px-3 rounded-xl bg-[#151515] hover:bg-[#0D0D0F] text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                             >
                               <Layers className="w-3.5 h-3.5" />
                               <span>إدارة الدروس والفيديوهات والـ PDF 🎥</span>
@@ -2689,7 +2689,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 href={`/admin/courses/${cleanCourseUrlId}/discount`}
                                 className={`flex-1 py-2 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer ${
                                   hasDiscount
-                                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                    ? 'bg-[#E31B23] hover:bg-[#B5121B] text-white'
                                     : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
                                 }`}
                               >
@@ -2704,7 +2704,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveCourseDiscount(course)}
-                                  className="py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-[11px] transition-all cursor-pointer shrink-0"
+                                  className="py-2 px-2.5 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/20 font-black text-[11px] transition-all cursor-pointer shrink-0"
                                   title="إلغاء الخصم وإرجاع السعر الأصلي"
                                 >
                                   إلغاء الخصم
@@ -2715,7 +2715,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="flex items-center justify-between pt-0.5">
                               <a
                                 href={`/admin/manual_exam?courseId=${cleanCourseUrlId}`}
-                                className="text-xs font-black text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                                className="text-xs font-black text-[#E31B23] hover:text-[#151515] flex items-center gap-1 cursor-pointer"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span>إضافة امتحان</span>
@@ -2724,7 +2724,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <div className="flex items-center gap-1">
                                 <a
                                   href={`/admin/courses/${cleanCourseUrlId}/edit`}
-                                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-black text-xs transition-all flex items-center gap-1 cursor-pointer border border-slate-200/80"
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-[#E31B23]/15 text-slate-700 hover:text-[#B5121B] font-black text-xs transition-all flex items-center gap-1 cursor-pointer border border-slate-200/80"
                                   title="تعديل بيانات الكورس"
                                 >
                                   <Edit className="w-3.5 h-3.5" />
@@ -2734,7 +2734,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteCourse(course.id, course.title)}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer"
+                                  className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15 rounded-xl transition-all cursor-pointer"
                                   title="حذف الكورس نهائياً"
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -2772,7 +2772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 onClick={() => handleAddQuestionDraft('mcq')}
-                className="px-4 py-2 rounded-2xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-black text-xs flex items-center gap-1.5 transition-all"
+                className="px-4 py-2 rounded-2xl bg-[#E31B23]/10 text-[#E31B23] hover:bg-[#E31B23]/15 font-black text-xs flex items-center gap-1.5 transition-all"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>+ سؤال اختياري</span>
@@ -2794,7 +2794,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <select
                 value={selectedCourseForExam ?? ''}
                 onChange={(e) => setSelectedCourseForExam(e.target.value)}
-                className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold text-indigo-900"
+                className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold text-[#151515]"
               >
                 <option value="">-- اختر الكورس --</option>
                 {courses.map((c) => (
@@ -2873,7 +2873,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </span>
                     <span
                       className={`text-xs font-black px-2.5 py-0.5 rounded-full ${
-                        q.type === 'mcq' ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
+                        q.type === 'mcq' ? 'bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF]' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
                       {q.type === 'mcq' ? 'سؤال اختيار من متعدد' : 'سؤال مقالي واستنتاج'}
@@ -2898,7 +2898,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <button
                       onClick={() => handleRemoveQuestionDraft(q.id)}
-                      className="text-slate-400 hover:text-rose-600 p-1 rounded-lg"
+                      className="text-slate-400 hover:text-[#B5121B] p-1 rounded-lg"
                       title="حذف السؤال"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -2933,7 +2933,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             updated[qIndex].questionImage = '';
                             setQuestionsDraft(updated);
                           }}
-                          className="text-[10px] text-rose-600 font-bold"
+                          className="text-[10px] text-[#E31B23] font-bold"
                         >
                           إزالة الصورة
                         </button>
@@ -2946,7 +2946,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                     ) : (
                       <div className="w-full p-3 border-2 border-dashed border-slate-200 rounded-2xl text-center space-y-1 bg-slate-50/50">
-                        <label className="cursor-pointer text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center justify-center gap-1.5">
+                        <label className="cursor-pointer text-xs font-bold text-[#E31B23] hover:text-[#151515] flex items-center justify-center gap-1.5">
                           <Image className="w-4 h-4 shrink-0" />
                           <span>اضغط لرفع صورة السؤال من جهازك</span>
                           <input
@@ -3012,7 +3012,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 className="min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-900 focus:outline-none"
                                 placeholder={`نص الخيار (${['أ', 'ب', 'ج', 'د'][optIndex]})`}
                               />
-                              <label className="px-2 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1">
+                              <label className="px-2 py-1 rounded-lg bg-[#E31B23]/10 hover:bg-[#E31B23]/25 text-[#151515] dark:text-[#FFFFFF] text-[10px] font-black cursor-pointer shrink-0 flex items-center gap-1">
                                 <Upload className="w-3 h-3" />
                                 <span>{optImg ? 'تغيير الصورة 🖼️' : '+ صورة للإجابة 🖼️'}</span>
                                 <input
@@ -3043,7 +3043,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     updated[qIndex].optionImages = nextImgs;
                                     setQuestionsDraft(updated);
                                   }}
-                                  className="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold cursor-pointer"
+                                  className="px-2 py-0.5 rounded bg-[#E31B23]/10 text-[#E31B23] text-[10px] font-bold cursor-pointer"
                                 >
                                   حذف الصورة ✕
                                 </button>
@@ -3092,7 +3092,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             updated[qIndex].modelAnswerImage = '';
                             setQuestionsDraft(updated);
                           }}
-                          className="text-[10px] text-rose-600 font-bold"
+                          className="text-[10px] text-[#E31B23] font-bold"
                         >
                           إزالة
                         </button>
@@ -3130,7 +3130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="pt-4 border-t border-slate-100 flex justify-end">
             <button
               onClick={handleSaveManualExam}
-              className="px-8 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs sm:text-sm transition-all shadow-md shadow-indigo-200 flex items-center gap-2"
+              className="px-8 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm transition-all shadow-md shadow-[#E31B23]/20 flex items-center gap-2"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>نشر واعتماد الامتحان في الكورس المختار ✅</span>
@@ -3148,7 +3148,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
           <div className="border-b border-slate-100 pb-4">
             <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-              <Sliders className="w-5 h-5 text-indigo-600" />
+              <Sliders className="w-5 h-5 text-[#E31B23]" />
               <span>إعدادات وهوية المنصة</span>
             </h3>
             <p className="text-xs text-slate-500">
@@ -3205,7 +3205,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <button
               type="submit"
-              className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-all shadow-md shadow-indigo-200 flex items-center gap-2"
+              className="px-6 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md shadow-[#E31B23]/20 flex items-center gap-2"
             >
               <Save className="w-4 h-4" />
               <span>حفظ التغييرات</span>
@@ -3214,7 +3214,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* Platform Clean & Reset Controls */}
             <div className="pt-8 mt-8 border-t border-slate-200 space-y-4">
-              <div className="flex items-center gap-2 text-rose-600">
+              <div className="flex items-center gap-2 text-[#E31B23]">
                 <Trash2 className="w-5 h-5" />
                 <h4 className="text-sm font-black text-slate-900">إدارة وتفريغ بيانات المنصة (تجهيز الإطلاق لجوجل)</h4>
               </div>
@@ -3234,7 +3234,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     saveCourses([]);
                     showFeedback('تم تفريغ كافة الكورسات والامتحانات بنجاح.');
                   }}
-                  className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black transition-all cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-[#E31B23]/20 bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-xs font-black transition-all cursor-pointer"
                 >
                   {pendingDangerConfirm === 'clear_courses'
                     ? 'تأكيد حذف كافة الكورسات؟ اضغط هنا'
@@ -3252,7 +3252,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     saveUsers([]);
                     showFeedback('تم تفريغ كافة حسابات الطلاب بنجاح.');
                   }}
-                  className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black transition-all cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-[#E31B23]/20 bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-xs font-black transition-all cursor-pointer"
                 >
                   {pendingDangerConfirm === 'clear_students'
                     ? 'تأكيد حذف كافة الطلاب؟ اضغط هنا'
@@ -3273,7 +3273,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     saveSubmissions([]);
                     showFeedback('تم تصفير المنصة بالكامل وهي الآن نظيفة 100% لإدارتك المباشرة.');
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition-all shadow-xs cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all shadow-xs cursor-pointer"
                 >
                   {pendingDangerConfirm === 'clear_all'
                     ? 'تأكيد التصفير الشامل للمنصة؟ اضغط هنا'
@@ -3329,8 +3329,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       🟡 يلزم تشغيل supabase/schema.sql
                     </span>
                   ) : !isSupabaseConfigured() ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-rose-100 text-rose-800 border border-rose-200">
-                      <span className="w-2 h-2 rounded-full bg-rose-500" />
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] border border-[#E31B23]/20">
+                      <span className="w-2 h-2 rounded-full bg-[#E31B23]" />
                       🔴 بانتظار إدخال بيانات Supabase
                     </span>
                   ) : (
@@ -3450,7 +3450,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           checkSupabaseHealth().then(setSupabaseHealth);
                           showFeedback('تم مسح إعدادات الربط.');
                         }}
-                        className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition-all cursor-pointer"
+                        className="px-3 py-2 rounded-xl border border-[#E31B23]/20 text-[#E31B23] hover:bg-[#E31B23]/15 text-xs font-bold transition-all cursor-pointer"
                       >
                         {pendingDangerConfirm === 'clear_sb' ? 'تأكيد المسح؟' : 'مسح'}
                       </button>
@@ -3539,7 +3539,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setIsSyncingCloud(false);
                     }
                   }}
-                  className="p-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md shadow-indigo-100 disabled:opacity-50 cursor-pointer"
+                  className="p-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md shadow-[#E31B23]/20 disabled:opacity-50 cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
                   <span>رفع وتثبيت البيانات بسحابة Supabase الآن</span>
@@ -3616,7 +3616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-black text-slate-900 text-base flex items-center gap-2">
-                    <Video className="w-5 h-5 text-indigo-600" />
+                    <Video className="w-5 h-5 text-[#E31B23]" />
                     <span>تخزين الحصص المسجلة (Mux) والبث المباشر (Agora Dual Accounts)</span>
                   </h4>
                   <p className="text-xs text-slate-500 leading-relaxed">
@@ -3638,7 +3638,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-xs">
+                      <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black text-xs">
                         MUX
                       </span>
                       <div>
@@ -3655,7 +3655,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleSwitchMuxAccount(1)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                           (muxInfraStatus?.activeAccount || 1) === 1
-                            ? 'bg-indigo-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -3667,7 +3667,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleSwitchMuxAccount(2)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                           muxInfraStatus?.activeAccount === 2
-                            ? 'bg-indigo-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -3708,15 +3708,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {/* Mux Signing Key */}
-                  <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="p-3.5 rounded-xl bg-[#E31B23]/10 border border-[#E31B23]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="space-y-0.5">
-                      <div className="text-xs text-indigo-950 font-bold">
+                      <div className="text-xs text-[#151515] font-bold">
                         <span>مفتاح توقيع الروابط السرية (Signed Playback): </span>
                         <b className={muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'text-emerald-700' : 'text-amber-700'}>
                           {muxInfraStatus?.signingKeyConfigured || muxSigningKeyResult ? 'مُفعّل ومحمي 🔒' : 'اختياري (غير مضاف)'}
                         </b>
                       </div>
-                      <div className="text-[10px] font-mono text-indigo-700" dir="ltr">
+                      <div className="text-[10px] font-mono text-[#E31B23]" dir="ltr">
                         MUX_SIGNING_KEY_ID • MUX_SIGNING_PRIVATE_KEY
                       </div>
                     </div>
@@ -3724,7 +3724,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       disabled={isCreatingMuxSigningKey}
                       onClick={handleCreateMuxSigningKey}
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                      className="px-3.5 py-1.5 rounded-lg bg-[#E31B23] hover:bg-[#B5121B] text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
                     >
                       {isCreatingMuxSigningKey ? 'جاري الفحص...' : 'توليد / التحقق 🔒'}
                     </button>
@@ -3735,7 +3735,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center">
+                      <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center">
                         <Radio className="w-4 h-4" />
                       </span>
                       <div>
@@ -3752,7 +3752,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleSwitchAgoraAccount(1)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                           (agoraInfraStatus?.activeAccount || 1) === 1
-                            ? 'bg-rose-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -3764,7 +3764,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleSwitchAgoraAccount(2)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
                           agoraInfraStatus?.activeAccount === 2
-                            ? 'bg-rose-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -3828,7 +3828,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {activeTab === 'notifications' && (
         <div className="space-y-6 animate-fadeIn">
           {/* Header Banner */}
-          <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-indigo-950 to-slate-900 text-white border border-slate-800 shadow-xl space-y-3">
+          <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-l from-slate-900 via-[#151515] to-slate-900 text-white border border-slate-800 shadow-xl space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-amber-400/20">
@@ -3847,7 +3847,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={handleTestDeviceNotification}
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-2 transition-all shadow-xs self-start sm:self-auto cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 transition-all shadow-xs self-start sm:self-auto cursor-pointer"
               >
                 <Bell className="w-4 h-4 text-amber-300" />
                 <span>اختبار تنبيه المتصفح المحلي 🔔</span>
@@ -3860,7 +3860,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xs space-y-6">
               <div className="flex items-center justify-between">
                 <h3 className="font-black text-base text-slate-900 dark:text-white flex items-center gap-2">
-                  <Send className="w-5 h-5 text-indigo-600" />
+                  <Send className="w-5 h-5 text-[#E31B23]" />
                   <span>كتابة رسالة جديدة للإرسال الفوري</span>
                 </h3>
               </div>
@@ -3869,14 +3869,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Title */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-black text-slate-700 dark:text-slate-300">
-                    عنوان الإشعار <span className="text-rose-500">*</span>
+                    عنوان الإشعار <span className="text-[#E31B23]">*</span>
                   </label>
                   <input
                     type="text"
                     value={notifTitle}
                     onChange={(e) => setNotifTitle(e.target.value)}
                     placeholder="اكتب عنوان الإشعار هنا..."
-                    className="w-full px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-hidden transition-all"
+                    className="w-full px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-[#E31B23] outline-hidden transition-all"
                     required
                   />
                 </div>
@@ -3884,14 +3884,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Message Body */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-black text-slate-700 dark:text-slate-300">
-                    نص الرسالة / الإشعار <span className="text-rose-500">*</span>
+                    نص الرسالة / الإشعار <span className="text-[#E31B23]">*</span>
                   </label>
                   <textarea
                     rows={4}
                     value={notifMessage}
                     onChange={(e) => setNotifMessage(e.target.value)}
                     placeholder="اكتب تفاصيل التنبيه أو موعد الامتحان أو رسالة التحفيز الموجهة للطلاب..."
-                    className="w-full px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium focus:ring-2 focus:ring-indigo-500 outline-hidden transition-all"
+                    className="w-full px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium focus:ring-2 focus:ring-[#E31B23] outline-hidden transition-all"
                     required
                   />
                 </div>
@@ -3908,7 +3908,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => setNotifPriority('normal')}
                         className={`py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
                           notifPriority === 'normal'
-                            ? 'bg-indigo-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                         }`}
                       >
@@ -3919,7 +3919,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => setNotifPriority('urgent')}
                         className={`py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
                           notifPriority === 'urgent'
-                            ? 'bg-rose-600 text-white shadow-xs'
+                            ? 'bg-[#E31B23] text-white shadow-xs'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                         }`}
                       >
@@ -3962,7 +3962,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xs space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                 <h3 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-indigo-600" />
+                  <Clock className="w-4 h-4 text-[#E31B23]" />
                   <span>سجل الإشعارات المرسلة ({savedNotifsList.length})</span>
                 </h3>
 
@@ -3970,7 +3970,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handleClearAllNotifications}
-                    className="text-[11px] text-rose-600 hover:underline font-bold cursor-pointer"
+                    className="text-[11px] text-[#E31B23] hover:underline font-bold cursor-pointer"
                   >
                     مسح السجل بالكامل
                   </button>
@@ -3989,7 +3989,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       key={notif.id}
                       className={`p-3.5 rounded-2xl border text-xs space-y-1.5 transition-all group relative ${
                         notif.priority === 'urgent'
-                          ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800'
+                          ? 'bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border-[#E31B23]/20 dark:border-[#E31B23]/35'
                           : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                       }`}
                     >
@@ -4004,7 +4004,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteNotification(notif.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                            className="p-1 text-slate-400 hover:text-[#B5121B] transition-colors cursor-pointer"
                             title="حذف هذا الإشعار من السحابة"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -4016,7 +4016,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </p>
                       <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
                         <span>بواسطة: {notif.senderName}</span>
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                        <span className="font-bold text-[#E31B23] dark:text-[#E31B23]">
                           {notif.target === 'students' ? 'الطلاب فقط' : notif.target === 'parents' ? 'أولياء الأمور فقط' : 'الجميع'}
                         </span>
                       </div>

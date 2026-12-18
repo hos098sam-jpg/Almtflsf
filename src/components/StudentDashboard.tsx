@@ -124,8 +124,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   return (
     <div className="space-y-8 animate-fadeIn pb-20">
       {/* Student Welcome Hero Card */}
-      <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-r from-indigo-950 via-indigo-900 to-slate-900 border border-indigo-700/40 p-6 sm:p-10 text-white shadow-2xl">
-        <div className="absolute top-0 left-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -translate-x-1/2 -translate-y-1/2"></div>
+      <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-r from-[#151515] via-[#151515] to-slate-900 border border-[#B5121B]/40 p-6 sm:p-10 text-white shadow-2xl">
+        <div className="absolute top-0 left-0 w-96 h-96 bg-[#E31B23]/10 rounded-full blur-3xl pointer-events-none -translate-x-1/2 -translate-y-1/2"></div>
         <div className="absolute bottom-0 right-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none translate-x-1/3 translate-y-1/3"></div>
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -142,7 +142,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <span>أهلاً بك، {studentDisplayName}</span>
             </h1>
 
-            <p className="text-indigo-200 text-xs sm:text-sm leading-relaxed">
+            <p className="text-[#FFFFFF] text-xs sm:text-sm leading-relaxed">
               هذه لوحة تحكمك التعليمية الشاملة: تابع تقدمك في المناهج، اختبر مهاراتك في الامتحانات الإلكترونية التتابعية، واحصل على شهادات التفوق والتميز فور اجتياز الاختبارات.
             </p>
           </div>
@@ -150,7 +150,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="flex flex-wrap sm:flex-nowrap gap-3 shrink-0">
             <button
               onClick={() => onNavigate('courses')}
-              className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs sm:text-sm transition-all shadow-lg shadow-indigo-600/30 cursor-pointer flex items-center gap-2 active:scale-95"
+              className="px-5 py-3 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm transition-all shadow-lg shadow-[#E31B23]/30 cursor-pointer flex items-center gap-2 active:scale-95"
             >
               <BookOpen className="w-4 h-4" />
               <span>تصفح الكورسات والمناهج</span>
@@ -171,7 +171,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
         {/* Card 1: Enrolled Courses */}
         <div className="p-5 sm:p-6 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-2">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 text-[#E31B23] dark:text-[#E31B23] flex items-center justify-center">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
@@ -211,7 +211,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
         {/* Card 4: Certificates Earned */}
         <div className="p-5 sm:p-6 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-2">
-          <div className="w-10 h-10 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <Award className="w-5 h-5" />
           </div>
           <div>
@@ -236,7 +236,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             onClick={() => setActiveTab(tab.id as any)}
             className={`px-4 py-2.5 rounded-xl transition-all cursor-pointer shrink-0 ${
               activeTab === tab.id
-                ? 'bg-indigo-600 text-white font-black shadow-md shadow-indigo-600/20'
+                ? 'bg-[#E31B23] text-white font-black shadow-md shadow-[#E31B23]/20'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -254,7 +254,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <div className="p-6 rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center">
                     <BarChart3 className="w-4 h-4" />
                   </div>
                   <div>
@@ -303,8 +303,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               style={{ height: `${pct}%` }}
                               className={`w-full max-w-[48px] rounded-t-xl transition-all duration-500 ${
                                 isSuccess
-                                  ? 'bg-gradient-to-t from-indigo-600 to-emerald-500 group-hover:from-indigo-500 group-hover:to-emerald-400 shadow-md'
-                                  : 'bg-gradient-to-t from-rose-600 to-amber-500'
+                                  ? 'bg-gradient-to-t from-[#E31B23] to-emerald-500 group-hover:from-[#B5121B] group-hover:to-emerald-400 shadow-md'
+                                  : 'bg-gradient-to-t from-[#E31B23] to-amber-500'
                               }`}
                             ></div>
                             <span className="text-[10px] font-bold text-slate-500 truncate max-w-[65px] text-center">
@@ -347,14 +347,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <span className="font-black text-slate-800 dark:text-slate-200 truncate max-w-[220px]">
                         {course.title}
                       </span>
-                      <span className="font-mono font-black text-indigo-600 dark:text-indigo-400">
+                      <span className="font-mono font-black text-[#E31B23] dark:text-[#E31B23]">
                         {percentage}%
                       </span>
                     </div>
 
                     <div className="w-full bg-slate-200 dark:bg-slate-700 h-2.5 rounded-full overflow-hidden">
                       <div
-                        className="bg-gradient-to-r from-indigo-600 to-emerald-500 h-full rounded-full transition-all duration-700"
+                        className="bg-gradient-to-r from-[#E31B23] to-emerald-500 h-full rounded-full transition-all duration-700"
                         style={{ width: `${Math.max(5, percentage)}%` }}
                       ></div>
                     </div>
@@ -370,7 +370,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
 
           {/* Quick Action: Continue Studying */}
-          <div className="p-6 rounded-[28px] bg-gradient-to-r from-emerald-600 via-teal-700 to-indigo-900 text-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="p-6 rounded-[28px] bg-gradient-to-r from-emerald-600 via-emerald-700 to-[#151515] text-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0 border border-white/20">
                 <Trophy className="w-6 h-6 text-amber-300" />
@@ -403,7 +403,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </h3>
             <button
               onClick={() => onNavigate('courses')}
-              className="text-xs font-bold text-indigo-600 hover:underline flex items-center gap-1"
+              className="text-xs font-bold text-[#E31B23] hover:underline flex items-center gap-1"
             >
               <span>عرض جميع الكورسات</span>
               <ChevronLeft className="w-4 h-4" />
@@ -419,7 +419,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               return (
                 <div
                   key={course.id}
-                  className="p-5 rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs hover:border-indigo-400 transition-all flex flex-col justify-between group space-y-4"
+                  className="p-5 rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs hover:border-[#E31B23] transition-all flex flex-col justify-between group space-y-4"
                 >
                   <div className="space-y-3">
                     <div className="relative h-40 rounded-2xl overflow-hidden bg-slate-100">
@@ -430,7 +430,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
                       ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 flex items-center justify-center text-white/30">
+                        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-[#151515] flex items-center justify-center text-white/30">
                           <BookOpen className="w-10 h-10" />
                         </div>
                       )}
@@ -457,11 +457,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] font-bold">
                         <span className="text-slate-500">نسبة التقدم:</span>
-                        <span className="font-mono text-indigo-600 font-black">{progress}%</span>
+                        <span className="font-mono text-[#E31B23] font-black">{progress}%</span>
                       </div>
                       <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
                         <div
-                          className="bg-indigo-600 h-full rounded-full"
+                          className="bg-[#E31B23] h-full rounded-full"
                           style={{ width: `${progress}%` }}
                         ></div>
                       </div>
@@ -470,7 +470,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                   <a
                     href={`/course/${encodeURIComponent(toCleanUrlId(course.id))}`}
-                    className="w-full py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2"
+                    className="w-full py-2.5 rounded-xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 hover:bg-[#B5121B] text-[#E31B23] dark:text-[#FFFFFF] hover:text-white text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
                     <span>فتح الكورس والدروس</span>
                     <Play className="w-3.5 h-3.5" />
@@ -519,7 +519,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </p>
               <button
                 onClick={() => onNavigate('courses')}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-700 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-bold text-xs hover:bg-[#B5121B] cursor-pointer"
               >
                 الدخول للكورسات والامتحانات الآن
               </button>
@@ -529,7 +529,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               {certifiedCourses.map((course) => (
                 <div
                   key={course.id}
-                  className="p-6 rounded-[28px] bg-gradient-to-br from-amber-500/10 via-indigo-900/10 to-slate-900 border border-amber-300/40 dark:border-amber-500/30 shadow-md space-y-4 relative overflow-hidden"
+                  className="p-6 rounded-[28px] bg-gradient-to-br from-amber-500/10 via-[#151515]/10 to-slate-900 border border-amber-300/40 dark:border-amber-500/30 shadow-md space-y-4 relative overflow-hidden"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -553,7 +553,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                     <button
                       onClick={() => setSelectedCertificateCourse(course)}
-                      className="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      className="flex-1 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                     >
                       <Award className="w-3.5 h-3.5" />
                       <span>عرض الشهادة كاملة</span>
@@ -586,7 +586,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <h2 className="text-xs uppercase tracking-widest font-black text-slate-400">
                       جمهورية مصر العربية • منصة المتفلسفة  التعليمية
                     </h2>
-                    <h1 className="text-2xl sm:text-3xl font-black text-indigo-950">
+                    <h1 className="text-2xl sm:text-3xl font-black text-[#151515]">
                       شهادة تفوق وإتمام دورة تعليمية
                     </h1>
                   </div>
@@ -595,8 +595,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     تشهد إدارة منصة المتفلسفة  التعليمية بأن الطالب/ـة:
                   </p>
 
-                  <div className="py-2 border-b-2 border-indigo-200 max-w-md mx-auto">
-                    <span className="text-xl sm:text-2xl font-black text-indigo-900">
+                  <div className="py-2 border-b-2 border-[#E31B23]/20 max-w-md mx-auto">
+                    <span className="text-xl sm:text-2xl font-black text-[#151515]">
                       {studentDisplayName}
                     </span>
                   </div>
@@ -605,7 +605,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     قد اجتاز بنجاح وتفوق امتحانات المحاضرات والتطبيقات التفاعلية المخصصة لكورس:
                   </p>
 
-                  <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-100 max-w-md mx-auto font-black text-indigo-950 text-base">
+                  <div className="p-3 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 max-w-md mx-auto font-black text-[#151515] dark:text-[#FFFFFF] text-base">
                     {selectedCertificateCourse.title}
                   </div>
 
@@ -625,7 +625,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div className="mt-8 flex items-center justify-center gap-3 print:hidden">
                   <button
                     onClick={handlePrintCertificate}
-                    className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 cursor-pointer shadow-md"
+                    className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 cursor-pointer shadow-md"
                   >
                     <Printer className="w-4 h-4" />
                     <span>طباعة / حفظ كملف PDF</span>

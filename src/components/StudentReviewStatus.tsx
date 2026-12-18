@@ -56,8 +56,8 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
       <div
         className={`rounded-[36px] p-8 sm:p-10 border shadow-lg relative overflow-hidden transition-all ${
           isRejected
-            ? 'bg-gradient-to-br from-rose-900 via-rose-950 to-slate-950 text-white border-rose-800 shadow-rose-950/20'
-            : 'bg-gradient-to-br from-amber-500 via-amber-600 to-indigo-950 text-white border-amber-400 shadow-amber-500/10'
+            ? 'bg-gradient-to-br from-[#151515] via-[#151515] to-slate-950 text-white border-[#B5121B] shadow-[#E31B23]/20'
+            : 'bg-gradient-to-br from-amber-500 via-amber-600 to-[#151515] text-white border-amber-400 shadow-amber-500/10'
         }`}
       >
         <div className="relative z-10 space-y-6">
@@ -66,7 +66,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
             <div
               className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-black tracking-wide border shadow-sm ${
                 isRejected
-                  ? 'bg-rose-500 text-white border-rose-400'
+                  ? 'bg-[#E31B23] text-white border-[#E31B23]/35'
                   : 'bg-amber-400 text-slate-950 border-amber-300'
               }`}
             >
@@ -111,11 +111,11 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
             </p>
 
             {isRejected && (
-              <div className="p-4 rounded-2xl bg-rose-950/90 border border-rose-500/50 text-rose-100 flex items-start gap-3 mt-3 shadow-lg">
-                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-2xl bg-[#0D0D0F]/90 border border-[#E31B23]/50 text-[#FFFFFF] flex items-start gap-3 mt-3 shadow-lg">
+                <AlertTriangle className="w-5 h-5 text-[#E31B23] shrink-0 mt-0.5" />
                 <div className="text-sm space-y-1">
                   <div className="font-black text-white text-base">صفحة تنبيه: الحساب تم رفضه</div>
-                  <p className="text-rose-200 leading-relaxed">
+                  <p className="text-[#FFFFFF] leading-relaxed">
                     تمت مراجعة بياناتك ورُفض الطلب بسبب عدم دقة البيانات المسجلة. قم بإنشاء حساب آخر وتأكد من صحة المعلومات (الاسم الرباعي كاملاً، ورقم هاتف الطالب، ورقم هاتف ولي الأمر).
                   </p>
                 </div>
@@ -138,7 +138,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
             {isRejected ? (
               <button
                 onClick={onReSignup}
-                className="px-6 py-3.5 rounded-2xl bg-white text-rose-700 hover:bg-rose-50 font-black text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                className="px-6 py-3.5 rounded-2xl bg-white text-[#E31B23] hover:bg-[#E31B23]/15 font-black text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
                 <span>قم بإنشاء حساب آخر وتأكد من المعلومات 🔄</span>
@@ -203,7 +203,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
       <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center font-bold">
               <IdCard className="w-5 h-5" />
             </div>
             <div>
@@ -219,7 +219,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
           <span
             className={`text-xs font-black px-3 py-1 rounded-full border ${
               isRejected
-                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                ? 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20'
                 : 'bg-amber-50 text-amber-800 border-amber-200'
             }`}
           >
@@ -249,7 +249,7 @@ export const StudentReviewStatus: React.FC<StudentReviewStatusProps> = ({
 
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
             <span className="text-slate-400 font-bold block">الصف الدراسي:</span>
-            <span className="text-indigo-700 font-black text-sm">{currentUser.schoolYear}</span>
+            <span className="text-[#E31B23] font-black text-sm">{currentUser.schoolYear}</span>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
