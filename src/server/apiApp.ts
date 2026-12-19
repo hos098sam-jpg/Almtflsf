@@ -409,7 +409,8 @@ function splitCourseForSupabaseServer(course: any): { catalog: any; mediaPayload
       const candidateUrl = String(v?.originalUrl || v?.url || "").trim();
       const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
       const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || undefined;
-      const effectiveSourceType = muxPlaybackId ? "mux" : v?.sourceType;
+      const isAgora = v?.sourceType === "agora" || Boolean(v?.agoraChannel) || candidateUrl.startsWith("agora://");
+      const effectiveSourceType = muxPlaybackId ? "mux" : isAgora ? "agora" : v?.sourceType;
       if (v?.id) {
         mediaPayload.videos[v.id] = {
           ...(v.url ? { url: v.url } : {}),
@@ -448,12 +449,21 @@ function splitCourseForSupabaseServer(course: any): { catalog: any; mediaPayload
     exams: (lesson?.exams || []).map(sanitizeExam),
   }));
 
-  const { accessCode: _ac, ...restCourse } = course || {};
+  const { accessCode: _ac, _isCatalogSummary: _sum, ...restCourse } = course || {};
+  const cleanCourseExams = (course?.exams || []).map(sanitizeExam);
+  const videosCount = catalogLessons.reduce((sum: number, l: any) => sum + (l?.videos?.length || 0), 0);
+  const pdfsCount = catalogLessons.reduce((sum: number, l: any) => sum + (l?.pdfs?.length || 0), 0);
+  const examsCount =
+    cleanCourseExams.length + catalogLessons.reduce((sum: number, l: any) => sum + (l?.exams?.length || 0), 0);
   return {
     catalog: {
       ...restCourse,
       lessons: catalogLessons,
-      exams: (course?.exams || []).map(sanitizeExam),
+      exams: cleanCourseExams,
+      lessonsCount: catalogLessons.length,
+      videosCount,
+      pdfsCount,
+      examsCount,
     },
     mediaPayload,
   };
@@ -4786,15 +4796,24 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
     });
 
     const existingDiskCourses = readDiskCourses();
+    const existingCourseById = new Map<string, any>();
     const existingVideoById = new Map<string, any>();
     for (const ec of existingDiskCourses) {
+      if (ec?.id) existingCourseById.set(ec.id, ec);
       for (const el of ec?.lessons || []) {
         for (const ev of el?.videos || []) {
           if (ev?.id) existingVideoById.set(ev.id, ev);
         }
       }
     }
-    const preservedCourses = courses.map((c: any) => ({
+    const nonSummaryCourses = courses.filter((c: any) => c && c.id).map((c: any) => {
+      if (c._isCatalogSummary) {
+        const existing = existingCourseById.get(c.id);
+        return existing ? { ...existing, ...c, lessons: existing.lessons || [], exams: existing.exams || [], _isCatalogSummary: false } : c;
+      }
+      return c;
+    });
+    const preservedCourses = nonSummaryCourses.map((c: any) => ({
       ...c,
       lessons: Array.isArray(c?.lessons)
         ? c.lessons.map((l: any) => ({

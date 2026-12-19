@@ -489,6 +489,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const ghHlsFileInputRef = useRef<HTMLInputElement | null>(null);
   const muxAbortRef = useRef<AbortController | null>(null);
   const [courseSaveError, setCourseSaveError] = useState<string | null>(null);
+  const latestCourseSyncPromiseRef = useRef<Promise<boolean> | null>(null);
+  const latestRevisionRef = useRef<number>(Number((course as any).revision || 1));
 
   const handleCancelMuxUpload = () => {
     if (muxAbortRef.current) {
@@ -998,26 +1000,38 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const commitLessons = (updated: CourseLesson[], updatedGlobalExams: CourseExam[] = course.exams || []) => {
     setLessons(updated);
     setCourseSaveError(null);
-    const nextRevision = Number((course as any).revision || 1) + 1;
+    const nextRevision = Math.max(latestRevisionRef.current, Number((course as any).revision || 1)) + 1;
+    latestRevisionRef.current = nextRevision;
+    const videosCount = updated.reduce((sum, l) => sum + (l?.videos?.length || 0), 0);
+    const pdfsCount = updated.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0);
+    const examsCount =
+      updatedGlobalExams.length + updated.reduce((sum, l) => sum + (l?.exams?.length || 0), 0);
     const updatedCourse: Course = {
       ...course,
       lessons: updated,
       exams: updatedGlobalExams,
       courseType: course.courseType || 'integrated',
+      lessonsCount: updated.length,
+      videosCount,
+      pdfsCount,
+      examsCount,
+      _isCatalogSummary: false,
       updatedAt: new Date().toISOString(),
       ...({ revision: nextRevision } as any),
     };
     onSaveCourse(updatedCourse);
 
-    // Direct store, server disk & cloud persistence guarantee: saves immediately without relying solely on parent re-renders
+    // Direct store, server disk & cloud persistence guarantee: flush immediately without relying on parent re-renders or debounce races
     try {
       const allSaved = getSavedCourses();
       const exists = allSaved.some((c) => c.id === updatedCourse.id);
       const nextSaved = exists
         ? allSaved.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
         : [updatedCourse, ...allSaved];
-      saveCourses(nextSaved);
-      syncCoursesToServer(nextSaved)
+      saveCourses(nextSaved, { immediate: true, skipServerSync: true });
+      const persisted = getSavedCourses();
+      const syncTarget = persisted.some((c) => c.id === updatedCourse.id) ? persisted : nextSaved;
+      const syncPromise = syncCoursesToServer(syncTarget, { immediate: true })
         .then((ok) => {
           if (!ok) {
             const errMsg = getLastServerCoursesSyncError() || 'خطأ غير متوقع';
@@ -1026,13 +1040,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
               `تعذر مزامنة التغييرات مع الخادم (${errMsg}). التعديلات محفوظة محلياً مؤقتاً، يرجى التحقق من تسجيل الدخول والاتصال.`
             );
           }
+          return ok;
         })
         .catch((err: any) => {
           console.warn("Direct course save from lesson modal failed:", err);
           setCourseSaveError(
             `تعذر مزامنة التغييرات مع الخادم (${err?.message || 'خطأ غير متوقع'}). التعديلات محفوظة محلياً مؤقتاً، يرجى التحقق من تسجيل الدخول والاتصال.`
           );
+          return false;
         });
+      latestCourseSyncPromiseRef.current = syncPromise;
     } catch (e: any) {
       console.warn("Direct course save from lesson modal:", e);
       setCourseSaveError(e?.message || 'حدث خطأ أثناء حفظ الكورس.');
@@ -1040,11 +1057,19 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   };
 
   const handleSafeClose = async () => {
-    commitLessons(lessons);
-    if (standalonePage) {
+    const pending = latestCourseSyncPromiseRef.current;
+    if (pending) {
       await Promise.race([
-        syncCoursesToServer(getSavedCourses()).catch(() => false),
-        new Promise((resolve) => setTimeout(resolve, 800)),
+        pending.catch(() => false),
+        new Promise((resolve) => setTimeout(resolve, 6000)),
+      ]);
+    } else if (standalonePage) {
+      const syncTarget = getSavedCourses().map((c) =>
+        c.id === course.id ? { ...c, lessons, _isCatalogSummary: false } : c
+      );
+      await Promise.race([
+        syncCoursesToServer(syncTarget, { immediate: true }).catch(() => false),
+        new Promise((resolve) => setTimeout(resolve, 6000)),
       ]);
     }
     onClose();
@@ -1314,7 +1339,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         }).catch(() => null);
         if (sessionRes && sessionRes.ok) {
           const sJson = await sessionRes.json().catch(() => null);
-          if (sJson?.session?.id) linkedLiveSessionId = String(sJson.session.id);
+          if (sJson?.session?.id) {
+            linkedLiveSessionId = String(sJson.session.id);
+            window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+          }
         }
       } catch {}
     }

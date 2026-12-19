@@ -765,7 +765,14 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     const poll = setInterval(() => {
       void refreshCourseLiveSessions();
     }, 10000);
-    return () => clearInterval(poll);
+    const onLiveUpdated = () => {
+      void refreshCourseLiveSessions();
+    };
+    window.addEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+    };
   }, [hasAnyAgoraVideo, currentUser?.id, refreshCourseLiveSessions]);
 
   useEffect(() => {

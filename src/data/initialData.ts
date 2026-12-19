@@ -171,13 +171,18 @@ function sanitizePayload(data: any): any {
 
 const writeDebounceTimers = new Map<string, any>();
 
-export async function saveToCloud(collectionName: string, data: any): Promise<boolean> {
+export async function saveToCloud(
+  collectionName: string,
+  data: any,
+  options?: { immediate?: boolean }
+): Promise<boolean> {
   return new Promise((resolve) => {
     if (writeDebounceTimers.has(collectionName)) {
       clearTimeout(writeDebounceTimers.get(collectionName));
+      writeDebounceTimers.delete(collectionName);
     }
 
-    const timer = setTimeout(async () => {
+    const executeWrite = async () => {
       writeDebounceTimers.delete(collectionName);
       const sanitized = sanitizePayload(data);
       const apiHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
@@ -230,8 +235,14 @@ export async function saveToCloud(collectionName: string, data: any): Promise<bo
       }
 
       resolve(supabaseSuccess || !isSupabaseConfigured());
-    }, 250);
+    };
 
+    if (options?.immediate) {
+      void executeWrite();
+      return;
+    }
+
+    const timer = setTimeout(executeWrite, 250);
     writeDebounceTimers.set(collectionName, timer);
   });
 }
@@ -686,18 +697,26 @@ export function getLastServerCoursesSyncError(): string | null {
   return lastServerCoursesSyncError;
 }
 
-export async function syncCoursesToServer(courses: Course[]): Promise<boolean> {
+export async function syncCoursesToServer(
+  courses: Course[],
+  options?: { immediate?: boolean }
+): Promise<boolean> {
   latestCoursesToSync = courses;
   if (pendingCoursesSyncTimer) {
     clearTimeout(pendingCoursesSyncTimer);
+    pendingCoursesSyncTimer = null;
   }
   return new Promise((resolve) => {
     pendingCoursesSyncWaiters.push(resolve);
-    pendingCoursesSyncTimer = setTimeout(async () => {
+    const flush = async () => {
       pendingCoursesSyncTimer = null;
       const waiters = pendingCoursesSyncWaiters;
       pendingCoursesSyncWaiters = [];
-      const payload = latestCoursesToSync || courses;
+      const payload = (latestCoursesToSync || courses).filter((c) => c && c.id && !c._isCatalogSummary);
+      if (payload.length === 0) {
+        waiters.forEach((w) => w(true));
+        return;
+      }
       try {
         const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/courses/save', {
@@ -705,9 +724,14 @@ export async function syncCoursesToServer(courses: Course[]): Promise<boolean> {
           headers,
           body: JSON.stringify({ courses: payload }),
         });
+        const body = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          lastServerCoursesSyncError = errBody?.error || `HTTP ${res.status}`;
+          lastServerCoursesSyncError = body?.error || `HTTP ${res.status}`;
+          waiters.forEach((w) => w(false));
+          return;
+        }
+        if (body?.cloudSynced === false) {
+          lastServerCoursesSyncError = body?.error || 'تعذرت المزامنة مع قاعدة البيانات السحابية';
           waiters.forEach((w) => w(false));
           return;
         }
@@ -717,7 +741,14 @@ export async function syncCoursesToServer(courses: Course[]): Promise<boolean> {
         lastServerCoursesSyncError = e?.message || 'تعذر الاتصال بالخادم';
         waiters.forEach((w) => w(false));
       }
-    }, 150);
+    };
+
+    if (options?.immediate) {
+      void flush();
+      return;
+    }
+
+    pendingCoursesSyncTimer = setTimeout(flush, 150);
   });
 }
 
@@ -1261,16 +1292,31 @@ export async function deleteExamFromStore(examId: string, courseId?: string): Pr
   }
 }
 
-export function saveCourses(courses: Course[]) {
+export function saveCourses(
+  courses: Course[],
+  options?: { immediate?: boolean; skipServerSync?: boolean }
+) {
   const deletedIds = getDeletedCourseIds();
   const now = new Date().toISOString();
   const cleaned = (courses || [])
     .filter((c) => c && c.id && !deletedIds.includes(c.id))
-    .map((c) => ({
-      ...c,
-      revision: Number((c as any).revision || 1) + 1,
-      updatedAt: now, // Always set to current timestamp so modifications supersede previous versions
-    }));
+    .map((c) => {
+      if (c._isCatalogSummary) return c;
+      const lessons = Array.isArray(c.lessons) ? c.lessons : [];
+      const exams = Array.isArray(c.exams) ? c.exams : [];
+      const videosCount = lessons.reduce((sum, l) => sum + (l?.videos?.length || 0), 0);
+      const pdfsCount = lessons.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0);
+      const examsCount = exams.length + lessons.reduce((sum, l) => sum + (l?.exams?.length || 0), 0);
+      return {
+        ...c,
+        lessonsCount: lessons.length,
+        videosCount,
+        pdfsCount,
+        examsCount,
+        revision: Number((c as any).revision || 1) + 1,
+        updatedAt: now, // Always set to current timestamp so modifications supersede previous versions
+      };
+    });
 
   // Store only the active exams that currently belong to the courses
   try {
@@ -1305,13 +1351,15 @@ export function saveCourses(courses: Course[]) {
   const activeUser = getCurrentUser();
   setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(cleaned, activeUser?.role));
 
-  saveToCloud("courses", cleaned).catch((err) => {
+  saveToCloud("courses", cleaned, { immediate: options?.immediate }).catch((err) => {
     console.warn("Client Cloud courses save notice:", err);
   });
 
-  syncCoursesToServer(cleaned).catch((err) => {
-    console.warn("Server API courses sync notice:", err);
-  });
+  if (!options?.skipServerSync) {
+    syncCoursesToServer(cleaned, { immediate: options?.immediate }).catch((err) => {
+      console.warn("Server API courses sync notice:", err);
+    });
+  }
 }
 
 export async function deleteCourseFromServer(courseId: string): Promise<boolean> {

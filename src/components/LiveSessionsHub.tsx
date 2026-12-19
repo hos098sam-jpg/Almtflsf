@@ -154,7 +154,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     const poll = setInterval(() => {
       void loadSessions();
     }, 12000);
-    return () => clearInterval(poll);
+    const onLiveUpdated = () => {
+      void loadSessions();
+    };
+    window.addEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+    };
   }, [loadSessions]);
 
   const handleCreateSession = async (e: React.FormEvent) => {
@@ -186,6 +193,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         setTitle('');
         setDescription('');
         setIsCreating(false);
+        window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
         showToast('تم إنشاء موعد الحصة بنجاح! يمكنك الآن تجهيز حقيبة الحصة (PDF / فيديو / صور).', 'success');
       } else {
         if (res.status === 401) {

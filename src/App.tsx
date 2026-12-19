@@ -3367,7 +3367,7 @@ export default function App() {
                 const updated = exists
                   ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
                   : [updatedCourse, ...courses];
-                handleUpdateCourses(updated);
+                handleUpdateCourses(updated, true);
               }}
             />
           </Suspense>

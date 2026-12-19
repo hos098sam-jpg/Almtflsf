@@ -1979,7 +1979,7 @@ export const onRequest = async (context) => {
             .filter((row) => {
               const cd = row.catalog_data || {};
               const hasAgora = (cd.lessons || []).some((l) =>
-                (l?.videos || []).some((v) => v?.sourceType === 'agora' || String(v?.url || '').startsWith('agora://'))
+                (l?.videos || []).some((v) => v?.sourceType === 'agora' || Boolean(v?.agoraChannel) || String(v?.url || '').startsWith('agora://'))
               );
               const isEligible = cd.deliveryMode === 'live' || hasAgora;
               const isFreeOrEnrolled = enrolled.includes(String(row.id)) || Number(cd.price || 0) === 0;
@@ -4081,8 +4081,8 @@ export const onRequest = async (context) => {
         }
       }
 
-      for (const course of incomingCourses) {
-        if (!course?.id) continue;
+      const validCourses = incomingCourses.filter((c) => c?.id && !c._isCatalogSummary);
+      const saveTasks = validCourses.map(async (course) => {
         const prevMedia = mediaMap.get(course.id) || { videos: {}, pdfs: {}, questionKeys: {} };
         const nextMedia = {
           videos: { ...(prevMedia.videos || {}) },
@@ -4118,7 +4118,8 @@ export const onRequest = async (context) => {
             const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
             const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
             const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || nextMedia.videos[v?.id]?.muxPlaybackId || '';
-            const effectiveSourceType = muxPlaybackId ? 'mux' : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
+            const isAgora = v?.sourceType === 'agora' || Boolean(v?.agoraChannel || nextMedia.videos[v?.id]?.agoraChannel) || candidateUrl.startsWith('agora://');
+            const effectiveSourceType = muxPlaybackId ? 'mux' : isAgora ? 'agora' : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
             if (v?.id) {
               nextMedia.videos[v.id] = {
                 id: v.id,
@@ -4160,39 +4161,45 @@ export const onRequest = async (context) => {
           exams: (l.exams || []).map(sanitizeExamAndCollectKeys),
         }));
 
-        const { accessCode: _ac, ...restCourse } = course;
+        const { accessCode: _ac, _isCatalogSummary: _sum, ...restCourse } = course;
+        const cleanCourseExams = (course.exams || []).map(sanitizeExamAndCollectKeys);
+        const videosCount = catalogLessons.reduce((sum, l) => sum + (l?.videos?.length || 0), 0);
+        const pdfsCount = catalogLessons.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0);
+        const examsCount = cleanCourseExams.length + catalogLessons.reduce((sum, l) => sum + (l?.exams?.length || 0), 0);
         const catalogCourse = {
           ...restCourse,
           lessons: catalogLessons,
-          exams: (course.exams || []).map(sanitizeExamAndCollectKeys),
+          exams: cleanCourseExams,
+          lessonsCount: catalogLessons.length,
+          videosCount,
+          pdfsCount,
+          examsCount,
         };
 
-        const courseUpsert = await serverSupabase.from('courses').upsert({
-          id: String(course.id),
-          title: course.title || 'كورس جديد',
-          instructor_id: course.instructorId || user.id,
-          catalog_data: catalogCourse,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'id' });
+        const nowIso = new Date().toISOString();
+        const [courseUpsert, mediaUpsert] = await Promise.all([
+          serverSupabase.from('courses').upsert({
+            id: String(course.id),
+            title: course.title || 'كورس جديد',
+            instructor_id: course.instructorId || user.id,
+            catalog_data: catalogCourse,
+            updated_at: nowIso,
+          }, { onConflict: 'id' }),
+          serverSupabase.from('protected_course_media').upsert({
+            course_id: String(course.id),
+            media_payload: nextMedia,
+            updated_at: nowIso,
+          }, { onConflict: 'course_id' }),
+        ]);
         if (courseUpsert?.error) {
-          return new Response(JSON.stringify({ error: `تعذر حفظ الكورس في قاعدة البيانات: ${courseUpsert.error.message || 'خطأ غير معروف'}` }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json', ...corsHeaders },
-          });
+          throw new Error(`تعذر حفظ الكورس في قاعدة البيانات: ${courseUpsert.error.message || 'خطأ غير معروف'}`);
         }
-
-        const mediaUpsert = await serverSupabase.from('protected_course_media').upsert({
-          course_id: String(course.id),
-          media_payload: nextMedia,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'course_id' });
         if (mediaUpsert?.error) {
-          return new Response(JSON.stringify({ error: `تعذر حفظ ملفات ووسائط الكورس: ${mediaUpsert.error.message || 'خطأ غير معروف'}` }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json', ...corsHeaders },
-          });
+          throw new Error(`تعذر حفظ ملفات ووسائط الكورس: ${mediaUpsert.error.message || 'خطأ غير معروف'}`);
         }
-      }
+      });
+
+      await Promise.all(saveTasks);
 
       return new Response(JSON.stringify({ success: true, count: incomingCourses.length, courses: incomingCourses }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },

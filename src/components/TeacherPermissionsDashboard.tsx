@@ -72,7 +72,7 @@ interface Props {
   currentTeacher: User;
   allCourses: Course[];
   allStudents: User[];
-  onUpdateCourses?: (courses: Course[]) => void;
+  onUpdateCourses?: (courses: Course[], skipPersist?: boolean) => void;
   onUpdateStudents?: (students: User[]) => void;
   onNavigate: (view: AppView) => void;
   onLogout: () => void;
@@ -2366,9 +2366,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               const updated = exists
                 ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
                 : [updatedCourse, ...allCourses];
-              onUpdateCourses?.(updated);
+              onUpdateCourses?.(updated, true);
               setManagingLessonsCourse(updatedCourse);
-              const synced = await syncCoursesToServer(updated);
+              const synced = await syncCoursesToServer(updated, { immediate: true });
               if (!synced) {
                 showToast(getLastServerCoursesSyncError() || 'تم الحفظ محلياً، تعذر الحفظ على الخادم.', 'error');
               } else {

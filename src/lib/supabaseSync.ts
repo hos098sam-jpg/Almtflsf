@@ -260,7 +260,8 @@ export function splitCourseForSupabase(course: Course): {
       const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
       const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
       const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || undefined;
-      const effectiveSourceType = muxPlaybackId ? 'mux' : v?.sourceType;
+      const isAgora = v?.sourceType === 'agora' || Boolean(v?.agoraChannel) || candidateUrl.startsWith('agora://');
+      const effectiveSourceType = muxPlaybackId ? 'mux' : isAgora ? 'agora' : v?.sourceType;
       if (v?.id) {
         mediaPayload.videos[v.id] = {
           ...(v.url ? { url: v.url } : {}),
@@ -2089,6 +2090,10 @@ export function subscribeToSupabaseRealtime(callbacks: {
           callbacks.onNotificationsUpdated?.(val as PlatformNotification[]);
         } else if (key === 'deleted_ids' && val && typeof val === 'object') {
           callbacks.onDeletedIdsUpdated?.(val);
+        } else if (key === 'live_sessions' && Array.isArray(val)) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated', { detail: val }));
+          }
         }
       }
     )
