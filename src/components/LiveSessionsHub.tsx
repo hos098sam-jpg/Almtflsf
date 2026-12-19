@@ -153,16 +153,36 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     loadSessions();
     const poll = setInterval(() => {
       void loadSessions();
-    }, 12000);
+    }, 6000);
     const onLiveUpdated = () => {
       void loadSessions();
     };
     window.addEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+
+    let sbCh: any = null;
+    if (isSupabaseConfigured() && currentUser?.id) {
+      try {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const channelName = filterCourseId ? `live_course_${filterCourseId}` : 'live_sessions_global';
+          sbCh = sb.channel(channelName, { config: { broadcast: { self: false } } });
+          sbCh
+            .on('broadcast', { event: 'live_status' }, () => {
+              void loadSessions();
+            })
+            .subscribe();
+        }
+      } catch {}
+    }
+
     return () => {
       clearInterval(poll);
       window.removeEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+      if (sbCh) {
+        try { getSupabaseClient()?.removeChannel(sbCh); } catch {}
+      }
     };
-  }, [loadSessions]);
+  }, [loadSessions, filterCourseId, currentUser?.id]);
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -334,6 +354,42 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         if (res.ok && data.success) {
           const updated = { ...session, status: 'live' as const, ...(data.session || {}) };
           setSessions((prev) => prev.map((s) => (s.id === session.id ? updated : s)));
+          window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+          // Notify students immediately (even when started before its scheduled time)
+          if (isSupabaseConfigured()) {
+            const sb = getSupabaseClient();
+            if (sb) {
+              const targetChannels = [
+                ...(session.courseId ? [`live_course_${session.courseId}`] : []),
+                'live_sessions_global',
+              ];
+              for (const chName of targetChannels) {
+                try {
+                  const ch = sb.channel(chName, { config: { broadcast: { self: false } } });
+                  await Promise.race([
+                    new Promise<void>((resolve) => {
+                      ch.subscribe(async (st: string) => {
+                        if (st === 'SUBSCRIBED') {
+                          try {
+                            await ch.send({
+                              type: 'broadcast',
+                              event: 'live_status',
+                              payload: { sessionId: session.id, courseId: session.courseId, status: 'live' },
+                            });
+                          } catch {}
+                          resolve();
+                        } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+                          resolve();
+                        }
+                      });
+                    }),
+                    new Promise<void>((resolve) => setTimeout(resolve, 700)),
+                  ]);
+                  try { sb.removeChannel(ch); } catch {}
+                } catch {}
+              }
+            }
+          }
           navigateToLiveSession(updated);
           return;
         }

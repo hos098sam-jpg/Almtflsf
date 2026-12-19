@@ -61,7 +61,7 @@ import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
 import { uploadOptimizedImage, compressImageFile } from '../utils/imageUtils';
 import { matchesUrlId } from '../utils/urlRouter';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import {
   redeemCourseAccessCodeViaSupabase,
   checkDirectCourseSubscription,
@@ -764,16 +764,35 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     void refreshCourseLiveSessions();
     const poll = setInterval(() => {
       void refreshCourseLiveSessions();
-    }, 10000);
+    }, 5000);
     const onLiveUpdated = () => {
       void refreshCourseLiveSessions();
     };
     window.addEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+
+    let sbCh: any = null;
+    if (isSupabaseConfigured()) {
+      try {
+        const sb = getSupabaseClient();
+        if (sb) {
+          sbCh = sb.channel(`live_course_${course.id}`, { config: { broadcast: { self: false } } });
+          sbCh
+            .on('broadcast', { event: 'live_status' }, () => {
+              void refreshCourseLiveSessions();
+            })
+            .subscribe();
+        }
+      } catch {}
+    }
+
     return () => {
       clearInterval(poll);
       window.removeEventListener('al_motafalsifa_live_sessions_updated', onLiveUpdated);
+      if (sbCh) {
+        try { getSupabaseClient()?.removeChannel(sbCh); } catch {}
+      }
     };
-  }, [hasAnyAgoraVideo, currentUser?.id, refreshCourseLiveSessions]);
+  }, [hasAnyAgoraVideo, currentUser?.id, course.id, refreshCourseLiveSessions]);
 
   useEffect(() => {
     if (!hasAnyAgoraVideo) return;
@@ -785,6 +804,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     Boolean(
       vid &&
         (vid.sourceType === 'agora' ||
+          Boolean(vid.agoraChannel) ||
+          Boolean(vid.liveSessionId) ||
           String((vid as any).originalUrl || vid.url || '').startsWith('agora://'))
     );
 
@@ -794,7 +815,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       const byId = courseLiveSessions.find((s) => s.id === vid.liveSessionId);
       if (byId) return byId;
     }
-    const byLessonVid = courseLiveSessions.find((s) => s.lessonVideoId === vid.id);
+    const byLessonVid = courseLiveSessions.find((s) => s.lessonVideoId && s.lessonVideoId === vid.id);
     if (byLessonVid) return byLessonVid;
     const vidRawUrl = String((vid as any).originalUrl || vid.url || '');
     const channel = (vid.agoraChannel || (vidRawUrl.startsWith('agora://') ? vidRawUrl.replace(/^agora:\/\//, '') : '')).trim();
@@ -802,10 +823,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       const byChannel = courseLiveSessions.find((s) => s.agoraChannel === channel);
       if (byChannel) return byChannel;
     }
-    const byTitle = courseLiveSessions.find((s) => s.title && s.title.trim() === vid.title?.trim());
+    const byTitle = courseLiveSessions.find((s) => s.title && vid.title && s.title.trim() === vid.title.trim());
     if (byTitle) return byTitle;
-    const totalVideosCount = (course.lessons || []).reduce((acc, l) => acc + (l.videos || []).length, 0);
-    if (totalVideosCount === 1 && courseLiveSessions.length === 1) {
+    const allAgoraVideosCount = (course.lessons || []).reduce(
+      (acc, l) => acc + (l.videos || []).filter((v) => isAgoraVideoItem(v)).length,
+      0
+    );
+    if (allAgoraVideosCount === 1 && courseLiveSessions.length === 1) {
       return courseLiveSessions[0];
     }
     return null;
@@ -889,6 +913,35 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           const json = await res.json().catch(() => null);
           if (res.ok && json?.session) {
             setCourseLiveSessions((prev) => prev.map((s) => (s.id === json.session.id ? json.session : s)));
+            window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+            if (isSupabaseConfigured()) {
+              try {
+                const sb = getSupabaseClient();
+                if (sb) {
+                  const ch = sb.channel(`live_course_${course.id}`, { config: { broadcast: { self: false } } });
+                  await Promise.race([
+                    new Promise<void>((resolve) => {
+                      ch.subscribe(async (st: string) => {
+                        if (st === 'SUBSCRIBED') {
+                          try {
+                            await ch.send({
+                              type: 'broadcast',
+                              event: 'live_status',
+                              payload: { sessionId: json.session.id, courseId: course.id, status: 'live' },
+                            });
+                          } catch {}
+                          resolve();
+                        } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+                          resolve();
+                        }
+                      });
+                    }),
+                    new Promise<void>((resolve) => setTimeout(resolve, 600)),
+                  ]);
+                  try { sb.removeChannel(ch); } catch {}
+                }
+              } catch {}
+            }
             navigateToDedicatedLiveStudio(json.session);
             setIsPreparingLiveStudio(false);
             return;
@@ -941,6 +994,37 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             if (stJson?.session) targetSession = stJson.session;
           }
           setCourseLiveSessions((prev) => [targetSession, ...prev.filter((s) => s.id !== targetSession.id)]);
+          if (targetSession.status === 'live') {
+            window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+            if (isSupabaseConfigured()) {
+              try {
+                const sb = getSupabaseClient();
+                if (sb) {
+                  const ch = sb.channel(`live_course_${course.id}`, { config: { broadcast: { self: false } } });
+                  await Promise.race([
+                    new Promise<void>((resolve) => {
+                      ch.subscribe(async (st: string) => {
+                        if (st === 'SUBSCRIBED') {
+                          try {
+                            await ch.send({
+                              type: 'broadcast',
+                              event: 'live_status',
+                              payload: { sessionId: targetSession.id, courseId: course.id, status: 'live' },
+                            });
+                          } catch {}
+                          resolve();
+                        } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+                          resolve();
+                        }
+                      });
+                    }),
+                    new Promise<void>((resolve) => setTimeout(resolve, 600)),
+                  ]);
+                  try { sb.removeChannel(ch); } catch {}
+                }
+              } catch {}
+            }
+          }
           navigateToDedicatedLiveStudio(targetSession);
           setIsPreparingLiveStudio(false);
           return;

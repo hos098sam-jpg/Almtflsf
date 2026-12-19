@@ -105,6 +105,10 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
   const agoraClientRef = useRef<IAgoraRTCClient | null>(null);
   const localAudioTrackRef = useRef<ILocalAudioTrack | null>(null);
   const localScreenTrackRef = useRef<ILocalVideoTrack | null>(null);
+  const localBoardTrackRef = useRef<ILocalVideoTrack | null>(null);
+  const boardCaptureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isPublishingBoardRef = useRef<boolean>(false);
+  const externalScreenActiveRef = useRef<boolean>(false);
   const remoteScreenTrackRef = useRef<IRemoteVideoTrack | null>(null);
   const remoteScreenUidRef = useRef<string | null>(null);
   const remoteAudioTracksRef = useRef<Map<string, IRemoteAudioTrack>>(new Map());
@@ -129,10 +133,12 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
   activeAgoraAccountRef.current = activeAgoraAccount;
   const [micEnabled, setMicEnabled] = useState<boolean>(false);
   const [screenSharing, setScreenSharing] = useState<boolean>(false);
+  const [isExternalScreenMode, setIsExternalScreenMode] = useState<boolean>(false);
   const [isStageCropped, setIsStageCropped] = useState<boolean>(false);
   const [hasRemoteScreenVideo, setHasRemoteScreenVideo] = useState<boolean>(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [boardCanvasReady, setBoardCanvasReady] = useState<boolean>(false);
 
   // Session live status & notices
   const [sessionStatus, setSessionStatus] = useState<'scheduled' | 'live' | 'ended'>(
@@ -558,12 +564,25 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
 
     const screenTrack = localScreenTrackRef.current;
     localScreenTrackRef.current = null;
+    externalScreenActiveRef.current = false;
     if (screenTrack) {
       try {
         screenTrack.stop();
       } catch {}
       try {
         screenTrack.close();
+      } catch {}
+    }
+
+    const boardTrack = localBoardTrackRef.current;
+    localBoardTrackRef.current = null;
+    isPublishingBoardRef.current = false;
+    if (boardTrack) {
+      try {
+        boardTrack.stop();
+      } catch {}
+      try {
+        boardTrack.close();
       } catch {}
     }
 
@@ -833,6 +852,33 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           return;
         }
         setAgoraStatus('live');
+
+        // Check already published remote users on join
+        for (const remoteUser of client.remoteUsers) {
+          if (remoteUser.hasAudio) {
+            try {
+              await client.subscribe(remoteUser, 'audio');
+              if (remoteUser.audioTrack) {
+                remoteAudioTracksRef.current.set(String(remoteUser.uid), remoteUser.audioTrack);
+                remoteUser.audioTrack.play();
+              }
+            } catch {}
+          }
+          if (remoteUser.hasVideo && !isTeacher) {
+            try {
+              await client.subscribe(remoteUser, 'video');
+              if (remoteUser.videoTrack) {
+                remoteScreenTrackRef.current = remoteUser.videoTrack;
+                remoteScreenUidRef.current = String(remoteUser.uid);
+                if (screenShareStageRef.current) {
+                  screenShareStageRef.current.innerHTML = '';
+                  remoteUser.videoTrack.play(screenShareStageRef.current, { fit: 'contain' });
+                }
+                setHasRemoteScreenVideo(true);
+              }
+            } catch {}
+          }
+        }
       } catch (err: any) {
         if (createdClient && agoraClientRef.current === createdClient) {
           agoraClientRef.current = null;
@@ -857,6 +903,98 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     },
     [session.agoraChannel, session.courseId, session.id, isTeacher, leaveAgoraLiveRoom]
   );
+
+  // Callback wired to LiveWhiteboardStage composite canvas
+  const handleCaptureCanvasReady = useCallback((canvas: HTMLCanvasElement | null) => {
+    boardCaptureCanvasRef.current = canvas;
+    setBoardCanvasReady(Boolean(canvas));
+  }, []);
+
+  // Automatically publish the live whiteboard/PDF/image composite stream to Agora
+  // (no browser screen-share permission popup required; works on tablets, mobile, desktop).
+  const startBoardAutoBroadcast = useCallback(async () => {
+    if (!isTeacher) return;
+    const client = agoraClientRef.current;
+    const canvas = boardCaptureCanvasRef.current;
+    if (
+      !client ||
+      client.connectionState !== 'CONNECTED' ||
+      !canvas ||
+      externalScreenActiveRef.current ||
+      localBoardTrackRef.current ||
+      localScreenTrackRef.current ||
+      isPublishingBoardRef.current ||
+      sessionStatusRef.current === 'ended'
+    ) {
+      return;
+    }
+
+    isPublishingBoardRef.current = true;
+    try {
+      const stream = (canvas as any).captureStream?.(15) as MediaStream | undefined;
+      const videoTrack = stream?.getVideoTracks?.()[0];
+      if (!videoTrack) {
+        isPublishingBoardRef.current = false;
+        return;
+      }
+      const customTrack = AgoraRTC.createCustomVideoTrack({
+        mediaStreamTrack: videoTrack,
+        optimizationMode: 'detail',
+      });
+      if (
+        !isMountedRef.current ||
+        (sessionStatusRef.current as 'scheduled' | 'live' | 'ended') === 'ended' ||
+        agoraClientRef.current !== client ||
+        externalScreenActiveRef.current
+      ) {
+        try {
+          customTrack.stop();
+          customTrack.close();
+        } catch {}
+        return;
+      }
+      localBoardTrackRef.current = customTrack;
+      await client.publish([customTrack]);
+      setScreenSharing(true);
+      setIsExternalScreenMode(false);
+      setIsStageCropped(true);
+    } catch {
+      // Keep teacher studio functional even if canvas capture is unavailable
+      if (localBoardTrackRef.current) {
+        try {
+          localBoardTrackRef.current.stop();
+          localBoardTrackRef.current.close();
+        } catch {}
+        localBoardTrackRef.current = null;
+      }
+    } finally {
+      isPublishingBoardRef.current = false;
+    }
+  }, [isTeacher]);
+
+  const stopBoardAutoBroadcast = useCallback(async () => {
+    const client = agoraClientRef.current;
+    const boardTrack = localBoardTrackRef.current;
+    if (boardTrack) {
+      localBoardTrackRef.current = null;
+      try {
+        if (client && client.connectionState === 'CONNECTED') {
+          await client.unpublish(boardTrack);
+        }
+      } catch {}
+      try {
+        boardTrack.stop();
+        boardTrack.close();
+      } catch {}
+    }
+  }, []);
+
+  // Automatically start broadcasting the live board whenever teacher connects to Agora
+  useEffect(() => {
+    if (isTeacher && agoraStatus === 'live' && sessionStatus !== 'ended' && boardCanvasReady && !isExternalScreenMode) {
+      void startBoardAutoBroadcast();
+    }
+  }, [isTeacher, agoraStatus, sessionStatus, boardCanvasReady, isExternalScreenMode, startBoardAutoBroadcast]);
 
   // Join automatically: teachers while session isn't ended; students only once session is live
   const shouldJoinAgora = isTeacher ? sessionStatus !== 'ended' : sessionStatus === 'live';
@@ -1076,69 +1214,74 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
     }
   };
 
-  const stopScreenShare = useCallback(async () => {
+  const stopScreenShare = useCallback(async (resumeBoard = true) => {
     const client = agoraClientRef.current;
     const screenTrack = localScreenTrackRef.current;
+    externalScreenActiveRef.current = false;
     if (screenTrack) {
+      localScreenTrackRef.current = null;
       try {
-        if (client) await client.unpublish(screenTrack);
+        if (client && client.connectionState === 'CONNECTED') await client.unpublish(screenTrack);
       } catch {}
       try {
         screenTrack.stop();
         screenTrack.close();
       } catch {}
-      localScreenTrackRef.current = null;
     }
-    setScreenSharing(false);
+    setIsExternalScreenMode(false);
     setIsStageCropped(false);
-  }, []);
+    if (resumeBoard && isTeacher && agoraClientRef.current && agoraClientRef.current.connectionState === 'CONNECTED' && sessionStatusRef.current !== 'ended') {
+      await startBoardAutoBroadcast();
+    } else {
+      setScreenSharing(false);
+    }
+  }, [isTeacher, startBoardAutoBroadcast]);
 
   const stopScreenShareRef = useRef(stopScreenShare);
   stopScreenShareRef.current = stopScreenShare;
 
   const toggleScreenShare = async () => {
     const client = agoraClientRef.current;
-    if (!client) {
+    if (!client || client.connectionState !== 'CONNECTED') {
       showNotice('بانتظار اكتمال الاتصال بخادم البث...', 'info');
       return;
     }
-    if (screenSharing || localScreenTrackRef.current) {
-      await stopScreenShare();
-      showNotice('تم إيقاف مشاركة الشاشة.', 'info');
+    if (isExternalScreenMode || localScreenTrackRef.current) {
+      await stopScreenShare(true);
+      showNotice('تم إيقاف مشاركة الشاشة الخارجية والعودة لبث السبورة تلقائياً.', 'info');
+      return;
+    }
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      showNotice('بث السبورة شغال تلقائياً للطلاب. هذا المتصفح لا يدعم مشاركة نوافذ خارجية إضافية.', 'info');
       return;
     }
 
     try {
-      // High-detail 1080p @ 30fps screen track tuned for crisp whiteboard & PDF text
-      const screenResult = await AgoraRTC.createScreenVideoTrack(
-        {
-          encoderConfig: '1080p_2',
-          optimizationMode: 'detail',
-          screenScenarioType: 'Document',
-          displaySurface: 'browser',
-          selfBrowserSurface: 'include',
-        },
-        'disable'
-      );
+      // Cross-browser safe screen share options (works on Chrome, Edge, Firefox, Android Chrome where supported)
+      let screenResult: any;
+      try {
+        screenResult = await AgoraRTC.createScreenVideoTrack(
+          {
+            encoderConfig: '1080p_1',
+            optimizationMode: 'detail',
+          },
+          'disable'
+        );
+      } catch (firstErr: any) {
+        const msg = String(firstErr?.name || firstErr?.message || '').toLowerCase();
+        if (msg.includes('notallowed') || msg.includes('abort') || msg.includes('permission') || msg.includes('cancel')) {
+          throw firstErr;
+        }
+        screenResult = await AgoraRTC.createScreenVideoTrack({ optimizationMode: 'detail' }, 'disable');
+      }
       const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
 
-      // On Chromium, if the teacher shares the current browser tab, crop cleanly to the whiteboard stage
-      // so students see only the board/PDF full-screen without sidebars or private Q&A.
-      let cropped = false;
-      try {
-        const CropTargetApi = (window as any).CropTarget;
-        const mediaTrack = screenTrack.getMediaStreamTrack?.() as any;
-        if (CropTargetApi?.fromElement && typeof mediaTrack?.cropTo === 'function' && stageCaptureRef.current) {
-          const target = await CropTargetApi.fromElement(stageCaptureRef.current);
-          await mediaTrack.cropTo(target);
-          cropped = true;
-        }
-      } catch {
-        cropped = false;
-      }
+      // Mark external screen active & stop board canvas stream before publishing screen track
+      externalScreenActiveRef.current = true;
+      await stopBoardAutoBroadcast();
 
-      // Publish screenTrack and microphone audioTrack together in the exact same session call
-      // for locked RTP timestamp sync (zero audio-drawing drift).
+      // Publish screenTrack and microphone audioTrack together if mic isn't created yet
       let newlyCreatedAudio: ILocalAudioTrack | null = null;
       if (!localAudioTrackRef.current && !micExplicitlyMutedRef.current) {
         try {
@@ -1159,6 +1302,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
         if (newlyCreatedAudio) {
           try { newlyCreatedAudio.stop(); newlyCreatedAudio.close(); } catch {}
         }
+        externalScreenActiveRef.current = false;
         return;
       }
 
@@ -1172,19 +1316,24 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
       }
 
       screenTrack.on('track-ended', () => {
-        stopScreenShareRef.current().catch(() => {});
+        stopScreenShareRef.current(true).catch(() => {});
       });
 
       setScreenSharing(true);
-      setIsStageCropped(cropped);
-      showNotice(
-        cropped
-          ? 'تم بدء بث مساحة السبورة والملف بدقة عالية متزامناً مع الصوت.'
-          : 'تم بدء بث الشاشة بدقة عالية (1080p • 30fps) متزامناً مع الصوت.',
-        'success'
-      );
-    } catch {
-      showNotice('تم إلغاء مشاركة الشاشة أو غير مدعومة في هذا المتصفح.', 'error');
+      setIsExternalScreenMode(true);
+      setIsStageCropped(false);
+      showNotice('تم بدء مشاركة شاشة الجهاز للطلاب بدقة عالية.', 'success');
+    } catch (err: any) {
+      externalScreenActiveRef.current = false;
+      const errName = String(err?.name || err?.code || '').toLowerCase();
+      if (errName.includes('notallowed') || errName.includes('abort') || errName.includes('cancel')) {
+        showNotice('تم إلغاء مشاركة الشاشة الخارجية — بث السبورة مستمر للطلاب تلقائياً.', 'info');
+      } else {
+        showNotice('تعذر فتح مشاركة الشاشة الخارجية في هذا المتصفح — بث السبورة مستمر للطلاب تلقائياً.', 'info');
+      }
+      if (!localBoardTrackRef.current) {
+        void startBoardAutoBroadcast();
+      }
     }
   };
 
@@ -1209,6 +1358,38 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           ...(nextStatus === 'ended' ? { approvedSpeakerIds: [] } : {}),
           ...(data.session || {}),
         });
+        // Broadcast course-level realtime event so students on the course page / hub see early starts instantly
+        try {
+          window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+          if (isSupabaseConfigured()) {
+            const sb = getSupabaseClient();
+            if (sb && session.courseId) {
+              const courseCh = sb.channel(`live_course_${session.courseId}`, {
+                config: { broadcast: { self: false } },
+              });
+              await Promise.race([
+                new Promise<void>((resolve) => {
+                  courseCh.subscribe(async (st: string) => {
+                    if (st === 'SUBSCRIBED') {
+                      try {
+                        await courseCh.send({
+                          type: 'broadcast',
+                          event: 'live_status',
+                          payload: { sessionId: session.id, courseId: session.courseId, status: nextStatus },
+                        });
+                      } catch {}
+                      resolve();
+                    } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+                      resolve();
+                    }
+                  });
+                }),
+                new Promise<void>((resolve) => setTimeout(resolve, 900)),
+              ]);
+              try { sb.removeChannel(courseCh); } catch {}
+            }
+          }
+        } catch {}
         if (nextStatus === 'ended') {
           // Rule 3: broadcast end-session signal across ALL channels & wait briefly to flush before unmount
           await sendSignal({
@@ -1223,7 +1404,10 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           onBack();
         } else {
           await sendSignal({ type: 'session:status', status: nextStatus }, { skipWs: wsConnected });
-          showNotice('البث المباشر مفتوح للطلاب الآن.', 'success');
+          if (!localBoardTrackRef.current && !localScreenTrackRef.current) {
+            void startBoardAutoBroadcast();
+          }
+          showNotice('البث المباشر مفتوح للطلاب الآن — السبورة تُبث تلقائياً.', 'success');
         }
       } else {
         showNotice(data?.error || 'تعذر تحديث حالة البث.', 'error');
@@ -1518,26 +1702,26 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
           {isTeacher && screenSharing && (
             <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E31B23]/15 border border-[#E31B23]/40 text-[11px] font-bold text-[#FFFFFF]">
               <span className="w-2 h-2 rounded-full bg-[#E31B23] animate-pulse" />
-              <span>{isStageCropped ? 'يبث مساحة السبورة' : 'يبث الشاشة الآن'}</span>
+              <span>{isExternalScreenMode ? 'يبث شاشة الجهاز' : isStageCropped ? 'السبورة تُبث تلقائياً' : 'يبث الشاشة الآن'}</span>
             </span>
           )}
         </div>
 
-        {/* Teacher Primary Broadcast Controls (Screen Share + Mic ONLY — NO Camera) */}
+        {/* Teacher Primary Broadcast Controls (Auto Whiteboard + Optional External Screen Share + Mic ONLY — NO Camera) */}
         {isTeacher && (
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={toggleScreenShare}
               className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
-                screenSharing
+                isExternalScreenMode
                   ? 'bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF]'
                   : 'bg-[#FFFFFF] hover:bg-[#F3F4F6] text-[#151515]'
               }`}
-              title={screenSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة الشاشة والصوت'}
+              title={isExternalScreenMode ? 'إيقاف شاشة الجهاز والعودة للسبورة' : 'مشاركة شاشة الجهاز / تطبيق خارجي (السبورة تُبث تلقائياً بالفعل)'}
             >
-              {screenSharing ? <MonitorOff className="w-3.5 h-3.5" /> : <MonitorUp className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{screenSharing ? 'إيقاف الشاشة' : 'مشاركة الشاشة'}</span>
+              {isExternalScreenMode ? <MonitorOff className="w-3.5 h-3.5" /> : <MonitorUp className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{isExternalScreenMode ? 'العودة للسبورة' : 'مشاركة شاشة الجهاز'}</span>
             </button>
 
             <button
@@ -1918,6 +2102,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                 pdfPage={pdfPage}
                 onPdfPageChange={setPdfPage}
                 screenSharing={screenSharing}
+                onCaptureCanvasReady={handleCaptureCanvasReady}
               />
             </main>
 
@@ -2115,20 +2300,34 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                 </button>
               </div>
             ) : !hasRemoteScreenVideo ? (
-              <div className="relative z-20 max-w-md mx-auto p-6 text-center space-y-3 pointer-events-none">
+              <div className="relative z-20 max-w-md mx-auto p-6 text-center space-y-3">
                 <div className="w-14 h-14 mx-auto rounded-2xl bg-[#16161A] border border-[#27272A] flex items-center justify-center text-[#E31B23]">
-                  <MonitorUp className="w-7 h-7 animate-pulse" />
+                  {agoraStatus === 'error' ? <ShieldAlert className="w-7 h-7" /> : <MonitorUp className="w-7 h-7 animate-pulse" />}
                 </div>
                 <h3 className="text-base sm:text-lg font-black text-[#FFFFFF]">
-                  {agoraStatus === 'connecting'
+                  {agoraStatus === 'error'
+                    ? 'تعذر الاتصال بخادم البث المباشر'
+                    : agoraStatus === 'connecting'
                     ? 'جاري الاتصال بالبث المباشر...'
-                    : 'في انتظار مشاركة شاشة المعلمة'}
+                    : 'جاري تحميل شاشة الشرح من المعلمة...'}
                 </h3>
                 <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                  {agoraStatus === 'live'
-                    ? 'أنت متصل الآن بالبث المباشر. ستظهر السبورة والملف فور بدء المعلمة لمشاركة الشاشة.'
+                  {agoraStatus === 'error'
+                    ? (agoraError || 'يرجى التأكد من اتصالك بالإنترنت ثم الضغط على إعادة الاتصال.')
+                    : agoraStatus === 'live'
+                    ? 'أنت متصل الآن بالبث المباشر. ستظهر السبورة والملف تلقائياً فور جاهزية بث المعلمة.'
                     : 'لحظات وسيبدأ العرض مباشرة مع الصوت.'}
                 </p>
+                {agoraStatus === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => void joinAgoraLiveRoom(activeAgoraAccount, true, true)}
+                    className="px-5 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-[#FFFFFF] text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة الاتصال</span>
+                  </button>
+                )}
               </div>
             ) : null}
 

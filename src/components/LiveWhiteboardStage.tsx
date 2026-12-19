@@ -72,6 +72,7 @@ export interface LiveWhiteboardStageProps {
   pdfPage: number;
   onPdfPageChange: (page: number) => void;
   screenSharing: boolean;
+  onCaptureCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
 }
 
 const PEN_COLORS: Array<{ hex: string; label: string }> = [
@@ -271,6 +272,7 @@ export const LiveWhiteboardStage: React.FC<LiveWhiteboardStageProps> = ({
   pdfPage,
   onPdfPageChange,
   screenSharing,
+  onCaptureCanvasReady,
 }) => {
   const [tool, setTool] = useState<BoardTool>('pen');
   const [color, setColor] = useState<string>('#E31B23');
@@ -291,6 +293,8 @@ export const LiveWhiteboardStage: React.FC<LiveWhiteboardStageProps> = ({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+  const slideImgRef = useRef<HTMLImageElement>(null);
+  const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocCacheRef = useRef<{ url: string; doc: any } | null>(null);
   const pdfRenderTaskRef = useRef<any>(null);
   const isDrawingRef = useRef<boolean>(false);
@@ -298,6 +302,10 @@ export const LiveWhiteboardStage: React.FC<LiveWhiteboardStageProps> = ({
   const eraseSnapshotTakenRef = useRef<boolean>(false);
   const canvasCssSizeRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
   const textInputRef = useRef<HTMLTextAreaElement>(null);
+  const templateRef = useRef<BoardTemplate>(template);
+  templateRef.current = template;
+  const activeFileRef = useRef<StudioFileItem | null>(activeFile);
+  activeFileRef.current = activeFile;
 
   const isFileReady = template === 'file' && Boolean(activeFile);
   const pageKey =
@@ -316,6 +324,120 @@ export const LiveWhiteboardStage: React.FC<LiveWhiteboardStageProps> = ({
     setPendingText(null);
     setImgBaseSize(null);
   }, [activeFile?.id, template]);
+
+  // Composite live whiteboard/PDF/image + annotations into an offscreen 1280x720 canvas
+  // so Agora can broadcast the stage automatically on all devices (no screen-share popup needed).
+  useEffect(() => {
+    if (!onCaptureCanvasReady) return;
+    const out = document.createElement('canvas');
+    out.width = 1280;
+    out.height = 720;
+    compositeCanvasRef.current = out;
+    const outCtx = out.getContext('2d');
+
+    const drawFrame = () => {
+      if (!outCtx) return;
+      const W = out.width;
+      const H = out.height;
+      const curTemplate = templateRef.current;
+      const curFile = activeFileRef.current;
+
+      // 1. Background template
+      if (curTemplate === 'dark') {
+        outCtx.fillStyle = '#151515';
+        outCtx.fillRect(0, 0, W, H);
+      } else if (curTemplate === 'lined') {
+        outCtx.fillStyle = '#FFFFFF';
+        outCtx.fillRect(0, 0, W, H);
+        outCtx.strokeStyle = '#E4E4E7';
+        outCtx.lineWidth = 1.5;
+        for (let y = 44; y < H; y += 44) {
+          outCtx.beginPath();
+          outCtx.moveTo(0, y);
+          outCtx.lineTo(W, y);
+          outCtx.stroke();
+        }
+        outCtx.strokeStyle = 'rgba(227, 27, 35, 0.30)';
+        outCtx.lineWidth = 2;
+        outCtx.beginPath();
+        outCtx.moveTo(W - 64, 0);
+        outCtx.lineTo(W - 64, H);
+        outCtx.stroke();
+      } else if (curTemplate === 'file') {
+        outCtx.fillStyle = '#0D0D0F';
+        outCtx.fillRect(0, 0, W, H);
+      } else {
+        outCtx.fillStyle = '#FFFFFF';
+        outCtx.fillRect(0, 0, W, H);
+      }
+
+      // Compute content draw rectangle (preserving aspect ratio)
+      const annotCanvas = canvasRef.current;
+      let drawX = 0;
+      let drawY = 0;
+      let drawW = W;
+      let drawH = H;
+
+      if (curTemplate === 'file' && curFile) {
+        if (curFile.type === 'pdf' && pdfCanvasRef.current && pdfCanvasRef.current.width > 0 && pdfCanvasRef.current.height > 0) {
+          const pc = pdfCanvasRef.current;
+          const scale = Math.min(W / pc.width, H / pc.height);
+          drawW = pc.width * scale;
+          drawH = pc.height * scale;
+          drawX = (W - drawW) / 2;
+          drawY = (H - drawH) / 2;
+          outCtx.fillStyle = '#FFFFFF';
+          outCtx.fillRect(drawX, drawY, drawW, drawH);
+          try {
+            outCtx.drawImage(pc, drawX, drawY, drawW, drawH);
+          } catch {}
+        } else if (curFile.type === 'image' && slideImgRef.current && slideImgRef.current.complete && slideImgRef.current.naturalWidth > 0) {
+          const img = slideImgRef.current;
+          const scale = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+          drawW = img.naturalWidth * scale;
+          drawH = img.naturalHeight * scale;
+          drawX = (W - drawW) / 2;
+          drawY = (H - drawH) / 2;
+          try {
+            outCtx.drawImage(img, drawX, drawY, drawW, drawH);
+          } catch {}
+        } else {
+          // Friendly dark board placeholder when no file is selected yet
+          outCtx.fillStyle = '#FFFFFF';
+          outCtx.font = 'bold 28px "Cairo", "Tajawal", system-ui, sans-serif';
+          outCtx.textAlign = 'center';
+          outCtx.textBaseline = 'middle';
+          outCtx.fillText('المعلمة تقوم بتجهيز ملف الشرح...', W / 2, H / 2);
+        }
+      }
+
+      // 2. Annotation layer directly on top in exact alignment
+      if (annotCanvas && annotCanvas.width > 0 && annotCanvas.height > 0) {
+        try {
+          if (curTemplate === 'file') {
+            outCtx.drawImage(annotCanvas, drawX, drawY, drawW, drawH);
+          } else {
+            const scale = Math.min(W / annotCanvas.width, H / annotCanvas.height);
+            const aw = annotCanvas.width * scale;
+            const ah = annotCanvas.height * scale;
+            const ax = (W - aw) / 2;
+            const ay = (H - ah) / 2;
+            outCtx.drawImage(annotCanvas, ax, ay, aw, ah);
+          }
+        } catch {}
+      }
+    };
+
+    drawFrame();
+    const timer = window.setInterval(drawFrame, 66);
+    onCaptureCanvasReady(out);
+
+    return () => {
+      window.clearInterval(timer);
+      onCaptureCanvasReady(null);
+      compositeCanvasRef.current = null;
+    };
+  }, [onCaptureCanvasReady]);
 
   const getPageElements = useCallback((key: string = pageKeyRef.current): BoardElement[] => {
     return pagesRef.current.get(key) || [];
@@ -825,6 +947,7 @@ export const LiveWhiteboardStage: React.FC<LiveWhiteboardStageProps> = ({
               ) : (
                 <div ref={surfaceRef} className="relative inline-block shrink-0 shadow-2xl rounded-lg overflow-hidden bg-[#16161A]">
                   <img
+                    ref={slideImgRef}
                     src={activeFile.url}
                     alt={activeFile.title}
                     draggable={false}

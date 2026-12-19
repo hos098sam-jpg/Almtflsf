@@ -1483,17 +1483,31 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   // Remove quiz from video
   const handleRemoveQuizFromVideo = (lessonId: string, videoId: string) => {
+    const targetLesson = lessons.find((l) => l.id === lessonId);
+    const targetVideo = (targetLesson?.videos || []).find((v) => v.id === videoId);
+    const removedQuizId = targetVideo?.quiz?.id || targetVideo?.quizId;
+    if (removedQuizId) {
+      deleteExamFromStore(removedQuizId, course.id).catch(() => {});
+    }
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
         return {
           ...l,
-          videos: l.videos.map((v) => (v.id === videoId ? { ...v, quiz: undefined, quizId: undefined } : v)),
+          videos: (l.videos || []).map((v) =>
+            v.id === videoId ? { ...v, quiz: undefined, quizId: undefined } : v
+          ),
+          exams: removedQuizId
+            ? (l.exams || []).filter((e) => e.id !== removedQuizId)
+            : l.exams,
         };
       }
       return l;
     });
 
-    commitLessons(updated);
+    const updatedGlobalExams = removedQuizId
+      ? (course.exams || []).filter((exam) => exam.id !== removedQuizId)
+      : course.exams;
+    commitLessons(updated, updatedGlobalExams);
   };
 
   // Delete Video
@@ -1701,7 +1715,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     setExamFormError('');
   };
 
-  // Delete Exam from lesson
+  // Delete Exam from lesson (and detach any matching video quiz reference)
   const handleDeleteExam = (lessonId: string, examId: string) => {
     deleteExamFromStore(examId, course.id).catch(() => {});
     const updated = lessons.map((l) => {
@@ -1709,6 +1723,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         return {
           ...l,
           exams: (l.exams || []).filter((e) => e.id !== examId),
+          videos: (l.videos || []).map((v) =>
+            v.quiz?.id === examId || v.quizId === examId
+              ? { ...v, quiz: undefined, quizId: undefined }
+              : v
+          ),
         };
       }
       return l;

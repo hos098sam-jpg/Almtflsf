@@ -1929,6 +1929,7 @@ export const onRequest = async (context) => {
       id: session.id,
       courseId: session.courseId,
       courseTitle: session.courseTitle,
+      lessonVideoId: session.lessonVideoId,
       title: session.title,
       description: session.description,
       teacherId: session.teacherId,
@@ -1979,7 +1980,12 @@ export const onRequest = async (context) => {
             .filter((row) => {
               const cd = row.catalog_data || {};
               const hasAgora = (cd.lessons || []).some((l) =>
-                (l?.videos || []).some((v) => v?.sourceType === 'agora' || Boolean(v?.agoraChannel) || String(v?.url || '').startsWith('agora://'))
+                (l?.videos || []).some((v) =>
+                  v?.sourceType === 'agora' ||
+                  Boolean(v?.agoraChannel) ||
+                  Boolean(v?.liveSessionId) ||
+                  String(v?.originalUrl || v?.url || '').startsWith('agora://')
+                )
               );
               const isEligible = cd.deliveryMode === 'live' || hasAgora;
               const isFreeOrEnrolled = enrolled.includes(String(row.id)) || Number(cd.price || 0) === 0;
@@ -4180,8 +4186,6 @@ export const onRequest = async (context) => {
         const [courseUpsert, mediaUpsert] = await Promise.all([
           serverSupabase.from('courses').upsert({
             id: String(course.id),
-            title: course.title || 'كورس جديد',
-            instructor_id: course.instructorId || user.id,
             catalog_data: catalogCourse,
             updated_at: nowIso,
           }, { onConflict: 'id' }),

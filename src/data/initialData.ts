@@ -1261,6 +1261,11 @@ export async function deleteExamFromStore(examId: string, courseId?: string): Pr
       const cLessons = (c.lessons || []).map((l) => ({
         ...l,
         exams: (l.exams || []).filter((e) => e && e.id !== examId),
+        videos: (l.videos || []).map((v) =>
+          v && (v.quiz?.id === examId || v.quizId === examId)
+            ? { ...v, quiz: undefined, quizId: undefined }
+            : v
+        ),
       }));
       return {
         ...c,

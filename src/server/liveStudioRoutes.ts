@@ -117,6 +117,7 @@ export function sanitizeSessionForCaller(session: any, userId: string, isStaff: 
     id: session.id,
     courseId: session.courseId,
     courseTitle: session.courseTitle,
+    lessonVideoId: session.lessonVideoId,
     title: session.title,
     description: session.description,
     teacherId: session.teacherId,
