@@ -12,6 +12,8 @@ import {
   Award,
   Calendar,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Course, CourseExam, ExamQuestion, StudentExamSubmission, User } from '../types';
 import {
@@ -319,10 +321,23 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
     return { all: allRows.length, exam, homework };
   }, [allRows]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 6;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab]);
+
   const filteredRows = useMemo(() => {
     if (activeTab === 'all') return allRows;
     return allRows.filter((r) => r.kind === activeTab);
   }, [allRows, activeTab]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const paginatedRows = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, currentPage, pageSize]);
 
   const handleRefresh = () => {
     if (isControlled) {
@@ -447,149 +462,184 @@ export const ExamSubmissionsHistorySection: React.FC<ExamSubmissionsHistorySecti
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto -mx-2 px-2">
-          <table className="w-full min-w-[720px] text-right border-collapse">
-            <thead>
-              <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] font-extrabold text-neutral-500 dark:text-neutral-400 bg-neutral-50/80 dark:bg-[#0D0D0F]">
-                <th className="py-3 px-3.5 rounded-r-xl w-24">المحاولة</th>
-                <th className="py-3 px-3.5">اسم الامتحان / الواجب</th>
-                <th className="py-3 px-3.5 text-center w-28">عدد الأسئلة</th>
-                <th className="py-3 px-3.5 w-48">الدرجة والنسبة المئوية</th>
-                <th className="py-3 px-3.5 w-52">تاريخ ووقت التسليم</th>
-                <th className="py-3 px-3.5 text-center rounded-l-xl w-36">التفاصيل</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80 text-xs">
-              {filteredRows.map((row) => {
-                const sub = row.submission;
-                const isUnderReview = sub.status === 'under_review';
-                const isPendingSync = sub.status === 'pending_sync';
-                const maxScore = Number(sub.maxScore) > 0 ? Number(sub.maxScore) : 100;
-                const totalScore = Number(sub.totalScore ?? sub.score ?? 0);
-                const percentage =
-                  sub.percentage !== undefined && sub.percentage !== null
-                    ? Math.round(Number(sub.percentage))
-                    : Math.round((totalScore / maxScore) * 100);
-                const isPassed = typeof sub.passed === 'boolean' ? sub.passed : percentage >= 60;
+        <div className="space-y-4">
+          <div className="overflow-x-auto -mx-2 px-2">
+            <table className="w-full min-w-[720px] text-right border-collapse">
+              <thead>
+                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] font-extrabold text-neutral-500 dark:text-neutral-400 bg-neutral-50/80 dark:bg-[#0D0D0F]">
+                  <th className="py-3 px-3.5 rounded-r-xl w-24">المحاولة</th>
+                  <th className="py-3 px-3.5">اسم الامتحان / الواجب</th>
+                  <th className="py-3 px-3.5 text-center w-28">عدد الأسئلة</th>
+                  <th className="py-3 px-3.5 w-48">الدرجة والنسبة المئوية</th>
+                  <th className="py-3 px-3.5 w-52">تاريخ ووقت التسليم</th>
+                  <th className="py-3 px-3.5 text-center rounded-l-xl w-36">التفاصيل</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80 text-xs">
+                {paginatedRows.map((row) => {
+                  const sub = row.submission;
+                  const isUnderReview = sub.status === 'under_review';
+                  const isPendingSync = sub.status === 'pending_sync';
+                  const maxScore = Number(sub.maxScore) > 0 ? Number(sub.maxScore) : 100;
+                  const totalScore = Number(sub.totalScore ?? sub.score ?? 0);
+                  const percentage =
+                    sub.percentage !== undefined && sub.percentage !== null
+                      ? Math.round(Number(sub.percentage))
+                      : Math.round((totalScore / maxScore) * 100);
+                  const isPassed = typeof sub.passed === 'boolean' ? sub.passed : percentage >= 60;
 
-                const pctBadgeClass = isPassed
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-                  : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] dark:border-[#E31B23]/30';
+                  const pctBadgeClass = isPassed
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                    : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/15 dark:text-[#FFFFFF] dark:border-[#E31B23]/30';
 
-                return (
-                  <tr
-                    key={row.rowKey}
-                    className="hover:bg-neutral-50/90 dark:hover:bg-neutral-900/50 transition-colors"
-                  >
-                    {/* Attempt # */}
-                    <td className="py-3.5 px-3.5 align-middle">
-                      <span className="inline-flex items-center justify-center min-w-[2.5rem] px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 font-black tabular-nums border border-neutral-200/80 dark:border-neutral-700">
-                        #{row.attemptNumber}
-                      </span>
-                    </td>
-
-                    {/* Exam Title + Course + Kind */}
-                    <td className="py-3.5 px-3.5 align-middle">
-                      <div className="space-y-0.5 max-w-xs">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-extrabold text-neutral-900 dark:text-white leading-snug">
-                            {row.examTitle}
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
-                              row.kind === 'homework'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30'
-                                : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/10 dark:text-[#FFFFFF] dark:border-[#E31B23]/30'
-                            }`}
-                          >
-                            {row.kind === 'homework' ? 'واجب' : 'امتحان'}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                          {row.courseTitle}
-                          {row.lessonTitle ? ` • ${row.lessonTitle}` : ''}
-                        </p>
-                      </div>
-                    </td>
-
-                    {/* Questions count */}
-                    <td className="py-3.5 px-3.5 align-middle text-center">
-                      <span className="font-extrabold text-neutral-700 dark:text-neutral-200 tabular-nums">
-                        {row.questionsCount !== null ? `${row.questionsCount} سؤال` : '—'}
-                      </span>
-                    </td>
-
-                    {/* Score & Percentage / Status Badge */}
-                    <td className="py-3.5 px-3.5 align-middle">
-                      {isPendingSync ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-700 border border-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700 font-extrabold text-[11px]">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>بانتظار المزامنة</span>
+                  return (
+                    <tr
+                      key={row.rowKey}
+                      className="hover:bg-neutral-50/90 dark:hover:bg-neutral-900/50 transition-colors"
+                    >
+                      {/* Attempt # */}
+                      <td className="py-3.5 px-3.5 align-middle">
+                        <span className="inline-flex items-center justify-center min-w-[2.5rem] px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 font-black tabular-nums border border-neutral-200/80 dark:border-neutral-700">
+                          #{row.attemptNumber}
                         </span>
-                      ) : isUnderReview ? (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 font-extrabold text-[11px]">
+                      </td>
+
+                      {/* Exam Title + Course + Kind */}
+                      <td className="py-3.5 px-3.5 align-middle">
+                        <div className="space-y-0.5 max-w-xs">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-extrabold text-neutral-900 dark:text-white leading-snug">
+                              {row.examTitle}
+                            </span>
+                            <span
+                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
+                                row.kind === 'homework'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30'
+                                  : 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/20 dark:bg-[#E31B23]/10 dark:text-[#FFFFFF] dark:border-[#E31B23]/30'
+                              }`}
+                            >
+                              {row.kind === 'homework' ? 'واجب' : 'امتحان'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                            {row.courseTitle}
+                            {row.lessonTitle ? ` • ${row.lessonTitle}` : ''}
+                          </p>
+                        </div>
+                      </td>
+
+                      {/* Questions count */}
+                      <td className="py-3.5 px-3.5 align-middle text-center">
+                        <span className="font-extrabold text-neutral-700 dark:text-neutral-200 tabular-nums">
+                          {row.questionsCount !== null ? `${row.questionsCount} سؤال` : '—'}
+                        </span>
+                      </td>
+
+                      {/* Score & Percentage / Status Badge */}
+                      <td className="py-3.5 px-3.5 align-middle">
+                        {isPendingSync ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-700 border border-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700 font-extrabold text-[11px]">
                             <Clock className="w-3.5 h-3.5" />
-                            <span>قيد التصحيح</span>
+                            <span>بانتظار المزامنة</span>
                           </span>
-                          <span className="block text-[10px] font-bold text-neutral-500 dark:text-neutral-400 tabular-nums">
-                            الاختياري: {totalScore} / {maxScore}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-black text-sm text-neutral-900 dark:text-white tabular-nums">
-                            {totalScore} / {maxScore}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-black text-[11px] tabular-nums ${pctBadgeClass}`}
-                          >
-                            {isPassed ? (
-                              <CheckCircle2 className="w-3 h-3" />
-                            ) : (
-                              <XCircle className="w-3 h-3" />
-                            )}
-                            <span>{percentage}%</span>
-                          </span>
-                        </div>
-                      )}
-                    </td>
+                        ) : isUnderReview ? (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 font-extrabold text-[11px]">
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>قيد التصحيح</span>
+                            </span>
+                            <span className="block text-[10px] font-bold text-neutral-500 dark:text-neutral-400 tabular-nums">
+                              الاختياري: {totalScore} / {maxScore}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-black text-sm text-neutral-900 dark:text-white tabular-nums">
+                              {totalScore} / {maxScore}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-black text-[11px] tabular-nums ${pctBadgeClass}`}
+                            >
+                              {isPassed ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <XCircle className="w-3 h-3" />
+                              )}
+                              <span>{percentage}%</span>
+                            </span>
+                          </div>
+                        )}
+                      </td>
 
-                    {/* Submitted Date & Time */}
-                    <td className="py-3.5 px-3.5 align-middle text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
-                      <span className="inline-flex items-start gap-1.5 leading-snug">
-                        <Calendar className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-0.5" />
-                        <span>{row.displayDate}</span>
-                      </span>
-                    </td>
+                      {/* Submitted Date & Time */}
+                      <td className="py-3.5 px-3.5 align-middle text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                        <span className="inline-flex items-start gap-1.5 leading-snug">
+                          <Calendar className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-0.5" />
+                          <span>{row.displayDate}</span>
+                        </span>
+                      </td>
 
-                    {/* Action Button */}
-                    <td className="py-3.5 px-3.5 align-middle text-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetSubId = String(
-                            row.submission.submissionId || (row.submission as any).id || ''
-                          );
-                          if (onViewReview && targetSubId) {
-                            onViewReview(targetSubId);
-                          } else if (targetSubId) {
-                            window.location.assign(
-                              `/userprofile/attempts/${encodeURIComponent(targetSubId)}`
+                      {/* Action Button */}
+                      <td className="py-3.5 px-3.5 align-middle text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetSubId = String(
+                              row.submission.submissionId || (row.submission as any).id || ''
                             );
-                          }
-                        }}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-900 hover:bg-[#E31B23] dark:bg-white dark:text-neutral-900 dark:hover:bg-[#E31B23] dark:hover:text-white text-white text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>عرض الإجابات</span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                            if (onViewReview && targetSubId) {
+                              onViewReview(targetSubId);
+                            } else if (targetSubId) {
+                              window.location.assign(
+                                `/userprofile/attempts/${encodeURIComponent(targetSubId)}`
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-900 hover:bg-[#E31B23] dark:bg-white dark:text-neutral-900 dark:hover:bg-[#E31B23] dark:hover:text-white text-white text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>عرض الإجابات</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {totalPages > 1 && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-neutral-200 dark:border-neutral-800 text-xs font-bold text-neutral-600 dark:text-neutral-300">
+              <span>
+                عرض الصفحة <span className="font-black text-neutral-900 dark:text-white">{currentPage}</span> من <span className="font-black text-neutral-900 dark:text-white">{totalPages}</span> (إجمالي النتائج: {filteredRows.length})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-40 transition-colors cursor-pointer inline-flex items-center gap-1 font-extrabold"
+                  title="الصفحة السابقة"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                  <span>السابق (&gt;)</span>
+                </button>
+                <span className="px-3 py-1.5 bg-neutral-100 dark:bg-neutral-800 rounded-lg font-black tabular-nums">
+                  {currentPage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={currentPage === totalPages}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-40 transition-colors cursor-pointer inline-flex items-center gap-1 font-extrabold"
+                  title="الصفحة التالية"
+                >
+                  <span>(&lt;) التالي</span>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

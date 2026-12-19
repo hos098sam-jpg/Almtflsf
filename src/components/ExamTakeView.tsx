@@ -1287,6 +1287,36 @@ ${rawQuestions
     const isPassed = !isUnderReview && (submission.percentage ?? 0) >= (exam.passingPercentage || 60);
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 font-['Cairo','Tajawal',sans-serif]" dir="rtl">
+        <div className="bg-gradient-to-br from-amber-500/10 via-amber-500/5 to-transparent border border-amber-300/60 dark:border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-3 text-right shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center font-black">
+              ✨
+            </span>
+            <h3 className="font-black text-sm sm:text-base text-neutral-900 dark:text-white">
+              تم تسليم الامتحان بنجاح يا صديقي 😍
+            </h3>
+          </div>
+          <div className="space-y-2 text-xs sm:text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed font-bold">
+            <p>
+              حاليًا امتحانك قيد التصحيح والنتيجة هتظهرلك بعد الانتهاء من تصحيح المقالي متقلقش!
+            </p>
+            <p className="font-extrabold text-[#E31B23]">
+              شكرًا لمجهودك، ونتمنى لك كل التوفيق والنجاح يا بطل! 💪🏻📚
+            </p>
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              ملحوظة يا صديقي ⚠️:- تصحيح المقالي بيستغرق من 24 ساعة لـ 48 ساعة 👀.
+            </p>
+            <div className="pt-2 border-t border-amber-200/50 dark:border-amber-500/20 space-y-1 text-xs text-neutral-600 dark:text-neutral-300">
+              <p className="font-extrabold">
+                💡 تقدر تتابع نتائج الواجبات والامتحانات الخاصة بك عن طريق صورة البروفايل هتختار <span className="text-[#E31B23]">حسابي</span> وبعد كدا <span className="text-[#E31B23]">نتائج الواجبات والاختبارات</span> ثم تختار نتائج الاختبارات عشان تتابع نتيجة الامتحان الشامل.
+              </p>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                لو لقيت أسهم (<span className="font-mono font-black">&lt; &gt;</span>) تحت الجدول تقدر تضغط عليها للتنقل بين الصفحات وعرض باقي النتائج.
+              </p>
+            </div>
+          </div>
+        </div>
+
         <div className="bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4">
