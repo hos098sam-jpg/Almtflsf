@@ -3606,8 +3606,14 @@ export const onRequest = async (context) => {
         ? evaluateStudentDeviceBinding(normBase, deviceId, deviceName)
         : { allowed: true, updatedUser: normBase };
 
-      // Server always mints a brand-new UUID session token on every login so older sessions are immediately evicted
-      const nextToken = crypto.randomUUID();
+      // Accept a freshly generated UUID from the authenticated owner so localStorage,
+      // Supabase Realtime, and the server stay in sync without race-evicting the new device.
+      const prevDbToken = String(normBase?.current_session_token || normBase?.activeSessionId || '').trim();
+      const rawClientToken = String(body?.current_session_token || body?.activeSessionId || '').trim();
+      const isValidUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawClientToken);
+      const prevLoginMs = normBase?.lastLoginAt ? Date.parse(String(normBase.lastLoginAt)) || 0 : 0;
+      const recentlyWrittenSameToken = Boolean(prevDbToken && rawClientToken === prevDbToken && prevLoginMs && Date.now() - prevLoginMs < 15000);
+      const nextToken = isValidUuid && (rawClientToken !== prevDbToken || recentlyWrittenSameToken) ? rawClientToken : crypto.randomUUID();
       const nowIso = new Date().toISOString();
       const updatedProfile = {
         ...bindingEval.updatedUser,
@@ -3819,9 +3825,9 @@ export const onRequest = async (context) => {
             ''
         ).trim();
         const currentSessionToken = String(norm?.current_session_token || norm?.activeSessionId || '').trim();
-        // Ignore a delayed logout from an evicted device; only the active
+        // Ignore a delayed or tokenless logout from an evicted device; only the active
         // session is allowed to clear the authoritative server-side token.
-        if (currentSessionToken && clientSessionToken && currentSessionToken !== clientSessionToken) {
+        if (currentSessionToken && (!clientSessionToken || currentSessionToken !== clientSessionToken)) {
           return new Response(JSON.stringify({ success: true, ignoredStaleLogout: true }), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders },
           });

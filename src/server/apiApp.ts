@@ -7251,8 +7251,13 @@ app.get("/api/auth/session-events", async (req, res) => {
 app.post("/api/auth/register-session", verifyCloudAuthToken, async (req: AuthenticatedRequest, res) => {
   try {
     const { userId, phone, deviceId, deviceName, deviceFingerprint } = req.body || {};
-    // Server always mints a brand-new UUID session token so logging in rotates the token and evicts older sessions
-    const freshServerToken = crypto.randomUUID();
+    const prevMeta = getStoredSessionMeta(userId, String(phone || '').replace(/\D/g, ''));
+    const rawClientToken = String(req.body?.current_session_token || req.body?.activeSessionId || "").trim();
+    const isValidUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawClientToken);
+    const freshServerToken =
+      isValidUuid && rawClientToken !== (prevMeta?.current_session_token || "")
+        ? rawClientToken
+        : crypto.randomUUID();
     const cleanFp = String(deviceFingerprint || req.headers["x-device-fingerprint"] || "").trim();
     if (!userId) {
       return res.status(400).json({ error: "Missing userId" });
@@ -7283,12 +7288,15 @@ app.post("/api/auth/register-session", verifyCloudAuthToken, async (req: Authent
       }
     }
 
+    const prevToken = String(existing?.current_session_token || existing?.activeSessionId || prevMeta?.current_session_token || "").trim();
+    const nextToken = isValidUuid && rawClientToken !== prevToken ? rawClientToken : crypto.randomUUID();
+
     // Server-authoritative: Rotate session token on server and evict previous sessions immediately!
     const storedToken = registerAuthoritativeUserSession({
       userId: existing?.id || userId,
       authUid: req.user?.uid || existing?.auth_uid || existing?.uid || undefined,
       phone: existing?.phone || cleanPhone,
-      sessionToken: freshServerToken,
+      sessionToken: nextToken || freshServerToken,
       deviceFingerprint: cleanFp,
       deviceId,
       role: existing?.role || req.user?.role || 'student',
@@ -7429,7 +7437,7 @@ app.post("/api/auth/logout", async (req, res) => {
     // A stale browser may send a delayed logout after a newer device has
     // already signed in. Never let that stale request clear the new session.
     const currentMeta = getStoredSessionMeta(uid, phone);
-    if (currentMeta?.current_session_token && clientSessionToken && currentMeta.current_session_token !== clientSessionToken) {
+    if (currentMeta?.current_session_token && (!clientSessionToken || currentMeta.current_session_token !== clientSessionToken)) {
       return res.json({ success: true, ignoredStaleLogout: true });
     }
 

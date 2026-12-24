@@ -273,7 +273,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 const client = getSupabaseClient();
                 const { data } = (await client?.auth.getSession()) || {};
                 if (data?.session) {
-                  await client?.auth.signOut().catch(() => {});
+                  await client?.auth.signOut({ scope: 'local' }).catch(() => {});
                 }
               }
             } catch {}

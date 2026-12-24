@@ -169,7 +169,7 @@ export function subscribeToSupabaseAuthChanges(
     }
     const profile = await fetchOwnSupabaseProfile(session.user);
     if ((profile as any)?._accountDeleted) {
-      await client.auth.signOut().catch(() => {});
+      await client.auth.signOut({ scope: 'local' }).catch(() => {});
       callback(null);
       return;
     }
@@ -749,7 +749,7 @@ export async function supabaseLoginWithIdentifier(
         void fetchOwnSupabaseProfile(authUser)
           .then(async (hydrated) => {
             if ((hydrated as any)?._accountDeleted) {
-              await client.auth.signOut().catch(() => {});
+              await client.auth.signOut({ scope: 'local' }).catch(() => {});
               options.onProfileHydrated?.(null, true);
               return;
             }
@@ -759,7 +759,7 @@ export async function supabaseLoginWithIdentifier(
       } else {
         profile = await fetchOwnSupabaseProfile(authUser);
         if ((profile as any)?._accountDeleted) {
-          await client.auth.signOut().catch(() => {});
+          await client.auth.signOut({ scope: 'local' }).catch(() => {});
           return { user: null, error: 'تم حذف هذا الحساب نهائياً من المنصة ولا يمكن تسجيل الدخول به.' };
         }
       }
@@ -1073,7 +1073,7 @@ export async function supabaseSignOut(): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
   try {
-    await client.auth.signOut();
+    await client.auth.signOut({ scope: 'local' });
   } catch {}
 }
 
@@ -1623,6 +1623,165 @@ export async function saveSingleUserToSupabase(user: User): Promise<boolean> {
   }
 }
 
+/**
+ * Updates ONLY the active session fields for the signed-in user in public.platform_users
+ * so a new login immediately triggers Realtime eviction on any older device without
+ * overwriting enrollment, wallet, or registration details.
+ */
+export async function updateOwnSessionTokenInSupabase(params: {
+  userId: string;
+  sessionToken: string;
+  device_fingerprint?: string;
+  currentDeviceId?: string;
+  currentDeviceName?: string;
+}): Promise<boolean> {
+  const client = getSupabaseClient();
+  const cleanId = String(params.userId || '').trim();
+  const cleanToken = String(params.sessionToken || '').trim();
+  if (!client || !cleanId || !cleanToken) return false;
+  try {
+    const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
+    const authUid = sessionData?.session?.user?.id || null;
+    if (!authUid) return false;
+
+    const loadOwnRow = async () => {
+      const byAuth = await withTimeout(
+        client
+          .from('platform_users')
+          .select('id, auth_uid, profile_data')
+          .eq('auth_uid', authUid)
+          .limit(1),
+        4000,
+        null
+      );
+      if (Array.isArray(byAuth?.data) && byAuth.data[0]?.id) return byAuth.data[0];
+      const byId = await withTimeout(
+        client
+          .from('platform_users')
+          .select('id, auth_uid, profile_data')
+          .eq('id', cleanId)
+          .limit(1),
+        4000,
+        null
+      );
+      return Array.isArray(byId?.data) && byId.data[0]?.id ? byId.data[0] : null;
+    };
+    const existingRow = await loadOwnRow();
+    if (!existingRow?.id) return false;
+
+    const nowIso = new Date().toISOString();
+    const prevProfile =
+      existingRow.profile_data && typeof existingRow.profile_data === 'object'
+        ? existingRow.profile_data
+        : {};
+    const nextProfile = {
+      ...prevProfile,
+      current_session_token: cleanToken,
+      activeSessionId: cleanToken,
+      ...(params.device_fingerprint ? { device_fingerprint: params.device_fingerprint } : {}),
+      ...(params.currentDeviceId ? { currentDeviceId: params.currentDeviceId } : {}),
+      ...(params.currentDeviceName ? { currentDeviceName: params.currentDeviceName } : {}),
+      isOnline: true,
+      lastLoginAt: nowIso,
+      lastActiveAt: nowIso,
+      lastSeenAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const { error } = await client
+      .from('platform_users')
+      .update({
+        profile_data: nextProfile,
+        updated_at: nowIso,
+      })
+      .eq('id', existingRow.id);
+
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clears the session token in public.platform_users ONLY if it still matches
+ * the token held by the logging-out device, preventing a stale logout from
+ * kicking out a newer device that has already signed in.
+ */
+export async function clearOwnSessionTokenIfMatchesInSupabase(
+  userId: string,
+  sessionToken: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  const cleanId = String(userId || '').trim();
+  const cleanToken = String(sessionToken || '').trim();
+  if (!client || !cleanId || !cleanToken) return false;
+  try {
+    const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
+    const authUid = sessionData?.session?.user?.id || null;
+    if (!authUid) return false;
+
+    const byAuth = await withTimeout(
+      client
+        .from('platform_users')
+        .select('id, auth_uid, profile_data')
+        .eq('auth_uid', authUid)
+        .limit(1),
+      4000,
+      null
+    );
+    let existingRow = Array.isArray(byAuth?.data) && byAuth.data[0]?.id ? byAuth.data[0] : null;
+    if (!existingRow) {
+      const byId = await withTimeout(
+        client
+          .from('platform_users')
+          .select('id, auth_uid, profile_data')
+          .eq('id', cleanId)
+          .limit(1),
+        4000,
+        null
+      );
+      existingRow = Array.isArray(byId?.data) && byId.data[0]?.id ? byId.data[0] : null;
+    }
+    if (!existingRow?.id) return false;
+
+    const prevProfile =
+      existingRow.profile_data && typeof existingRow.profile_data === 'object'
+        ? existingRow.profile_data
+        : {};
+    const storedToken = String(
+      prevProfile.current_session_token || prevProfile.activeSessionId || ''
+    ).trim();
+
+    if (storedToken && storedToken !== cleanToken) {
+      // Another device already owns the active session; never clear it!
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextProfile = {
+      ...prevProfile,
+      isOnline: false,
+      activeSessionId: '',
+      current_session_token: '',
+      lastSeenAt: nowIso,
+      lastLogoutAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const { error } = await client
+      .from('platform_users')
+      .update({
+        profile_data: nextProfile,
+        updated_at: nowIso,
+      })
+      .eq('id', existingRow.id);
+
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveUsersToSupabase(users: User[]): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client || !Array.isArray(users)) return false;
@@ -2042,6 +2201,108 @@ export async function enrollWithWalletViaSupabase(courseId: string): Promise<{
 // ============================================================================
 // Live Realtime Subscription (Syncs AI Studio <-> sozan.pages.dev Instantly)
 // ============================================================================
+
+export function subscribeToOwnSessionChanges(params: {
+  userId: string;
+  authUid?: string;
+  onSessionChanged: (incomingSessionId: string, lastLogoutAt?: string) => void;
+}): () => void {
+  if (!isSupabaseConfigured()) return () => {};
+  const client = getSupabaseClient();
+  const cleanId = String(params.userId || '').trim();
+  const cleanAuthUid = String(params.authUid || '').trim();
+  if (!client || (!cleanId && !cleanAuthUid)) return () => {};
+
+  let disposed = false;
+  let activeChannel: any = null;
+
+  const extractSessionFromRow = (row: any) => {
+    const prof =
+      row?.profile_data && typeof row.profile_data === 'object'
+        ? row.profile_data
+        : {};
+    const incomingToken = String(
+      row?.active_session_id ||
+        prof.current_session_token ||
+        prof.activeSessionId ||
+        ''
+    ).trim();
+    const lastLogoutAt = prof.lastLogoutAt ? String(prof.lastLogoutAt) : undefined;
+    return { incomingToken, lastLogoutAt };
+  };
+
+  void (async () => {
+    let resolvedRowId = cleanId;
+    try {
+      const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
+      const effectiveAuthUid = sessionData?.session?.user?.id || cleanAuthUid;
+
+      let initialRow: any = null;
+      if (effectiveAuthUid) {
+        const byAuth = await withTimeout(
+          client
+            .from('platform_users')
+            .select('id, auth_uid, profile_data')
+            .eq('auth_uid', effectiveAuthUid)
+            .limit(1),
+          4000,
+          null
+        );
+        if (Array.isArray(byAuth?.data) && byAuth.data[0]?.id) {
+          initialRow = byAuth.data[0];
+        }
+      }
+      if (!initialRow && cleanId) {
+        const byId = await withTimeout(
+          client
+            .from('platform_users')
+            .select('id, auth_uid, profile_data')
+            .eq('id', cleanId)
+            .limit(1),
+          4000,
+          null
+        );
+        if (Array.isArray(byId?.data) && byId.data[0]?.id) {
+          initialRow = byId.data[0];
+        }
+      }
+
+      if (disposed) return;
+      if (initialRow?.id) {
+        resolvedRowId = String(initialRow.id);
+        const { incomingToken, lastLogoutAt } = extractSessionFromRow(initialRow);
+        params.onSessionChanged(incomingToken, lastLogoutAt);
+      }
+    } catch {}
+
+    if (disposed) return;
+    const channelName = `session-guard-${resolvedRowId || cleanAuthUid}-${Math.random().toString(36).slice(2, 8)}`;
+    activeChannel = client
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'platform_users',
+          ...(resolvedRowId ? { filter: `id=eq.${resolvedRowId}` } : { filter: `auth_uid=eq.${cleanAuthUid}` }),
+        },
+        (payload: any) => {
+          if (disposed || !payload?.new) return;
+          const { incomingToken, lastLogoutAt } = extractSessionFromRow(payload.new);
+          params.onSessionChanged(incomingToken, lastLogoutAt);
+        }
+      )
+      .subscribe();
+  })();
+
+  return () => {
+    disposed = true;
+    try {
+      if (activeChannel) client.removeChannel(activeChannel);
+    } catch {}
+  };
+}
 
 export function subscribeToSupabaseRealtime(callbacks: {
   onCoursesUpdated?: () => void;

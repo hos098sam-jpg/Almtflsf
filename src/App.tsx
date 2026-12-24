@@ -149,7 +149,10 @@ import {
   DEFAULT_READ_TIMEOUT_MS,
   supabaseSignOut,
   subscribeToSupabaseAuthChanges,
+  subscribeToOwnSessionChanges,
   saveSingleUserToSupabase,
+  updateOwnSessionTokenInSupabase,
+  clearOwnSessionTokenIfMatchesInSupabase,
   fetchOwnSupabaseProfile,
 } from './lib/supabaseSync';
 
@@ -1000,7 +1003,7 @@ export default function App() {
   const concurrentLogoutCheckInFlightRef = useRef<boolean>(false);
 
   // Helper to force logout immediately when another device logs into the same student account
-  const triggerConcurrentDeviceLogout = (customMessage?: string) => {
+  const triggerConcurrentDeviceLogout = (customMessage?: string, options?: { forceImmediate?: boolean }) => {
     if (isLoggingOutRef.current) return;
     const activeMe = currentUserRef.current;
     // Enforce strictly on student accounts
@@ -1015,6 +1018,15 @@ export default function App() {
         return;
       }
     } catch {}
+
+    // When Supabase Realtime directly delivered a different active session token
+    // from public.platform_users, evict immediately without waiting on an extra API call
+    // that could fail or hang in preview/edge environments.
+    if (options?.forceImmediate) {
+      setSessionConflictNotice(customMessage || 'تم تسجيل الدخول من جهاز آخر');
+      void performLogout('login', { remoteCleanup: false });
+      return;
+    }
 
     if (concurrentLogoutCheckInFlightRef.current) return;
     concurrentLogoutCheckInFlightRef.current = true;
@@ -1259,7 +1271,7 @@ export default function App() {
       '';
     if (!token) return;
 
-    return connectRealtimeSessionWatcher({
+    const unsubWs = connectRealtimeSessionWatcher({
       userId: currentUser.id,
       phone: currentUser.phone,
       sessionToken: token,
@@ -1267,7 +1279,39 @@ export default function App() {
         triggerConcurrentLogoutRef.current(msg || 'تم تسجيل الدخول من جهاز آخر');
       },
     });
-  }, [currentUser?.id, currentUser?.role, currentUser?.current_session_token, currentUser?.activeSessionId]);
+
+    const unsubSupabaseSession = subscribeToOwnSessionChanges({
+      userId: currentUser.id,
+      authUid: currentUser.uid,
+      onSessionChanged: (incomingSessionId, lastLogoutAt) => {
+        if (isLoggingOutRef.current) return;
+        const activeMe = currentUserRef.current;
+        if (!activeMe || activeMe.role !== 'student') return;
+        const localTok =
+          getSessionToken() || activeMe.current_session_token || activeMe.activeSessionId || '';
+        const loginTs = Number(localStorage.getItem('al_motafalsifa_session_login_ts') || '0');
+        const pastGrace = !loginTs || Date.now() - loginTs > 2500;
+        if (!pastGrace || !localTok) return;
+
+        if (incomingSessionId && incomingSessionId !== localTok) {
+          triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر', { forceImmediate: true });
+          return;
+        }
+        if (!incomingSessionId && lastLogoutAt) {
+          const logoutTs = Date.parse(lastLogoutAt) || 0;
+          const myLoginTs = activeMe.lastLoginAt ? Date.parse(String(activeMe.lastLoginAt)) || loginTs : loginTs;
+          if (logoutTs && logoutTs > myLoginTs) {
+            triggerConcurrentLogoutRef.current('تم إنهاء الجلسة من جهاز آخر أو من الإدارة.', { forceImmediate: true });
+          }
+        }
+      },
+    });
+
+    return () => {
+      unsubWs();
+      unsubSupabaseSession();
+    };
+  }, [currentUser?.id, currentUser?.uid, currentUser?.role, currentUser?.current_session_token, currentUser?.activeSessionId]);
 
   // === SUPABASE AUTH & PROFILE SYNC LISTENER ===
   useEffect(() => {
@@ -1300,7 +1344,7 @@ export default function App() {
             incomingTok &&
             incomingTok !== localTok
           ) {
-            triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+            triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر', { forceImmediate: true });
             return;
           }
           const sbTs = sbUser.updatedAt ? Date.parse(sbUser.updatedAt) || 0 : 0;
@@ -1522,7 +1566,7 @@ export default function App() {
                   localTok &&
                   ((incomingTok && incomingTok !== localTok) || (!incomingTok && freshLogoutTs && freshLogoutTs > myLoginTs))
                 ) {
-                  triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر');
+                  triggerConcurrentLogoutRef.current('تم تسجيل الدخول من جهاز آخر', { forceImmediate: true });
                   return;
                 }
                 const previousStatus = currentMe.status;
@@ -2245,6 +2289,19 @@ export default function App() {
     setStudents(mergedUsersList);
 
     if (!isServerSessionRegistered) {
+      // Immediately push the fresh session token to public.platform_users so
+      // any older device receives the Realtime eviction event within milliseconds,
+      // even before /api/auth/register-session responds.
+      if (isSupabaseConfigured()) {
+        void updateOwnSessionTokenInSupabase({
+          userId: privileged.id,
+          sessionToken: newSessionId,
+          device_fingerprint: deviceInfo.fingerprintHash || privileged.device_fingerprint,
+          currentDeviceId: privileged.currentDeviceId || deviceInfo.deviceId,
+          currentDeviceName: privileged.currentDeviceName || deviceInfo.deviceName,
+        }).catch(() => {});
+      }
+
       void (async () => {
         const regTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
         try {
@@ -2500,17 +2557,8 @@ export default function App() {
             }),
           }).catch(() => {});
 
-          if (isSupabaseConfigured()) {
-            const nowIso = new Date().toISOString();
-            await saveSingleUserToSupabase({
-              ...activeUser,
-              isOnline: false,
-              activeSessionId: '',
-              current_session_token: '',
-              lastSeenAt: nowIso,
-              lastLogoutAt: nowIso,
-              updatedAt: nowIso,
-            }).catch(() => {});
+          if (isSupabaseConfigured() && activeSessionTok) {
+            await clearOwnSessionTokenIfMatchesInSupabase(activeUser.id, activeSessionTok).catch(() => {});
           }
         } catch {}
       })();
