@@ -198,7 +198,7 @@ export const TeacherShowcaseView: React.FC<TeacherShowcaseViewProps> = ({
                 </button>
               )}
               <a
-                href={`https://wa.me/201040672314?text=${encodeURIComponent(
+                href={`https://wa.me/201551955096?text=${encodeURIComponent(
                   `السلام عليكم، أود الاستفسار والاشتراك في كورسات ${teacher.gender === 'أنثى' ? 'الأستاذة' : 'الأستاذ'}: ${teacher.name} (${teacher.subject || ''}) على منصة المتفلسفة .`
                 )}`}
                 target="_blank"

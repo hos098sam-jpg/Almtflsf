@@ -278,8 +278,8 @@ const defaultSafePlatformSettings: PlatformSettings = {
   supervisorTitle: 'معلمة الفلسفة والمنطق',
   heroBannerImage: '/logo.png',
   announcementText: '',
-  contactPhone: '01040672314',
-  supportWhatsapp: '01040672314',
+  contactPhone: '01551955096',
+  supportWhatsapp: '01551955096',
 };
 
 export default function App() {
@@ -4382,7 +4382,7 @@ export default function App() {
                 </p>
                 <div className="flex flex-col items-start gap-3 md:flex-row md:items-center md:gap-4">
                   <a
-                    href="https://wa.me/201040672314"
+                    href="https://wa.me/201551955096"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex h-11 shrink-0 items-center gap-2.5 rounded-xl bg-emerald-700 px-5 text-sm font-bold whitespace-nowrap text-white transition-colors duration-150 hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0D0D0F]"

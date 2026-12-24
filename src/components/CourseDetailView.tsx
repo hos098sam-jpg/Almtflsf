@@ -1543,7 +1543,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     );
   }
 
-  const supervisorWhatsappLink = `https://wa.me/201040672314?text=${encodeURIComponent(
+  const supervisorWhatsappLink = `https://wa.me/201551955096?text=${encodeURIComponent(
     `مرحباً إدارة المنصة، أود الاشتراك في كورس (${course.title}) والحصول على كود التفعيل الخاص بي.`
   )}`;
 
@@ -1978,7 +1978,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-colors"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>تواصل واتساب مع الدعم الفني (01040672314)</span>
+                    <span>تواصل واتساب مع الدعم الفني (01551955096)</span>
                   </a>
                 </div>
               </div>
@@ -2608,7 +2608,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-all shadow-md shadow-emerald-200 flex items-center justify-center gap-2"
               >
                 <MessageCircle className="w-4 h-4" />
-                <span>تواصل مع الإدارة عبر واتساب (01040672314)</span>
+                <span>تواصل مع الإدارة عبر واتساب (01551955096)</span>
               </a>
             </div>
           </div>

@@ -44,8 +44,8 @@ interface LoginPageProps {
 }
 
 const formatSupportWhatsappNumber = (raw?: string) => {
-  const digits = String(raw || '01040672314').replace(/\D/g, '');
-  if (!digits) return '201040672314';
+  const digits = String(raw || '01551955096').replace(/\D/g, '');
+  if (!digits) return '201551955096';
   if (digits.startsWith('20')) return digits;
   if (digits.startsWith('0')) return `2${digits}`;
   return `20${digits}`;
@@ -60,7 +60,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onToggleTheme,
   sessionConflictNotice,
   onDismissSessionConflict,
-  supportWhatsapp = '01040672314',
+  supportWhatsapp = '01551955096',
 }) => {
   // Input fields
   const [identifier, setIdentifier] = useState('');
@@ -800,7 +800,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               {/* Forgot Password Mode -> Technical Support WhatsApp */}
               {isForgotMode && (() => {
-                const displaySupportPhone = String(supportWhatsapp || '01040672314').trim() || '01040672314';
+                const displaySupportPhone = String(supportWhatsapp || '01551955096').trim() || '01551955096';
                 const cleanStudentPhone = (forgotPhone || identifier).trim();
                 const waNumber = formatSupportWhatsappNumber(displaySupportPhone);
                 const waText = cleanStudentPhone

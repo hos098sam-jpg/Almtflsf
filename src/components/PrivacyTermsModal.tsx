@@ -377,13 +377,13 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <a
-                href="https://wa.me/201040672314"
+                href="https://wa.me/201551955096"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black transition-colors"
               >
                 <Phone className="w-3.5 h-3.5" />
-                <span>واتساب الدعم: 01040672314</span>
+                <span>واتساب الدعم: 01551955096</span>
               </a>
               <a
                 href="mailto:hos098sam@gmail.com"

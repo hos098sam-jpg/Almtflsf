@@ -131,7 +131,7 @@ class QuickDrawer extends StatelessWidget {
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('فتح محادثة واتساب الدعم الفني: 01040672314'),
+                          content: Text('فتح محادثة واتساب الدعم الفني: 01551955096'),
                           backgroundColor: Color(0xFF10B981),
                         ),
                       );

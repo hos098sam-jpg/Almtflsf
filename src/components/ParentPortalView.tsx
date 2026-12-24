@@ -160,7 +160,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       `أود الاستفسار ومتابعة أداء ابني. شكراً جزيلاً.`;
 
     const encoded = encodeURIComponent(msg);
-    openExternalWhatsapp(`https://wa.me/201040672314?text=${encoded}`);
+    openExternalWhatsapp(`https://wa.me/201551955096?text=${encoded}`);
   };
 
   // Handle Send Report directly to Guardian WhatsApp

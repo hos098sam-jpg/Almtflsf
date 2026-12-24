@@ -61,8 +61,8 @@ export const INITIAL_PLATFORM_SETTINGS: PlatformSettings = {
   supervisorTitle: 'معلمة مادة الفلسفة والمنطق للصف الأول الثانوي',
   heroBannerImage: '/logo.png',
   announcementText: '',
-  contactPhone: '+201040672314',
-  supportWhatsapp: '+201040672314',
+  contactPhone: '+201551955096',
+  supportWhatsapp: '+201551955096',
   homeSections: [
     { id: 'hero', visible: true, label: 'الواجهة الترحيبية الرئيسية (Hero Banner)' },
     { id: 'stats', visible: false, label: 'شريط الإحصائيات السريعة للمنصة' },
