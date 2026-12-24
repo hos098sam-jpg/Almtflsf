@@ -884,7 +884,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
   }, [registeredStudents, reportSearch]);
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-16" dir="rtl">
+    <div className="space-y-8 animate-fadeIn pb-16 min-w-0 w-full" dir="rtl">
       {/* Feedback Toast */}
       {toastMsg && (
         <div
@@ -899,7 +899,173 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Main Teacher Hub (/teacher/dashboard ONLY) — standalone pages never repeat the banner/KPIs/buttons */}
+      {/* Admin-Style Top Teacher Departments Navigation Bar (always visible across main sections; each tab has its own URL) */}
+      {!lockedAssistantMode &&
+        !managingLessonsCourse &&
+        !reportModalStudent &&
+        !isAssistantsModalOpen &&
+        !showCouponsModal &&
+        !selectedSubmission &&
+        !isAddCourseModalOpen && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2.5 sm:p-3.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-100 dark:border-slate-800 text-xs font-bold text-slate-500 dark:text-slate-400 px-1">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-black text-slate-900 dark:text-white text-sm">
+                أقسام لوحة المعلمة ({teacherDisplayName})
+              </span>
+              <span className="hidden sm:inline text-[11px] text-slate-400">| {teacherSubject}</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>القسم المفتوح:</span>
+                <span className="font-black text-[#E31B23]">
+                  {activeTab === 'home' && '🏠 نظرة عامة'}
+                  {activeTab === 'students' && '👥 الطلاب والاشتراكات'}
+                  {activeTab === 'courses' && '📚 إدارة الكورسات'}
+                  {activeTab === 'live' && '🔴 البث المباشر'}
+                  {activeTab === 'grading' && '📝 تصحيح المقالي'}
+                  {activeTab === 'scientific_support' && '💬 الدعم العلمي'}
+                  {activeTab === 'parent_reports' && '📲 تقارير أولياء الأمور'}
+                  {activeTab === 'assistants' && '🧑‍🏫 المعلمون المساعدون'}
+                  {activeTab === 'access_codes' && '🔑 أكواد الكورسات والشحن'}
+                  {activeTab === 'coupons' && '🏷️ كوبونات الخصم'}
+                  {activeTab === 'vodafone_cash' && '📱 فودافون كاش (SMS)'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-3 py-1.5 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>خروج</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700">
+            {[
+              {
+                tab: 'home' as const,
+                href: '/teacher/dashboard',
+                label: 'الرئيسية',
+                icon: BarChart3,
+                activeClass: 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-md',
+              },
+              {
+                tab: 'students' as const,
+                href: '/teacher/students',
+                label: 'الطلاب والاشتراكات',
+                count: registeredStudents.length,
+                icon: Users,
+                activeClass: 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/25',
+              },
+              {
+                tab: 'courses' as const,
+                href: '/teacher/courses',
+                label: 'إدارة الكورسات',
+                count: courses.length,
+                icon: BookOpen,
+                activeClass: 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/25',
+              },
+              {
+                tab: 'live' as const,
+                href: '/teacher/live',
+                label: 'البث المباشر',
+                icon: Radio,
+                activeClass: 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/25',
+              },
+              {
+                tab: 'grading' as const,
+                href: '/teacher/grading',
+                label: 'تصحيح المقالي',
+                count: pendingGradingCount,
+                icon: ClipboardCheck,
+                activeClass: 'bg-amber-600 text-white shadow-md shadow-amber-600/25',
+              },
+              {
+                tab: 'scientific_support' as const,
+                href: '/teacher/support',
+                label: 'الدعم العلمي',
+                count: unansweredQaCount,
+                icon: MessageSquare,
+                activeClass: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25',
+              },
+              {
+                tab: 'parent_reports' as const,
+                href: '/teacher/parent-reports',
+                label: 'تقارير أولياء الأمور',
+                icon: MessageCircle,
+                activeClass: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25',
+              },
+              {
+                tab: 'assistants' as const,
+                href: '/teacher/assistants',
+                label: 'المساعدون',
+                count: teacherAssistants.length,
+                icon: UserPlus,
+                activeClass: 'bg-[#151515] text-white shadow-md shadow-black/25',
+              },
+              {
+                tab: 'access_codes' as const,
+                href: '/teacher/access-codes',
+                label: 'الأكواد والشحن',
+                icon: Key,
+                activeClass: 'bg-slate-800 text-white shadow-md',
+              },
+              {
+                tab: 'coupons' as const,
+                href: '/teacher/coupons',
+                label: 'كوبونات الخصم',
+                icon: Percent,
+                activeClass: 'bg-[#E31B23] text-white shadow-md shadow-[#E31B23]/25',
+              },
+              {
+                tab: 'vodafone_cash' as const,
+                href: '/teacher/wallet',
+                label: 'فودافون كاش',
+                icon: Smartphone,
+                activeClass: 'bg-amber-500 text-slate-950 shadow-md',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.tab;
+              return (
+                <a
+                  key={item.tab}
+                  href={item.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setActiveTab(item.tab);
+                  }}
+                  className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                    isActive
+                      ? item.activeClass
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                  {typeof item.count === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Main Teacher Overview (/teacher/dashboard) */}
       {!lockedAssistantMode &&
         activeTab === 'home' &&
         !(
@@ -911,101 +1077,59 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
           isAssistantsModalOpen
         ) && (
         <>
-          <section className="rounded-[32px] bg-gradient-to-l from-slate-950 via-[#151515] to-slate-900 p-6 sm:p-8 text-white shadow-xl">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-[#E31B23]/40 border border-[#E31B23]/30 flex items-center justify-center text-white shrink-0 shadow-lg">
-                  <GraduationCap className="w-8 h-8 text-amber-300" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-black text-amber-300 bg-amber-400/20 px-2.5 py-0.5 rounded-full border border-amber-400/30">
-                      لوحة إدارة المعلمة المالكة للمنصة
-                    </span>
-                  </div>
-                  <h1 className="text-2xl sm:text-3xl font-black">أهلاً بكِ، {teacherDisplayName}</h1>
-                  <p className="mt-1 text-xs sm:text-sm text-slate-300">
-                    المادة: <b>{teacherSubject}</b> • كل قسم يفتح في صفحته المستقلة برابط مخصص
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
-                <a
-                  href="/teacher/assistants/manage"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigateTeacherRoute('assistants/manage');
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  <span>إضافة معلم / معلمة مساعدة ({teacherAssistants.length})</span>
-                </a>
-                <button
-                  onClick={onLogout}
-                  className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 font-black text-xs flex items-center gap-2 cursor-pointer transition-all"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج</span>
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {/* KPI Summary Cards */}
+          {/* KPI Summary Cards (Admin-style compact grid) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
               <div className="w-12 h-12 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center shrink-0">
                 <BookOpen className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-xs text-slate-500 font-bold">إجمالي الكورسات</p>
-                <p className="text-2xl font-black text-slate-900">{courses.length}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">إجمالي الكورسات</p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white">{courses.length}</p>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+              <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <Users className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-xs text-slate-500 font-bold">عدد الطلاب</p>
-                <p className="text-2xl font-black text-slate-900">{registeredStudents.length}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">عدد الطلاب</p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white">{registeredStudents.length}</p>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-[#F3F4F6] text-[#151515] flex items-center justify-center shrink-0">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+              <div className="w-12 h-12 rounded-xl bg-[#F3F4F6] dark:bg-slate-800 text-[#151515] dark:text-white flex items-center justify-center shrink-0">
                 <Award className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-xs text-slate-500 font-bold">عدد الاشتراكات</p>
-                <p className="text-2xl font-black text-slate-900">{totalSubscriptionsCount}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">عدد الاشتراكات</p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white">{totalSubscriptionsCount}</p>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-center gap-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+              <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <ClipboardCheck className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-xs text-slate-500 font-bold">بانتظار التصحيح</p>
-                <p className="text-2xl font-black text-slate-900">{pendingGradingCount}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">بانتظار التصحيح</p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white">{pendingGradingCount}</p>
               </div>
             </div>
           </div>
 
-          {/* Dedicated Standalone Section Links (Each opens on its own clean page & URL) */}
+          {/* Dedicated Standalone Section Links (matches Admin department cards) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[
               {
-                href: '/teacher/support',
-                tab: 'scientific_support' as const,
-                title: 'متابعة الطلاب (الدعم العلمي)',
-                desc: 'الرد على أسئلة الطلاب العلمية داخل الدروس',
-                badge: unansweredQaCount > 0 ? `${unansweredQaCount} سؤال جديد` : undefined,
-                icon: MessageSquare,
-                accent: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+                href: '/teacher/students',
+                tab: 'students' as const,
+                title: `الطلاب والاشتراكات (${registeredStudents.length})`,
+                desc: 'متابعة الطلاب وتفعيل أو إيقاف اشتراكات الكورسات',
+                icon: Users,
+                accent: 'bg-slate-100 dark:bg-slate-800 text-[#151515] dark:text-white border-slate-200 dark:border-slate-700',
               },
               {
                 href: '/teacher/courses',
@@ -1024,21 +1148,22 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 accent: 'bg-[#E31B23]/10 text-[#E31B23] border-[#E31B23]/25',
               },
               {
-                href: '/teacher/students',
-                tab: 'students' as const,
-                title: `الطلاب والاشتراكات (${registeredStudents.length})`,
-                desc: 'متابعة الطلاب وتفعيل أو إيقاف اشتراكات الكورسات',
-                icon: Users,
-                accent: 'bg-slate-100 text-[#151515] border-slate-200',
-              },
-              {
                 href: '/teacher/grading',
                 tab: 'grading' as const,
                 title: 'تصحيح الإجابات والمقالي',
                 desc: 'مراجعة إجابات الامتحانات المقالية ورصد الدرجات',
                 badge: pendingGradingCount > 0 ? `${pendingGradingCount} بانتظار التصحيح` : undefined,
                 icon: ClipboardCheck,
-                accent: 'bg-amber-50 text-amber-600 border-amber-200',
+                accent: 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
+              },
+              {
+                href: '/teacher/support',
+                tab: 'scientific_support' as const,
+                title: 'متابعة الطلاب (الدعم العلمي)',
+                desc: 'الرد على أسئلة الطلاب العلمية داخل الدروس',
+                badge: unansweredQaCount > 0 ? `${unansweredQaCount} سؤال جديد` : undefined,
+                icon: MessageSquare,
+                accent: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800',
               },
               {
                 href: '/teacher/parent-reports',
@@ -1046,7 +1171,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 title: 'تقارير أولياء الأمور',
                 desc: 'إرسال تقارير المتابعة التفصيلية عبر واتساب',
                 icon: MessageCircle,
-                accent: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+                accent: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800',
               },
               {
                 href: '/teacher/assistants',
@@ -1054,7 +1179,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 title: `المعلمون المساعدون (${teacherAssistants.length})`,
                 desc: 'إدارة حسابات المساعدين وتحديد صلاحياتهم',
                 icon: UserPlus,
-                accent: 'bg-slate-100 text-[#151515] border-slate-200',
+                accent: 'bg-slate-100 dark:bg-slate-800 text-[#151515] dark:text-white border-slate-200 dark:border-slate-700',
               },
               {
                 href: '/teacher/access-codes',
@@ -1062,7 +1187,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 title: 'أكواد الكورسات والشحن',
                 desc: 'توليد وإدارة أكواد تفعيل الكورسات وشحن الرصيد',
                 icon: Key,
-                accent: 'bg-slate-100 text-[#151515] border-slate-200',
+                accent: 'bg-slate-100 dark:bg-slate-800 text-[#151515] dark:text-white border-slate-200 dark:border-slate-700',
               },
               {
                 href: '/teacher/coupons',
@@ -1078,7 +1203,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                 title: 'بوابة فودافون كاش (SMS)',
                 desc: 'مراجعة وتأكيد طلبات الدفع والتحويل الإلكتروني',
                 icon: Smartphone,
-                accent: 'bg-amber-50 text-amber-600 border-amber-200',
+                accent: 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
               },
             ].map((item) => {
               const Icon = item.icon;
@@ -1090,15 +1215,15 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     e.preventDefault();
                     setActiveTab(item.tab);
                   }}
-                  className="group rounded-3xl border border-slate-200 bg-white hover:border-[#E31B23]/50 hover:shadow-md p-5 transition-all flex items-start justify-between gap-3 cursor-pointer"
+                  className="group rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#E31B23]/50 hover:shadow-md p-5 transition-all flex items-start justify-between gap-3 cursor-pointer"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
-                    <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${item.accent}`}>
+                    <div className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${item.accent}`}>
                       <Icon className="w-6 h-6" />
                     </div>
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-black text-slate-900 group-hover:text-[#E31B23] transition-colors">
+                        <h3 className="text-sm font-black text-slate-900 dark:text-white group-hover:text-[#E31B23] transition-colors">
                           {item.title}
                         </h3>
                         {item.badge && (
@@ -1107,7 +1232,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 leading-relaxed">{item.desc}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{item.desc}</p>
                     </div>
                   </div>
                 </a>
@@ -1115,63 +1240,6 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
             })}
           </div>
         </>
-      )}
-
-      {/* Minimal Standalone Top Back Bar for dedicated section pages (no hero banner / KPIs / button grid!) */}
-      {!lockedAssistantMode &&
-        activeTab !== 'home' &&
-        !managingLessonsCourse &&
-        !reportModalStudent &&
-        !isAssistantsModalOpen &&
-        !showCouponsModal &&
-        !selectedSubmission &&
-        !isAddCourseModalOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs">
-          <div className="flex items-center gap-3">
-            <a
-              href="/teacher/dashboard"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTeacherRoute('home');
-              }}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <ArrowRight className="w-4 h-4" />
-              <span>العودة للوحة المعلمة</span>
-            </a>
-            <span className="text-sm font-black text-slate-900">
-              {activeTab === 'scientific_support'
-                ? 'متابعة الطلاب (الدعم العلمي)'
-                : activeTab === 'courses'
-                ? 'إدارة الكورسات'
-                : activeTab === 'live'
-                ? 'استوديو البث المباشر'
-                : activeTab === 'students'
-                ? 'الطلاب والاشتراكات'
-                : activeTab === 'grading'
-                ? 'تصحيح الإجابات والمقالي'
-                : activeTab === 'parent_reports'
-                ? 'تقارير أولياء الأمور'
-                : activeTab === 'assistants'
-                ? 'المعلمون المساعدون'
-                : activeTab === 'access_codes'
-                ? 'أكواد الكورسات والشحن'
-                : activeTab === 'coupons'
-                ? 'كوبونات الخصم'
-                : activeTab === 'vodafone_cash'
-                ? 'بوابة فودافون كاش (SMS)'
-                : ''}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="px-3.5 py-2 rounded-xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] text-xs font-black flex items-center gap-1.5 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>خروج</span>
-          </button>
-        </div>
       )}
 
       {/* Dedicated Sub-Page Mode Flag (Hides parent tab list so every sub-page renders standalone without floating overlays) */}

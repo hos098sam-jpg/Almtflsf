@@ -4050,7 +4050,13 @@ export const onRequest = async (context) => {
           const opts = staffCheck.isStaff ? { onConflict: 'id' } : { onConflict: 'id', ignoreDuplicates: true };
           let saveRes = await examDb.from('exam_submissions').upsert(fullRows, opts);
           if (saveRes.error && /column .* does not exist/i.test(String(saveRes.error.message || ''))) {
-            await examDb.from('exam_submissions').upsert(minimalRows, opts);
+            saveRes = await examDb.from('exam_submissions').upsert(minimalRows, opts);
+          }
+          if (saveRes?.error) {
+            return new Response(JSON.stringify({ success: false, error: saveRes.error.message || 'فشل حفظ التسليمات في قاعدة البيانات.' }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders },
+            });
           }
         }
       }
@@ -4720,20 +4726,22 @@ export const onRequest = async (context) => {
     ordersList.unshift(newOrder);
     await setStoreDoc('wallet_orders', ordersList);
 
-    // If instant free activation, unlock course in platform_users
+    // If instant free activation, unlock course in course_subscriptions + platform_users
     if (instantActivated) {
       try {
         const studentRow = await findPlatformUserRow(serverSupabase, { id: effectiveStudentId, phone: studentPhone || senderPhone });
         if (studentRow) {
-          const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
-          const toAdd = Array.isArray(resolvedBundleCourseIds) && resolvedBundleCourseIds.length > 0 ? resolvedBundleCourseIds : [finalCourseId];
-          const nextEnrolled = Array.from(new Set([...currentEnrolled, ...toAdd]));
-          const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
-          await serverSupabase.from('platform_users').update({
-            enrolled_course_ids: nextEnrolled,
-            profile_data: updatedProfile,
-            updated_at: nowIso,
-          }).eq('id', studentRow.id);
+          const toAdd = Array.from(new Set((Array.isArray(resolvedBundleCourseIds) && resolvedBundleCourseIds.length > 0 ? resolvedBundleCourseIds : [finalCourseId]).filter(Boolean)));
+          for (const cid of toAdd) {
+            await upsertCourseSubscription(serverSupabase, {
+              studentRow,
+              courseId: cid,
+              method: 'free_discount_100',
+              amount: 0,
+              activatedBy: 'system_discount',
+              referenceCode: newOrder.id,
+            });
+          }
         }
       } catch (err) {
         console.error('Instant activation unlock error:', err);
@@ -4809,19 +4817,21 @@ export const onRequest = async (context) => {
     order.reviewedBy = body?.reviewedBy || authRes.normUser?.name || 'الإدارة والمعلمة';
     await setStoreDoc('wallet_orders', list);
 
-    // Unlock in platform_users
+    // Unlock in course_subscriptions + platform_users so reports & access stay in sync
     try {
       const studentRow = await findPlatformUserRow(serverSupabase, { id: order.studentId, phone: order.studentPhone || order.senderPhone });
       if (studentRow) {
-        const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
-        const toAdd = Array.isArray(order.bundleCourseIds) && order.bundleCourseIds.length > 0 ? order.bundleCourseIds : [order.courseId];
-        const nextEnrolled = Array.from(new Set([...currentEnrolled, ...toAdd]));
-        const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
-        await serverSupabase.from('platform_users').update({
-          enrolled_course_ids: nextEnrolled,
-          profile_data: updatedProfile,
-          updated_at: nowIso,
-        }).eq('id', studentRow.id);
+        const toAdd = Array.from(new Set((Array.isArray(order.bundleCourseIds) && order.bundleCourseIds.length > 0 ? order.bundleCourseIds : [order.courseId]).filter(Boolean)));
+        for (const cid of toAdd) {
+          await upsertCourseSubscription(serverSupabase, {
+            studentRow,
+            courseId: cid,
+            method: order.paymentMethod || 'manual_approval',
+            amount: toAdd.length === 1 ? Number(order.amount || 0) : 0,
+            activatedBy: order.reviewedBy || authRes.user?.id || 'admin',
+            referenceCode: order.transactionId || order.id,
+          });
+        }
       }
     } catch (err) {
       console.error('Approval unlock error:', err);
@@ -5438,14 +5448,17 @@ export const onRequest = async (context) => {
           phone: matchedOrder.studentPhone || matchedOrder.senderPhone,
         });
         if (studentRow) {
-          const currentEnrolled = Array.isArray(studentRow.enrolled_course_ids) ? studentRow.enrolled_course_ids : [];
-          const nextEnrolled = Array.from(new Set([...currentEnrolled, ...idsToUnlock]));
-          const updatedProfile = { ...(studentRow.profile_data || {}), enrolledCourseIds: nextEnrolled };
-          await serverSupabase.from('platform_users').update({
-            enrolled_course_ids: nextEnrolled,
-            profile_data: updatedProfile,
-            updated_at: nowIso,
-          }).eq('id', studentRow.id);
+          const uniqueIds = Array.from(new Set(idsToUnlock.filter(Boolean)));
+          for (const cid of uniqueIds) {
+            await upsertCourseSubscription(serverSupabase, {
+              studentRow,
+              courseId: cid,
+              method: matchedOrder.paymentMethod || 'sms_gateway',
+              amount: uniqueIds.length === 1 ? Number(parsed.amount || matchedOrder.amount || 0) : 0,
+              activatedBy: 'sms_gateway',
+              referenceCode: parsed.transactionId || matchedOrder.id,
+            });
+          }
         }
       } catch (err) {
         console.error('Worker SMS unlock error:', err);
@@ -6243,13 +6256,35 @@ export const onRequest = async (context) => {
       reviewedBy: authRes.normUser?.name || authRes.user?.email || 'المعلم المعتمد',
       updatedAt: nowIso,
     };
-    await serverSupabase.from('exam_submissions').upsert({
+    const fullGradeRow = {
       id: submissionId,
       student_id: String(updatedSubmission.studentId || subRes.data.student_id),
       course_id: updatedSubmission.courseId || subRes.data.course_id || null,
       exam_id: updatedSubmission.examId || subRes.data.exam_id || null,
+      attempt_number: Math.max(1, Number(updatedSubmission.attemptNumber || subRes.data.attempt_number) || 1),
+      score: totalScore,
+      max_score: maxScore,
+      percentage,
+      passed,
+      submitted_at: updatedSubmission.submittedAtIso || subRes.data.submitted_at || nowIso,
       payload: updatedSubmission,
-    }, { onConflict: 'id' });
+    };
+    let gradeSaveRes = await serverSupabase.from('exam_submissions').upsert(fullGradeRow, { onConflict: 'id' });
+    if (gradeSaveRes?.error && /column .* does not exist/i.test(String(gradeSaveRes.error.message || ''))) {
+      gradeSaveRes = await serverSupabase.from('exam_submissions').upsert({
+        id: submissionId,
+        student_id: fullGradeRow.student_id,
+        course_id: fullGradeRow.course_id,
+        exam_id: fullGradeRow.exam_id,
+        payload: updatedSubmission,
+      }, { onConflict: 'id' });
+    }
+    if (gradeSaveRes?.error) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: gradeSaveRes.error.message || 'تعذر حفظ درجات التصحيح في قاعدة البيانات.',
+      }), { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
 
     if (updatedSubmission.studentId && updatedSubmission.examId) {
       try {
