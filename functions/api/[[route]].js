@@ -1002,6 +1002,141 @@ export const onRequest = async (context) => {
     });
   }
 
+  // Video Ticket & Gateway Security Engine
+  const videoTicketB64 = (bytes) => {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+
+  const videoTicketBytes = (b64) => {
+    let pad = b64.length % 4;
+    let s = b64.replace(/-/g, '+').replace(/_/g, '/');
+    if (pad) {
+      s += '='.repeat(4 - pad);
+    }
+    const bin = atob(s);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  };
+
+  const videoTicketKey = async () => {
+    const secret = String(env?.VIDEO_TICKET_SECRET || sbServiceKey || sbUrl || 'al-motafalsifa-video-ticket-secret').trim();
+    const enc = new TextEncoder();
+    return crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign', 'verify']
+    );
+  };
+
+  const signVideoTicket = async (payload) => {
+    const str = JSON.stringify(payload);
+    const enc = new TextEncoder();
+    const payloadBytes = enc.encode(str);
+    const b64Payload = videoTicketB64(payloadBytes);
+    const key = await videoTicketKey();
+    const sig = await crypto.subtle.sign('HMAC', key, payloadBytes);
+    const b64Sig = videoTicketB64(new Uint8Array(sig));
+    return `${b64Payload}.${b64Sig}`;
+  };
+
+  const verifyVideoTicket = async (ticket) => {
+    try {
+      const parts = String(ticket || '').split('.');
+      if (parts.length !== 2) return null;
+      const [b64Payload, b64Sig] = parts;
+      const payloadBytes = videoTicketBytes(b64Payload);
+      const sigBytes = videoTicketBytes(b64Sig);
+      const key = await videoTicketKey();
+      const valid = await crypto.subtle.verify('HMAC', key, sigBytes, payloadBytes);
+      if (!valid) return null;
+      const jsonStr = new TextDecoder().decode(payloadBytes);
+      const payload = JSON.parse(jsonStr);
+      if (!payload || typeof payload !== 'object') return null;
+      if (typeof payload.exp !== 'number' || payload.exp <= Date.now()) return null;
+      return payload;
+    } catch {
+      return null;
+    }
+  };
+
+  const callerCanWatchCourse = async (uid, courseId, staffCheck) => {
+    if (staffCheck?.isStaff) return true;
+    const cleanCourseId = String(courseId || '').trim();
+    if (!cleanCourseId) return false;
+
+    try {
+      const courseRes = await serverSupabase.from('courses').select('catalog_data').eq('id', cleanCourseId).maybeSingle();
+      if (courseRes.data) {
+        const cData = courseRes.data.catalog_data || courseRes.data;
+        if (Number(cData.price || 0) === 0) return true;
+      }
+    } catch {}
+
+    const cleanUid = String(uid || '').trim();
+    if (!cleanUid) return false;
+
+    try {
+      const subRes = await serverSupabase
+        .from('course_subscriptions')
+        .select('status')
+        .eq('course_id', cleanCourseId)
+        .or(`student_id.eq."${cleanUid}",auth_uid.eq."${cleanUid}"`)
+        .eq('status', 'active')
+        .limit(1);
+      if (!subRes.error && Array.isArray(subRes.data) && subRes.data.length > 0) {
+        return true;
+      }
+    } catch {}
+
+    return false;
+  };
+
+  const resolveVideoPlaybackId = async (courseId, videoId) => {
+    const cleanCourseId = String(courseId || '').trim();
+    const cleanVideoId = String(videoId || '').trim();
+    if (!cleanCourseId || !cleanVideoId) return null;
+
+    try {
+      const { data, error } = await serverSupabase
+        .from('protected_course_media')
+        .select('media_payload')
+        .eq('course_id', cleanCourseId)
+        .maybeSingle();
+      if (!error && data?.media_payload?.videos) {
+        const vMeta = data.media_payload.videos[cleanVideoId];
+        if (vMeta?.muxPlaybackId) {
+          return String(vMeta.muxPlaybackId).trim();
+        }
+      }
+    } catch {}
+
+    try {
+      const { data } = await serverSupabase.from('courses').select('catalog_data').eq('id', cleanCourseId).maybeSingle();
+      if (data?.catalog_data?.lessons) {
+        for (const l of data.catalog_data.lessons) {
+          if (Array.isArray(l.videos)) {
+            for (const v of l.videos) {
+              if (String(v.id || '') === cleanVideoId && v.muxPlaybackId) {
+                return String(v.muxPlaybackId).trim();
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+
+    return null;
+  };
+
   // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
   const loadMediaActiveAccounts = async () => {
     try {
@@ -2408,6 +2543,71 @@ export const onRequest = async (context) => {
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الملف.' }, 500);
     }
+  }
+
+  // Video Ticket Issuance Endpoint
+  if (path === '/api/video/ticket') {
+    if (request.method !== 'POST') {
+      return new Response(JSON.stringify({ success: false, error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
+    }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    try {
+      const body = await request.json().catch(() => ({}));
+      const courseId = String(body.courseId || '').trim();
+      const lessonId = String(body.lessonId || '').trim();
+      const videoId = String(body.videoId || '').trim();
+      if (!courseId || !videoId) {
+        return new Response(JSON.stringify({ success: false, error: 'بيانات الكورس والفيديو مطلوبة' }), { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const canWatch = await callerCanWatchCourse(authRes.user.id, courseId, authRes.staff);
+      if (!canWatch) {
+        return new Response(JSON.stringify({ success: false, error: 'غير مصرح لك بمشاهدة هذا الفيديو' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const exp = Date.now() + 120000;
+      const ticketPayload = { u: authRes.user.id, c: courseId, l: lessonId, v: videoId, exp };
+      const ticket = await signVideoTicket(ticketPayload);
+      return new Response(JSON.stringify({
+        success: true,
+        ticket,
+        gatewayUrl: `/api/video/gateway/${ticket}`,
+        expiresAt: exp,
+      }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'تعذر إصدار تذكرة الفيديو' }), { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+  }
+
+  // Dedicated Secure Video Gateway Endpoint
+  if (path.startsWith('/api/video/gateway/')) {
+    const ticket = path.replace('/api/video/gateway/', '').trim();
+    if (!ticket) {
+      return new Response(JSON.stringify({ success: false, error: 'التذكرة مفقودة' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    const payload = await verifyVideoTicket(ticket);
+    if (!payload || !payload.u || !payload.c || !payload.v) {
+      return new Response(JSON.stringify({ success: false, error: 'التذكرة غير صالحة أو منتهية الصلاحية' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    const staffCheck = await isUserStaff(serverSupabase, payload.u, null, null);
+    const canWatch = await callerCanWatchCourse(payload.u, payload.c, staffCheck);
+    if (!canWatch) {
+      return new Response(JSON.stringify({ success: false, error: 'انتهت صلاحية اشتراك الكورس أو تم إيقافه' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    const muxPlaybackId = await resolveVideoPlaybackId(payload.c, payload.v);
+    if (!muxPlaybackId) {
+      return new Response(JSON.stringify({ success: false, error: 'معرّف الفيديو غير موجود' }), { status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    const redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8`;
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: redirectUrl,
+        'Cache-Control': 'no-store',
+        ...corsHeaders,
+      },
+    });
   }
 
   // 3. Platform Data (Enforces RLS & Role Separation + Single-Device Session + Strips Exam Answer Keys for Students)
