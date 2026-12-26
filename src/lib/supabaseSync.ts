@@ -22,6 +22,8 @@ import {
   resolvePreferredPersonName,
 } from '../utils/nameUtils';
 import { mapSupabaseAuthErrorToArabic } from '../utils/authLoginHelpers';
+import { stripVideoMediaSecretsForCatalog } from '../utils/courseSecurity';
+import { getClientAuthHeaders } from '../utils/authToken';
 
 export const DEFAULT_READ_TIMEOUT_MS = 4000;
 
@@ -276,15 +278,12 @@ export function splitCourseForSupabase(course: Course): {
         };
       }
       if (v?.quiz) collectExamKeys(v.quiz);
-      return {
+      const cleanCatalogVideo = stripVideoMediaSecretsForCatalog({
         ...v,
         ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-        ...(muxPlaybackId ? { muxPlaybackId } : {}),
-        url: '',
-        originalUrl: undefined,
-        vcdnHlsUrl: undefined,
-        vcdnEmbedUrl: undefined,
-        vcdnVideoId: undefined,
+      });
+      return {
+        ...cleanCatalogVideo,
         ...(v.quiz ? { quiz: sanitizeExamForCatalog(v.quiz) } : {}),
       };
     });
@@ -1236,7 +1235,33 @@ export async function loadSingleCourseFromSupabase(
         ...(catRes.data.catalog_data as Course),
         _isCatalogSummary: false,
       };
-      const mediaPayload = (mediaRes?.data?.media_payload as ProtectedCourseMediaPayload) || null;
+      let mediaPayload = (mediaRes?.data?.media_payload as ProtectedCourseMediaPayload) || null;
+      if (includeMedia && !mediaPayload) {
+        try {
+          const authHeaders = await getClientAuthHeaders();
+          if (authHeaders.Authorization) {
+            const mediaApiRes = await withTimeout(
+              fetch(`/api/courses/${encodeURIComponent(cleanId)}/student-media`, {
+                headers: authHeaders,
+              }),
+              DEFAULT_READ_TIMEOUT_MS,
+              null
+            );
+            if (mediaApiRes && mediaApiRes.ok) {
+              const json = await mediaApiRes.json().catch(() => null);
+              if (json?.mediaPayload) {
+                mediaPayload = json.mediaPayload as ProtectedCourseMediaPayload;
+              } else if (json?.pdfs && typeof json.pdfs === 'object') {
+                mediaPayload = {
+                  videos: {},
+                  pdfs: json.pdfs as Record<string, ProtectedPdfMedia>,
+                  questionKeys: {},
+                };
+              }
+            }
+          }
+        } catch {}
+      }
       return hydrateCourseWithProtectedMedia(cat, mediaPayload);
     } catch {
       return null;

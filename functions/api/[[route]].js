@@ -1115,19 +1115,24 @@ export const onRequest = async (context) => {
     return false;
   };
 
-  const resolveVideoPlaybackId = async (courseId, videoId) => {
+  const resolveVideoMediaTarget = async (courseId, videoId) => {
     const cleanCourseId = String(courseId || '').trim();
     const cleanVideoId = String(videoId || '').trim();
-    if (!cleanCourseId || !cleanVideoId) return null;
+    if (!cleanCourseId || !cleanVideoId) return { muxPlaybackId: null, directUrl: '' };
 
     let fallbackAssetId = '';
-    const pickPlaybackFromObj = (obj) => {
+    let fallbackDirectUrl = '';
+    const inspectVideoObj = (obj) => {
       if (!obj || typeof obj !== 'object') return '';
       if (obj.muxPlaybackId) return String(obj.muxPlaybackId).trim();
       const fromUrl = extractMuxPlaybackIdFromString(obj.originalUrl || obj.url || '');
       if (fromUrl) return fromUrl;
       if (!fallbackAssetId && obj.muxAssetId) {
         fallbackAssetId = String(obj.muxAssetId).trim();
+      }
+      const candidateDirect = String(obj.vcdnHlsUrl || obj.originalUrl || obj.url || '').trim();
+      if (!fallbackDirectUrl && /^https?:\/\//i.test(candidateDirect)) {
+        fallbackDirectUrl = candidateDirect;
       }
       return '';
     };
@@ -1140,8 +1145,8 @@ export const onRequest = async (context) => {
         .maybeSingle();
       if (!error && data?.media_payload?.videos) {
         const vMeta = data.media_payload.videos[cleanVideoId];
-        const resolved = pickPlaybackFromObj(vMeta);
-        if (resolved) return resolved;
+        const resolved = inspectVideoObj(vMeta);
+        if (resolved) return { muxPlaybackId: resolved, directUrl: '' };
       }
     } catch {}
 
@@ -1152,8 +1157,8 @@ export const onRequest = async (context) => {
           if (Array.isArray(l.videos)) {
             for (const v of l.videos) {
               if (String(v?.id || '') === cleanVideoId) {
-                const resolved = pickPlaybackFromObj(v);
-                if (resolved) return resolved;
+                const resolved = inspectVideoObj(v);
+                if (resolved) return { muxPlaybackId: resolved, directUrl: '' };
               }
             }
           }
@@ -1170,12 +1175,12 @@ export const onRequest = async (context) => {
           const assetPayload = await assetRes.json().catch(() => ({}));
           const pbList = assetPayload?.data?.playback_ids || [];
           const found = pbList.find((p) => p.policy === 'public')?.id || pbList.find((p) => p.policy === 'signed')?.id || pbList[0]?.id || '';
-          if (found) return String(found).trim();
+          if (found) return { muxPlaybackId: String(found).trim(), directUrl: '' };
         }
       } catch {}
     }
 
-    return null;
+    return { muxPlaybackId: null, directUrl: fallbackDirectUrl };
   };
 
   // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
@@ -2644,8 +2649,19 @@ export const onRequest = async (context) => {
     if (!canWatch) {
       return new Response(JSON.stringify({ success: false, error: 'انتهت صلاحية اشتراك الكورس أو تم إيقافه' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
-    const muxPlaybackId = await resolveVideoPlaybackId(payload.c, payload.v);
+    const target = await resolveVideoMediaTarget(payload.c, payload.v);
+    const muxPlaybackId = target?.muxPlaybackId;
     if (!muxPlaybackId) {
+      if (target?.directUrl) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: target.directUrl,
+            'Cache-Control': 'no-store',
+            ...corsHeaders,
+          },
+        });
+      }
       return new Response(JSON.stringify({ success: false, error: 'معرّف الفيديو غير موجود' }), { status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
     let redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8`;
@@ -2857,7 +2873,11 @@ export const onRequest = async (context) => {
                   description: v.description || mv?.description || '',
                   courseId: course.id,
                   lessonId: l.id,
-                  muxPlaybackId: muxPlaybackId || '',
+                  ...(v.isLive !== undefined ? { isLive: v.isLive } : {}),
+                  ...(v.liveScheduledAt ? { liveScheduledAt: v.liveScheduledAt } : {}),
+                  ...(v.agoraChannel ? { agoraChannel: v.agoraChannel } : {}),
+                  ...(v.order !== undefined ? { order: v.order } : {}),
+                  ...(v.quiz ? { quiz: v.quiz } : {}),
                 };
               } else {
                 const copy = { ...v };
@@ -4078,7 +4098,10 @@ export const onRequest = async (context) => {
   if (path === '/api/auth/heartbeat' && request.method === 'POST') {
     const { user, token: authToken, error: authErr } = await verifyAuthUser(request, publicSupabase);
     if (authErr || !user) {
-      return new Response(JSON.stringify({ error: authErr || 'غير مصرح.' }), { status: 401, headers: corsHeaders });
+      return new Response(JSON.stringify({ success: false, error: 'سجل الدخول من جديد' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
     }
     try {
       const dbClient = sbServiceKey ? serverSupabase : (createUserScopedSupabase(sbUrl, sbAnonKey, authToken) || serverSupabase);
@@ -4100,10 +4123,9 @@ export const onRequest = async (context) => {
         if (tokenMismatch) {
           return new Response(JSON.stringify({
             success: false,
-            code: 'FORCE_LOGOUT',
-            forceLogout: true,
-            error: 'تم تسجيل الدخول من جهاز آخر',
-          }), { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+            skipped: true,
+            isOnline: nextOnline,
+          }), { status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
         }
         const nowIso = new Date().toISOString();
         const updatedProfile = {
@@ -4478,7 +4500,8 @@ export const onRequest = async (context) => {
             return {
               ...v,
               ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-              ...(muxPlaybackId ? { muxPlaybackId } : {}),
+              muxPlaybackId: undefined,
+              muxAssetId: undefined,
               url: '',
               originalUrl: undefined,
               vcdnHlsUrl: undefined,
@@ -4647,6 +4670,42 @@ export const onRequest = async (context) => {
     });
   }
 
+  // 7c. Student-safe course PDF hydration (strictly checks enrollment; NEVER exposes raw video URLs or exam keys)
+  const studentMediaMatch = path.match(/^\/api\/courses\/([^/]+)\/student-media$/);
+  if (studentMediaMatch && request.method === 'GET') {
+    const auth = await verifyAuthUser(request, publicSupabase);
+    if (auth.error || !auth.user) {
+      return new Response(JSON.stringify({ success: false, error: 'سجل الدخول من جديد' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const courseId = decodeURIComponent(studentMediaMatch[1]);
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
+    const canAccess = await callerCanWatchCourse(auth.user.id, courseId, staff);
+    if (!canAccess) {
+      return new Response(JSON.stringify({ success: false, error: 'هذا المحتوى متاح للمشتركين في الكورس فقط.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const mediaRes = await serverSupabase
+      .from('protected_course_media')
+      .select('media_payload')
+      .eq('course_id', courseId)
+      .maybeSingle();
+    const payload = mediaRes?.data?.media_payload || { videos: {}, pdfs: {}, questionKeys: {} };
+    if (staff.isStaff) {
+      return new Response(JSON.stringify({ success: true, mediaPayload: payload }), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders },
+      });
+    }
+    return new Response(JSON.stringify({ success: true, pdfs: payload.pdfs || {} }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders },
+    });
+  }
+
   // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff + Session Guard for Logged-in Callers)
   if (path === '/api/courses' && request.method === 'GET') {
     try {
@@ -4668,6 +4727,13 @@ export const onRequest = async (context) => {
           ...l,
           videos: (l.videos || []).map((v) => ({
             ...v,
+            url: '',
+            originalUrl: undefined,
+            muxPlaybackId: undefined,
+            muxAssetId: undefined,
+            vcdnHlsUrl: undefined,
+            vcdnEmbedUrl: undefined,
+            vcdnVideoId: undefined,
             quiz: v.quiz ? {
               ...v.quiz,
               questions: (v.quiz.questions || []).map((q) => ({
@@ -4677,6 +4743,10 @@ export const onRequest = async (context) => {
                 modelAnswerImage: '',
               })),
             } : undefined,
+          })),
+          pdfs: (l.pdfs || []).map((p) => ({
+            ...p,
+            fileUrl: '',
           })),
           exams: (l.exams || []).map((ex) => ({
             ...ex,

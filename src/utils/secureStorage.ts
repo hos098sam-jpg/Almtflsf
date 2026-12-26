@@ -1,5 +1,6 @@
 import CryptoJS from 'crypto-js';
 import { safeSetLocalStorage } from './imageUtils';
+import { stripCourseMediaSecretsForStudentCache } from './courseSecurity';
 import type { Course, CourseExam, ExamQuestion, User } from '../types';
 
 /**
@@ -184,8 +185,8 @@ export function sanitizeExamForStudentCache(exam: CourseExam, _isPrivilegedUser:
   return exam;
 }
 
-export function sanitizeCoursesForClientCache(courses: Course[], _currentUserRole?: string): Course[] {
-  return courses || [];
+export function sanitizeCoursesForClientCache(courses: Course[], currentUserRole?: string): Course[] {
+  return stripCourseMediaSecretsForStudentCache(courses || [], currentUserRole);
 }
 
 /**

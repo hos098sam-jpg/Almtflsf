@@ -10,6 +10,11 @@ import {
   createGatewayVideoPayload,
   extractVideoUrlFromTicket,
 } from './mediaUtils';
+import {
+  stripCourseMediaSecretsForStudentCache,
+  stripVideoMediaSecretsForCatalog,
+  stripVideoMediaSecretsForStudent,
+} from './courseSecurity';
 
 test('isMissingLoginEndpointResponse detects Cloudflare 404 API endpoint not found without hiding real errors', () => {
   assert.equal(
@@ -78,4 +83,51 @@ test('createGatewayVideoPayload preserves empty originalUrl for student Mux payl
 
   const directTicket = createClientVideoTicket('vid_2', 'https://stream.mux.com/abc123.m3u8', 'staff_1');
   assert.equal(extractVideoUrlFromTicket(directTicket), 'https://stream.mux.com/abc123.m3u8');
+});
+
+test('stripVideoMediaSecretsForCatalog and Student never retain raw video urls, muxPlaybackId, or muxAssetId', () => {
+  const rawVideo = {
+    id: 'v_secret',
+    title: 'شرح الباب الأول',
+    duration: '45:00',
+    order: 1,
+    url: 'https://stream.mux.com/secretPlaybackId123.m3u8',
+    originalUrl: 'https://stream.mux.com/secretPlaybackId123.m3u8',
+    muxPlaybackId: 'secretPlaybackId123',
+    muxAssetId: 'secretAsset999',
+    vcdnHlsUrl: 'https://vcdn.example/secret.m3u8',
+    vcdnEmbedUrl: 'https://vcdn.example/embed/secret',
+    vcdnVideoId: 'vcdn_123',
+  };
+
+  const catalogVideo = stripVideoMediaSecretsForCatalog(rawVideo) as Record<string, any>;
+  assert.equal(catalogVideo.sourceType, 'mux');
+  assert.equal(catalogVideo.url, '');
+  assert.equal(catalogVideo.originalUrl, undefined);
+  assert.equal(catalogVideo.muxPlaybackId, undefined);
+  assert.equal(catalogVideo.muxAssetId, undefined);
+  assert.equal(catalogVideo.vcdnHlsUrl, undefined);
+  assert.equal(catalogVideo.vcdnEmbedUrl, undefined);
+  assert.equal(catalogVideo.vcdnVideoId, undefined);
+
+  const studentVideo = stripVideoMediaSecretsForStudent(rawVideo, { courseId: 'c1', lessonId: 'l1' });
+  assert.equal(studentVideo.sourceType, 'mux');
+  assert.equal(studentVideo.url, '');
+  assert.equal(studentVideo.muxPlaybackId, undefined);
+  assert.equal(studentVideo.muxAssetId, undefined);
+  assert.equal(studentVideo.originalUrl, undefined);
+  assert.equal(studentVideo.courseId, 'c1');
+  assert.equal(studentVideo.lessonId, 'l1');
+
+  const sampleCourses = [
+    {
+      id: 'c1',
+      lessons: [{ id: 'l1', title: 'درس', videos: [rawVideo], pdfs: [] }],
+    },
+  ] as any;
+  const studentCached = stripCourseMediaSecretsForStudentCache(sampleCourses, 'student');
+  assert.equal(studentCached[0].lessons[0].videos[0].muxPlaybackId, undefined);
+  assert.equal(studentCached[0].lessons[0].videos[0].url, '');
+  const staffCached = stripCourseMediaSecretsForStudentCache(sampleCourses, 'admin');
+  assert.equal(staffCached[0].lessons[0].videos[0].muxPlaybackId, 'secretPlaybackId123');
 });

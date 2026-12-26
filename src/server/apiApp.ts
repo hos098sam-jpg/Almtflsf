@@ -426,7 +426,8 @@ function splitCourseForSupabaseServer(course: any): { catalog: any; mediaPayload
       return {
         ...v,
         ...(effectiveSourceType ? { sourceType: effectiveSourceType } : {}),
-        ...(muxPlaybackId ? { muxPlaybackId } : {}),
+        muxPlaybackId: undefined,
+        muxAssetId: undefined,
         url: "",
         originalUrl: undefined,
         vcdnHlsUrl: undefined,
@@ -4661,12 +4662,56 @@ function stripExamAnswersFromCourse(course: any): any {
           ...l,
           exams: Array.isArray(l?.exams) ? l.exams.map(stripExamAnswersFromExam) : l?.exams,
           videos: Array.isArray(l?.videos)
-            ? l.videos.map((v: any) => (v?.quiz ? { ...v, quiz: stripExamAnswersFromExam(v.quiz) } : v))
+            ? l.videos.map((v: any) => ({
+                id: v?.id,
+                title: v?.title || "",
+                duration: v?.duration || "",
+                ...(v?.sourceType ? { sourceType: v.sourceType } : {}),
+                ...(v?.description ? { description: v.description } : {}),
+                ...(course?.id || v?.courseId ? { courseId: course?.id || v?.courseId } : {}),
+                ...(l?.id || v?.lessonId ? { lessonId: l?.id || v?.lessonId } : {}),
+                ...(v?.isLive !== undefined ? { isLive: v.isLive } : {}),
+                ...(v?.liveScheduledAt ? { liveScheduledAt: v.liveScheduledAt } : {}),
+                ...(v?.agoraChannel ? { agoraChannel: v.agoraChannel } : {}),
+                ...(v?.order !== undefined ? { order: v.order } : {}),
+                url: "",
+                ...(v?.quiz ? { quiz: stripExamAnswersFromExam(v.quiz) } : {}),
+              }))
             : l?.videos,
         }))
       : course.lessons,
   };
 }
+
+app.get("/api/courses/:courseId/student-media", verifyCloudAuthToken, (req: AuthenticatedRequest, res) => {
+  const courseId = decodeURIComponent(String(req.params.courseId || "").trim());
+  const isStaff = isStaffUser(req.user);
+  const targetCourse = readDiskCourses().find((c: any) => c && String(c.id) === courseId);
+  if (!targetCourse) {
+    return res.status(404).json({ success: false, error: "الكورس غير موجود." });
+  }
+  const enrolledIds: string[] = Array.isArray(req.user?.enrolledCourseIds) ? req.user.enrolledCourseIds : [];
+  const isFree = Number(targetCourse.price || 0) === 0;
+  if (!isStaff && !isFree && !enrolledIds.includes(courseId)) {
+    return res.status(403).json({ success: false, error: "هذا المحتوى متاح للمشتركين في الكورس فقط." });
+  }
+  const pdfs: Record<string, { fileUrl?: string }> = {};
+  const videos: Record<string, any> = {};
+  for (const l of targetCourse.lessons || []) {
+    for (const p of l?.pdfs || []) {
+      if (p?.id) pdfs[p.id] = { ...(p.fileUrl ? { fileUrl: p.fileUrl } : {}) };
+    }
+    if (isStaff) {
+      for (const v of l?.videos || []) {
+        if (v?.id) videos[v.id] = v;
+      }
+    }
+  }
+  if (isStaff) {
+    return res.json({ success: true, mediaPayload: { videos, pdfs, questionKeys: {} } });
+  }
+  return res.json({ success: true, pdfs });
+});
 
 // Trigger immediate background hydration on server boot
 setTimeout(() => {
@@ -7365,12 +7410,10 @@ app.post("/api/auth/heartbeat", verifyCloudAuthToken, async (req: AuthenticatedR
     const nextOnline = req.body?.isOnline !== false;
     const sessionCheck = await validateStudentSessionStrict(req, req.user);
     if (!sessionCheck.valid) {
-      return res.status(401).json({
+      return res.json({
         success: false,
-        code: "FORCE_LOGOUT",
-        forceLogout: true,
-        sessionKilled: true,
-        error: sessionCheck.message || "تم تسجيل الدخول من جهاز آخر",
+        skipped: true,
+        isOnline: nextOnline,
       });
     }
 
@@ -8087,19 +8130,45 @@ app.post("/api/video/guest-sign", (req: express.Request, res: express.Response) 
 // ----------------------------------------------------------------------------
 app.post("/api/video/ticket", verifyCloudAuthToken, (req: AuthenticatedRequest, res: express.Response) => {
   try {
-    const { url, videoId, title } = req.body || {};
-    if (!url || typeof url !== "string" || (!url.trim().startsWith("/") && !isSafePublicUrl(url.trim()))) {
-      return res.status(400).json({ error: "رابط الفيديو مطلوب ويجب أن يكون رابطاً عاماً صالحاً." });
+    const { url, videoId, title, courseId } = req.body || {};
+    let resolvedUrl = typeof url === "string" ? url.trim() : "";
+    let resolvedTitle = title;
+    if (!resolvedUrl && courseId && videoId) {
+      const targetCourse = readDiskCourses().find((c: any) => c && String(c.id) === String(courseId).trim());
+      if (targetCourse) {
+        const isStaff = isStaffUser(req.user);
+        const enrolledIds: string[] = Array.isArray(req.user?.enrolledCourseIds) ? req.user.enrolledCourseIds : [];
+        const isFree = Number(targetCourse.price || 0) === 0;
+        if (!isStaff && !isFree && !enrolledIds.includes(String(courseId).trim())) {
+          return res.status(403).json({ success: false, error: "غير مصرح لك بمشاهدة هذا الفيديو" });
+        }
+        for (const l of targetCourse.lessons || []) {
+          const found = (l?.videos || []).find((v: any) => v && String(v.id) === String(videoId).trim());
+          if (found) {
+            resolvedTitle = resolvedTitle || found.title;
+            resolvedUrl = String(
+              found.url ||
+                found.originalUrl ||
+                (found.muxPlaybackId ? `https://stream.mux.com/${found.muxPlaybackId}.m3u8` : "")
+            ).trim();
+            break;
+          }
+        }
+      }
     }
-    const ticket = encryptVideoTicket({ url: url.trim(), videoId: videoId || "v_" + Date.now(), title });
+    if (!resolvedUrl || (!resolvedUrl.startsWith("/") && !isSafePublicUrl(resolvedUrl))) {
+      return res.status(400).json({ success: false, error: "رابط الفيديو مطلوب ويجب أن يكون رابطاً عاماً صالحاً." });
+    }
+    const ticket = encryptVideoTicket({ url: resolvedUrl, videoId: videoId || "v_" + Date.now(), title: resolvedTitle });
     return res.json({
+      success: true,
       ticket,
       gatewayUrl: `/api/video/gateway/${ticket}`,
       streamUrl: `/api/video/stream/${ticket}`,
       embedUrl: `/api/video/embed/${ticket}`,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: "فشل توليد تذكرة الحماية للفيديو." });
+    return res.status(500).json({ success: false, error: "فشل توليد تذكرة الحماية للفيديو." });
   }
 });
 

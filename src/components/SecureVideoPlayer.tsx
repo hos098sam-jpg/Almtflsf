@@ -2068,12 +2068,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     let muxAuthRetryCount = 0;
 
     let muxTicketError = '';
-    const isMuxSourceRequest =
-      ((video as any)?.sourceType === 'mux' || isMuxVideo) &&
+    const isProtectedTicketRequest =
+      (((video as any)?.sourceType === 'mux' || isMuxVideo) ||
+        (!activePlayableSource && !isAgoraLive && !ytId && !gDriveId && !vimeoId && !isTeraBox && !isAvcaption)) &&
       Boolean(String((video as any)?.courseId || '').trim()) &&
       Boolean(String((video as any)?.id || '').trim());
 
-    if (isMuxSourceRequest) {
+    if (isProtectedTicketRequest) {
       setLoading(true);
       setError(null);
       const initialTicket = await resolveMuxSource();

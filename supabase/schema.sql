@@ -380,11 +380,12 @@ on public.courses for all
 using (public.is_platform_staff())
 with check (public.is_platform_staff());
 
--- protected_course_media policies (STRICT: ONLY enrolled students or staff!)
+-- protected_course_media policies (STRICT: ONLY staff & backend service_role! Students NEVER read raw video URLs or exam keys directly)
 drop policy if exists "protected_media_enrolled_or_staff_read" on public.protected_course_media;
-create policy "protected_media_enrolled_or_staff_read"
+drop policy if exists "protected_media_staff_read" on public.protected_course_media;
+create policy "protected_media_staff_read"
 on public.protected_course_media for select
-using (public.is_enrolled_in_course(course_id));
+using (public.is_platform_staff());
 
 drop policy if exists "protected_media_staff_write" on public.protected_course_media;
 create policy "protected_media_staff_write"

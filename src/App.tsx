@@ -2139,7 +2139,7 @@ export default function App() {
         const postHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
         if (!postHeaders.Authorization) return;
         const tok = getSessionToken() || activeMe.current_session_token || activeMe.activeSessionId || '';
-        const hbRes = await fetch('/api/auth/heartbeat', {
+        await fetch('/api/auth/heartbeat', {
           method: 'POST',
           headers: postHeaders,
           body: JSON.stringify({
@@ -2149,12 +2149,6 @@ export default function App() {
             isOnline,
           }),
         }).catch(() => null);
-        if (hbRes && hbRes.status === 401 && activeMe.role === 'student') {
-          const errData = await hbRes.json().catch(() => null);
-          if (errData?.forceLogout || errData?.sessionKilled || errData?.code === 'FORCE_LOGOUT') {
-            triggerConcurrentDeviceLogout(errData?.error || 'تم تسجيل الدخول من جهاز آخر');
-          }
-        }
       } catch {}
     };
 
