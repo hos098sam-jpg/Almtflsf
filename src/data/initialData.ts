@@ -2301,6 +2301,15 @@ export async function loadEssentialCatalogFromCloud(): Promise<{
 export async function loadAllFromCloud(options?: { fullCourses?: boolean; includeHeavy?: boolean }) {
   const supabaseActive = isSupabaseConfigured();
   const activeUserEarly = getCurrentUser();
+  const lowerEarlyEmail = String(activeUserEarly?.email || '').trim().toLowerCase();
+  const isPrivilegedEarly = Boolean(
+    activeUserEarly &&
+      (activeUserEarly.role === 'admin' ||
+        activeUserEarly.role === 'teacher' ||
+        lowerEarlyEmail === 'hos098sam@gmail.com' ||
+        lowerEarlyEmail === 'ho1029ssam@gmail.com' ||
+        lowerEarlyEmail === 'almtflsft@gmail.com')
+  );
   const includeHeavy = options?.includeHeavy !== false;
 
   // Run fast server fetch and Cloud DB fetch in PARALLEL
@@ -2308,6 +2317,7 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
   let serverExams: CourseExam[] = [];
   let serverUsers: User[] = [];
   let serverSettings: PlatformSettings | null = null;
+  let sData: any = null;
 
   let fbCourses: any = null;
   let fbUsers: any = null;
@@ -2318,21 +2328,23 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
   let fbNotifications: any = null;
   let fbExams: any = null;
 
-  const authHeaders = supabaseActive ? {} : await getClientAuthHeaders();
+  const authHeaders = !supabaseActive || isPrivilegedEarly ? await getClientAuthHeaders() : {};
   const knownHasToken = Boolean(
-    supabaseActive ? await withTimeout(getClientAuthToken(), 2000, null) : authHeaders.Authorization
+    authHeaders.Authorization ||
+      (supabaseActive ? await withTimeout(getClientAuthToken(), 2000, null) : null)
   );
-  const summaryOnly = !options?.fullCourses && activeUserEarly?.role !== 'admin' && activeUserEarly?.role !== 'teacher';
+  const summaryOnly = !options?.fullCourses && !isPrivilegedEarly;
 
   try {
-    const serverFetchPromise = supabaseActive
-      ? Promise.resolve(null)
-      : fetchJsonWithTimeout('/api/platform-data', authHeaders, DEFAULT_READ_TIMEOUT_MS);
+    const serverFetchPromise =
+      !supabaseActive || isPrivilegedEarly
+        ? fetchJsonWithTimeout('/api/platform-data', authHeaders, DEFAULT_READ_TIMEOUT_MS)
+        : Promise.resolve(null);
 
     const fbAllPromise = withTimeout(
       Promise.all([
         loadFromCloud("courses", true, { knownHasToken, summaryOnly }),
-        loadFromCloud("users", true, { knownHasToken }),
+        isPrivilegedEarly ? Promise.resolve(null) : loadFromCloud("users", true, { knownHasToken }),
         includeHeavy ? loadFromCloud("competitions", true, { knownHasToken }) : Promise.resolve(null),
         loadFromCloud("settings", true, { knownHasToken }),
         includeHeavy ? loadFromCloud("accessCodes", true, { knownHasToken }) : Promise.resolve(null),
@@ -2345,7 +2357,8 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
       null
     );
 
-    const [sData, fbResults] = await Promise.all([serverFetchPromise, fbAllPromise]);
+    const [fetchedServerData, fbResults] = await Promise.all([serverFetchPromise, fbAllPromise]);
+    sData = fetchedServerData;
 
     if (sData) {
       if (Array.isArray(sData.courses) && sData.courses.length > 0) serverCourses = sData.courses;
@@ -2412,7 +2425,7 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
   // Merge standalone exams (from Cloud 'exams' and server '/api/exams')
   const allStandaloneExams: CourseExam[] = [];
   if (Array.isArray(fbExams)) allStandaloneExams.push(...fbExams);
-  if (!supabaseActive && Array.isArray(serverExams)) allStandaloneExams.push(...serverExams);
+  if (Array.isArray(serverExams) && serverExams.length > 0) allStandaloneExams.push(...serverExams);
   if (!supabaseActive) {
     allStandaloneExams.push(...getSavedExams());
   }
@@ -2457,13 +2470,23 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
   }
 
   const activeUser = getCurrentUser();
-  const isPrivileged = activeUser?.role === 'admin' || activeUser?.role === 'teacher';
+  const lowerActiveEmail = String(activeUser?.email || '').trim().toLowerCase();
+  const isPrivileged = Boolean(
+    activeUser &&
+      (activeUser.role === 'admin' ||
+        activeUser.role === 'teacher' ||
+        lowerActiveEmail === 'hos098sam@gmail.com' ||
+        lowerActiveEmail === 'ho1029ssam@gmail.com' ||
+        lowerActiveEmail === 'almtflsft@gmail.com')
+  );
 
   // Load users
   let finalUsers: User[] = [];
   try {
     const currentDeletedUserIds = getDeletedUserIds();
-    if (supabaseActive && Array.isArray(fbUsers)) {
+    if (isPrivileged && sData && Array.isArray(sData.users)) {
+      finalUsers = serverUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
+    } else if (supabaseActive && Array.isArray(fbUsers)) {
       finalUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
     } else {
       const userMap = new Map<string, User>();
@@ -2572,8 +2595,25 @@ export function subscribeToCloudRealtime(callbacks: {
       onUsersUpdated: async () => {
         if (!callbacks.onUsers) return;
         const activeUser = getCurrentUser();
-        const isPriv = activeUser?.role === 'admin' || activeUser?.role === 'teacher';
-        const fresh = await loadUsersFromSupabase(isPriv, activeUser?.id);
+        const lowerActiveEmail = String(activeUser?.email || '').trim().toLowerCase();
+        const isPriv = Boolean(
+          activeUser &&
+            (activeUser.role === 'admin' ||
+              activeUser.role === 'teacher' ||
+              lowerActiveEmail === 'hos098sam@gmail.com' ||
+              lowerActiveEmail === 'ho1029ssam@gmail.com' ||
+              lowerActiveEmail === 'almtflsft@gmail.com')
+        );
+        let fresh: User[] | null = null;
+        if (isPriv) {
+          const headers = await getClientAuthHeaders();
+          const sData = await fetchJsonWithTimeout('/api/platform-data', headers, DEFAULT_READ_TIMEOUT_MS);
+          if (sData && Array.isArray(sData.users)) {
+            fresh = sData.users;
+          }
+        } else {
+          fresh = await loadUsersFromSupabase(false, activeUser?.id);
+        }
         if (Array.isArray(fresh) && fresh.length > 0) {
           const deletedIds = getDeletedUserIds();
           const cleaned = fresh.filter((u) => u?.id && !deletedIds.includes(u.id) && !isDemoOrDeletedUser(u));

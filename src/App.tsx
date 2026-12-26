@@ -2287,99 +2287,156 @@ export default function App() {
     saveUsers(mergedUsersList);
     setStudents(mergedUsersList);
 
-    if (!isServerSessionRegistered) {
-      void (async () => {
-        const regTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
-        try {
-          if (isSupabaseConfigured()) {
-            await updateOwnSessionTokenInSupabase({
-              userId: privileged.id,
-              sessionToken: newSessionId,
-              device_fingerprint: deviceInfo.fingerprintHash || privileged.device_fingerprint,
-              currentDeviceId: privileged.currentDeviceId || deviceInfo.deviceId,
-              currentDeviceName: privileged.currentDeviceName || deviceInfo.deviceName,
-            }).catch(() => false);
-          }
-
-          const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-          const regRes = await fetch('/api/auth/register-session', {
-            method: 'POST',
-            headers: regHeaders,
-            body: JSON.stringify({
-              userId: privileged.id,
-              phone: privileged.phone || '',
-              name: !isPlaceholderPersonName(privileged.name) ? privileged.name : '',
-              firstName: privileged.firstName || '',
-              secondName: privileged.secondName || '',
-              thirdName: privileged.thirdName || '',
-              lastName: privileged.lastName || '',
-              parentPhone: privileged.parentPhone || '',
-              fatherPhone: privileged.fatherPhone || '',
-              motherPhone: privileged.motherPhone || '',
-              schoolName: privileged.schoolName || '',
-              governorate: privileged.governorate || '',
-              schoolYear: privileged.schoolYear || '',
-              division: privileged.division || '',
-              educationSystem: privileged.educationSystem || '',
-              gender: privileged.gender || '',
-              religion: privileged.religion || '',
-              current_session_token: newSessionId,
-              activeSessionId: newSessionId,
-              deviceId: deviceInfo.deviceId,
-              deviceName: deviceInfo.deviceName,
-              deviceFingerprint: deviceInfo.fingerprintHash,
-            }),
-            ...(regTimeout.signal ? { signal: regTimeout.signal } : {}),
-          }).catch(() => null);
-
-          if (regRes && !regRes.ok && regRes.status === 403) {
-            const regErr = await regRes.json().catch(() => ({}));
-            const isDeleted = regErr?.code === 'ACCOUNT_DELETED';
-            setSessionConflictNotice(
-              isDeleted
-                ? 'تم حذف هذا الحساب نهائياً من قبل الإدارة ولا يمكن تسجيل الدخول به مجدداً.'
-                : regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
-            );
-            performLogout('login', { remoteCleanup: !isDeleted });
-            return;
-          }
-
-          let syncedUser = currentUserRef.current || privileged;
-          if (regRes && regRes.ok) {
-            const regData = await regRes.json().catch(() => null);
-            if (!existingStoredToken && regData?.current_session_token && regData.current_session_token !== newSessionId) {
-              newSessionId = regData.current_session_token;
-              saveSessionToken(newSessionId);
+    const registerSessionPromise = !isServerSessionRegistered
+      ? (async (): Promise<boolean> => {
+          const regTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+          try {
+            if (isSupabaseConfigured()) {
+              await updateOwnSessionTokenInSupabase({
+                userId: privileged.id,
+                sessionToken: newSessionId,
+                device_fingerprint: deviceInfo.fingerprintHash || privileged.device_fingerprint,
+                currentDeviceId: privileged.currentDeviceId || deviceInfo.deviceId,
+                currentDeviceName: privileged.currentDeviceName || deviceInfo.deviceName,
+              }).catch(() => false);
             }
-            if (regData?.user || regData?.current_session_token) {
-              syncedUser = ensureUserPrivileges({
-                ...syncedUser,
-                ...(regData?.user && typeof regData.user === 'object' ? regData.user : {}),
+
+            const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+            const regRes = await fetch('/api/auth/register-session', {
+              method: 'POST',
+              headers: regHeaders,
+              body: JSON.stringify({
+                userId: privileged.id,
+                phone: privileged.phone || '',
+                name: !isPlaceholderPersonName(privileged.name) ? privileged.name : '',
+                firstName: privileged.firstName || '',
+                secondName: privileged.secondName || '',
+                thirdName: privileged.thirdName || '',
+                lastName: privileged.lastName || '',
+                parentPhone: privileged.parentPhone || '',
+                fatherPhone: privileged.fatherPhone || '',
+                motherPhone: privileged.motherPhone || '',
+                schoolName: privileged.schoolName || '',
+                governorate: privileged.governorate || '',
+                schoolYear: privileged.schoolYear || '',
+                division: privileged.division || '',
+                educationSystem: privileged.educationSystem || '',
+                gender: privileged.gender || '',
+                religion: privileged.religion || '',
                 current_session_token: newSessionId,
                 activeSessionId: newSessionId,
-                currentDeviceId: regData?.user?.currentDeviceId || syncedUser.currentDeviceId || deviceInfo.deviceId,
-                currentDeviceName: regData?.user?.currentDeviceName || syncedUser.currentDeviceName || deviceInfo.deviceName,
-                device_fingerprint: regData?.user?.device_fingerprint || syncedUser.device_fingerprint || deviceInfo.fingerprintHash,
-                isOnline: true,
-                lastLoginAt: regData?.user?.lastLoginAt || nowIso,
-                lastActiveAt: regData?.user?.lastActiveAt || nowIso,
-                lastSeenAt: regData?.user?.lastSeenAt || nowIso,
-                updatedAt: new Date().toISOString(),
-              });
-              currentUserRef.current = syncedUser;
-              saveCurrentUser(syncedUser);
-              setCurrentUser(syncedUser);
-              const nextList = mergeUsers(getSavedUsers(), [syncedUser]);
-              saveUsers(nextList);
-              setStudents(nextList);
+                deviceId: deviceInfo.deviceId,
+                deviceName: deviceInfo.deviceName,
+                deviceFingerprint: deviceInfo.fingerprintHash,
+              }),
+              ...(regTimeout.signal ? { signal: regTimeout.signal } : {}),
+            }).catch(() => null);
+
+            if (regRes && !regRes.ok && regRes.status === 403) {
+              const regErr = await regRes.json().catch(() => ({}));
+              const isDeleted = regErr?.code === 'ACCOUNT_DELETED';
+              setSessionConflictNotice(
+                isDeleted
+                  ? 'تم حذف هذا الحساب نهائياً من قبل الإدارة ولا يمكن تسجيل الدخول به مجدداً.'
+                  : regErr.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.'
+              );
+              performLogout('login', { remoteCleanup: !isDeleted });
+              return false;
             }
+
+            let syncedUser = currentUserRef.current || privileged;
+            if (regRes && regRes.ok) {
+              const regData = await regRes.json().catch(() => null);
+              if (!existingStoredToken && regData?.current_session_token && regData.current_session_token !== newSessionId) {
+                newSessionId = regData.current_session_token;
+                saveSessionToken(newSessionId);
+              }
+              if (regData?.user || regData?.current_session_token) {
+                syncedUser = ensureUserPrivileges({
+                  ...syncedUser,
+                  ...(regData?.user && typeof regData.user === 'object' ? regData.user : {}),
+                  current_session_token: newSessionId,
+                  activeSessionId: newSessionId,
+                  currentDeviceId: regData?.user?.currentDeviceId || syncedUser.currentDeviceId || deviceInfo.deviceId,
+                  currentDeviceName: regData?.user?.currentDeviceName || syncedUser.currentDeviceName || deviceInfo.deviceName,
+                  device_fingerprint: regData?.user?.device_fingerprint || syncedUser.device_fingerprint || deviceInfo.fingerprintHash,
+                  isOnline: true,
+                  lastLoginAt: regData?.user?.lastLoginAt || nowIso,
+                  lastActiveAt: regData?.user?.lastActiveAt || nowIso,
+                  lastSeenAt: regData?.user?.lastSeenAt || nowIso,
+                  updatedAt: new Date().toISOString(),
+                });
+                currentUserRef.current = syncedUser;
+                saveCurrentUser(syncedUser);
+                setCurrentUser(syncedUser);
+                const nextList = mergeUsers(getSavedUsers(), [syncedUser]);
+                saveUsers(nextList);
+                setStudents(nextList);
+              }
+            }
+            void saveSingleUserToServer(syncedUser).catch(() => {});
+            return true;
+          } catch {
+            return true;
+          } finally {
+            regTimeout.clear();
           }
-          void saveSingleUserToServer(syncedUser).catch(() => {});
-        } catch {} finally {
-          regTimeout.clear();
+        })()
+      : Promise.resolve(true);
+
+    void (async () => {
+      const sessionReady = await registerSessionPromise;
+      if (!sessionReady || isLoggingOutRef.current) return;
+      const activeAfterAuth = currentUserRef.current || privileged;
+      if (!activeAfterAuth?.id) return;
+      const afterEmail = String(activeAfterAuth.email || '').trim().toLowerCase();
+      const isStaffAfterAuth = Boolean(
+        activeAfterAuth.role === 'admin' ||
+          activeAfterAuth.role === 'teacher' ||
+          activeAfterAuth.role === 'assistant' ||
+          activeAfterAuth.isAssistant ||
+          afterEmail === 'hos098sam@gmail.com' ||
+          afterEmail === 'ho1029ssam@gmail.com' ||
+          afterEmail === 'almtflsft@gmail.com'
+      );
+      const isAdminOrTeacherAfterAuth = Boolean(
+        activeAfterAuth.role === 'admin' ||
+          activeAfterAuth.role === 'teacher' ||
+          afterEmail === 'hos098sam@gmail.com' ||
+          afterEmail === 'ho1029ssam@gmail.com' ||
+          afterEmail === 'almtflsft@gmail.com'
+      );
+      try {
+        const data = await loadAllFromCloud({
+          fullCourses: isStaffAfterAuth,
+          includeHeavy: isStaffAfterAuth,
+        });
+        if (!data || isLoggingOutRef.current) return;
+        if (Array.isArray(data.courses)) {
+          if (isSupabaseConfigured()) {
+            setCourses((prev) => {
+              const prevById = new Map(prev.map((c) => [c.id, c]));
+              return data.courses!.map((incoming) => {
+                const existing = prevById.get(incoming.id);
+                return existing ? mergeCourses([existing], [incoming])[0] || incoming : incoming;
+              });
+            });
+          } else if (data.courses.length > 0) {
+            setCourses((prev) => mergeCourses(prev, data.courses!));
+          }
         }
-      })();
-    }
+        if (Array.isArray(data.users) && data.users.length > 0) {
+          setStudents((prev) =>
+            isAdminOrTeacherAfterAuth
+              ? mergeUsers([activeAfterAuth], data.users!)
+              : mergeUsers(prev, data.users!)
+          );
+        }
+        if (data.settings) {
+          setPlatformSettings(data.settings);
+        }
+      } catch {}
+    })();
 
     // Check if user clicked "اشتراك في الكورس" and needs immediate checkout redirect!
     const pendingCourseIdEnroll = sessionStorage.getItem('pending_enroll_course_id');
