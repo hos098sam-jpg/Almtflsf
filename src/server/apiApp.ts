@@ -8133,6 +8133,7 @@ app.post("/api/video/ticket", verifyCloudAuthToken, (req: AuthenticatedRequest, 
     const { url, videoId, title, courseId } = req.body || {};
     let resolvedUrl = typeof url === "string" ? url.trim() : "";
     let resolvedTitle = title;
+    let foundVideoObj: any = null;
     if (!resolvedUrl && courseId && videoId) {
       const targetCourse = readDiskCourses().find((c: any) => c && String(c.id) === String(courseId).trim());
       if (targetCourse) {
@@ -8145,6 +8146,7 @@ app.post("/api/video/ticket", verifyCloudAuthToken, (req: AuthenticatedRequest, 
         for (const l of targetCourse.lessons || []) {
           const found = (l?.videos || []).find((v: any) => v && String(v.id) === String(videoId).trim());
           if (found) {
+            foundVideoObj = found;
             resolvedTitle = resolvedTitle || found.title;
             resolvedUrl = String(
               found.url ||
@@ -8159,13 +8161,50 @@ app.post("/api/video/ticket", verifyCloudAuthToken, (req: AuthenticatedRequest, 
     if (!resolvedUrl || (!resolvedUrl.startsWith("/") && !isSafePublicUrl(resolvedUrl))) {
       return res.status(400).json({ success: false, error: "رابط الفيديو مطلوب ويجب أن يكون رابطاً عاماً صالحاً." });
     }
+
+    const ytMatch = resolvedUrl.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/i);
+    const gDriveMatch = resolvedUrl.match(/(?:drive|docs)\.google\.com\/(?:file\/d\/|(?:open|uc)\?(?:[^&]*&)*id=)([a-zA-Z0-9_-]+)/i) || resolvedUrl.match(/^drive[_-]([a-zA-Z0-9_-]{20,})/i);
+    const isTeraBox = /terabox|1024tera|mirrobox|nephobox|4funbox/i.test(resolvedUrl);
+    const vimeoMatch = resolvedUrl.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/(?:[^\/]*)\/videos\/|)(\d+)/i);
+    const isAvcap = /avcaption\.com|avcaption/i.test(resolvedUrl);
+    const isMux = Boolean(
+      resolvedUrl.includes("stream.mux.com") ||
+      foundVideoObj?.muxPlaybackId ||
+      foundVideoObj?.sourceType === "mux"
+    );
+
     const ticket = encryptVideoTicket({ url: resolvedUrl, videoId: videoId || "v_" + Date.now(), title: resolvedTitle });
+    if (isMux) {
+      return res.json({
+        success: true,
+        ticket,
+        gatewayUrl: `/api/video/gateway/${ticket}`,
+        sourceType: "mux",
+        isEmbed: false,
+      });
+    }
+
+    const isExternalEmbedVideo = Boolean(
+      ytMatch ||
+        gDriveMatch ||
+        vimeoMatch ||
+        isTeraBox ||
+        isAvcap ||
+        /dailymotion\.com|facebook\.com|fb\.watch|streamable\.com|loom\.com|ok\.ru|sharepoint\.com|onedrive\.live\.com|mediadelivery\.net|bunnycdn\.com|b-cdn\.net|wistia\.com|cloudflarestream\.com/i.test(resolvedUrl)
+    );
+
     return res.json({
       success: true,
       ticket,
       gatewayUrl: `/api/video/gateway/${ticket}`,
       streamUrl: `/api/video/stream/${ticket}`,
       embedUrl: `/api/video/embed/${ticket}`,
+      sourceType: ytMatch ? 'youtube' : gDriveMatch ? 'drive' : vimeoMatch ? 'vimeo' : isTeraBox ? 'terabox' : isAvcap ? 'avcaption' : (foundVideoObj?.sourceType || 'url'),
+      resolvedUrl,
+      ytId: ytMatch ? ytMatch[1] : undefined,
+      gDriveId: gDriveMatch ? gDriveMatch[1] : undefined,
+      vimeoId: vimeoMatch ? vimeoMatch[1] : undefined,
+      isEmbed: isExternalEmbedVideo,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: "فشل توليد تذكرة الحماية للفيديو." });
@@ -8198,14 +8237,16 @@ app.all(["/api/video/gateway/:ticket", "/api/video/gateway"], async (req: expres
       const isDrive = /(?:drive|docs)\.google\.com/i.test(targetUrl);
       const isTB = /terabox|1024tera|mirrobox|nephobox|4funbox/i.test(targetUrl);
       const isVimeo = /vimeo\.com/i.test(targetUrl);
+      const isMux = targetUrl.includes('stream.mux.com') || targetUrl.includes('.m3u8');
       const isEmbed = isYt || isDrive || isTB || isVimeo;
       return res.json({
         success: true,
         gatewaySecured: true,
         streamUrl: `/api/video/stream/${encodeURIComponent(rawTicket)}`,
         embedUrl: `/api/video/embed/${encodeURIComponent(rawTicket)}`,
-        isDirect: !isEmbed,
-        targetType: isYt ? 'youtube' : isDrive ? 'drive' : isTB ? 'terabox' : isVimeo ? 'vimeo' : 'direct',
+        playbackUrl: targetUrl,
+        isDirect: !isEmbed && !isMux,
+        targetType: isMux ? 'mux' : isYt ? 'youtube' : isDrive ? 'drive' : isTB ? 'terabox' : isVimeo ? 'vimeo' : 'direct',
       });
     }
 
@@ -8214,8 +8255,12 @@ app.all(["/api/video/gateway/:ticket", "/api/video/gateway"], async (req: expres
     const gDriveMatch = targetUrl.match(/(?:drive|docs)\.google\.com\/(?:file\/d\/|(?:open|uc)\?(?:[^&]*&)*id=)([a-zA-Z0-9_-]+)/i) || targetUrl.match(/^drive[_-]([a-zA-Z0-9_-]{20,})/i);
     const isTeraBox = /terabox|1024tera|mirrobox|nephobox|4funbox/i.test(targetUrl);
     const vimeoMatch = targetUrl.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/(?:[^\/]*)\/videos\/|)(\d+)/i);
+    const isMux = targetUrl.includes('stream.mux.com') || targetUrl.includes('.m3u8');
 
-    if (ytMatch || gDriveMatch || isTeraBox || vimeoMatch) {
+    if (isMux) {
+      // Direct 302 redirect to Mux CDN for instant playback with zero proxy latency
+      return res.redirect(targetUrl);
+    } else if (ytMatch || gDriveMatch || isTeraBox || vimeoMatch) {
       return res.redirect(`/api/video/embed/${encodeURIComponent(rawTicket)}`);
     } else {
       return res.redirect(`/api/video/stream/${encodeURIComponent(rawTicket)}`);

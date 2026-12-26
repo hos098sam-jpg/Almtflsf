@@ -267,7 +267,16 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const handleScrollCarousel = (direction: 'prev' | 'next') => {
     const el = coursesCarouselRef.current;
     if (!el) return;
-    const step = el.clientWidth > 640 ? 426 : el.clientWidth * 0.85;
+    const cardEl = (el.querySelector<HTMLElement>('[data-course-carousel-card]') || el.firstElementChild) as HTMLElement | null;
+    const cardWidth = cardEl ? cardEl.getBoundingClientRect().width : 0;
+    const step =
+      cardWidth > 0
+        ? cardWidth + 16
+        : el.clientWidth >= 1100
+        ? (el.clientWidth - 32) / 3 + 16
+        : el.clientWidth >= 768
+        ? (el.clientWidth - 16) / 2 + 16
+        : Math.min(el.clientWidth * 0.82, 420) + 16;
     // In RTL, moving forward in list (next) scrolls towards the negative in Chrome/Firefox or positive
     // Using scrollBy with sign detection
     const isRtl = document.dir === 'rtl' || document.documentElement.dir === 'rtl';
@@ -1233,11 +1242,44 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
               {/* Swiper Track Container */}
               <div className="relative">
+                <style>{`
+                  .israa-carousel-container {
+                    display: flex !important;
+                    overflow-x: auto !important;
+                    gap: 16px !important;
+                    scroll-snap-type: x mandatory !important;
+                    scrollbar-width: none !important;
+                    -ms-overflow-style: none !important;
+                  }
+                  .israa-carousel-container::-webkit-scrollbar {
+                    display: none !important;
+                    width: 0 !important;
+                    height: 0 !important;
+                  }
+                  .israa-carousel-card {
+                    flex-shrink: 0 !important;
+                    width: 82vw !important;
+                    max-width: 420px !important;
+                    scroll-snap-align: start !important;
+                  }
+                  @media (min-width: 768px) {
+                    .israa-carousel-card {
+                      width: calc(50% - 8px) !important;
+                      max-width: none !important;
+                    }
+                  }
+                  @media (min-width: 1100px) {
+                    .israa-carousel-card {
+                      width: calc(33.333% - 11px) !important;
+                      max-width: none !important;
+                    }
+                  }
+                `}</style>
                 {/* Horizontal Scroll Track */}
                 <div
                   ref={coursesCarouselRef}
                   onScroll={checkCarouselScroll}
-                  className="flex gap-6 overflow-x-auto pb-6 pt-6 px-3 sm:px-4 snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                  className="israa-carousel-container flex gap-4 overflow-x-auto pb-6 pt-4 px-1 snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {publishedCourses.map((course, idx) => {
                     const enrolled = isCourseEnrolled(course.id);
@@ -1270,7 +1312,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                       <CoursePostcardFrame
                         key={course.id}
                         carouselCard
-                        className="w-[320px] sm:w-[400px] shrink-0 snap-start h-auto"
+                        className="israa-carousel-card shrink-0 snap-start h-auto w-[82vw] max-w-[420px] md:w-[calc(50%-8px)] md:max-w-none min-[1100px]:w-[calc(33.333%-11px)]"
                       >
                         <div className="relative z-10 p-1">
                           {/* Course Cover Link */}

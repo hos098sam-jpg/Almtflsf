@@ -376,6 +376,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     // Intentionally silent: block context menu / long-press without displaying any popup or interrupting playback
   };
 
+  const [resolvedExternalVideo, setResolvedExternalVideo] = useState<{
+    url: string;
+    sourceType?: string;
+    ytId?: string;
+    gDriveId?: string;
+    vimeoId?: string;
+    isEmbed?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setResolvedExternalVideo(null);
+  }, [video?.id, videoId]);
+
   // Video identifiers & URLs - extract ticket if Gateway URL is provided
   const rawInput = cleanRawVideoInput((video as any)?.originalUrl || rawTeraBoxUrl || video?.url || '');
   const extractedTicket = rawInput.includes('/api/video/gateway/')
@@ -396,7 +409,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     ? (decodedTicketUrl || rawInput)
     : rawInput;
 
-  const rawCleanedUrl = cleanRawVideoInput(resolvedUrl);
+  const rawCleanedUrl = cleanRawVideoInput(resolvedUrl) || cleanRawVideoInput(resolvedExternalVideo?.url || '');
   const effectiveRawUrl =
     rawCleanedUrl.includes('/api/github-hls/') && rawCleanedUrl.endsWith('/stream.mp4')
       ? rawCleanedUrl.replace(/\/stream\.mp4$/, '/master.m3u8')
@@ -429,8 +442,15 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   const [decryptedYouTubeId, setDecryptedYouTubeId] = useState<string | null>(null);
 
   useEffect(() => {
-    // Never block when a direct/course video URL is already provided or during teacher preview
-    if (effectiveRawUrl) {
+    // Never block when a direct/course video URL is already provided or during teacher preview.
+    // Also skip the legacy /api/lessons/:id/video-auth route when /api/video/ticket will handle auth.
+    const hasTicketIdentity = Boolean(
+      (video as any)?.sourceType === 'mux' ||
+        (video as any)?.muxPlaybackId ||
+        (video as any)?.muxAssetId ||
+        (String((video as any)?.courseId || '').trim() && String((video as any)?.id || '').trim())
+    );
+    if (effectiveRawUrl || hasTicketIdentity) {
       setAuthBlockedMessage(null);
       return;
     }
@@ -464,7 +484,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [video?.id, videoId, currentUser?.id, effectiveRawUrl]);
+  }, [video?.id, (video as any)?.courseId, (video as any)?.sourceType, (video as any)?.muxPlaybackId, (video as any)?.muxAssetId, videoId, currentUser?.id, effectiveRawUrl]);
 
   // Fetch VCDN temporary playback token & HLS URL securely from backend
   useEffect(() => {
@@ -570,9 +590,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
   // resolver can exchange it for the actual Playback ID before loading.
   const muxPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || muxAssetId || '').trim();
   const isMuxVideo = !isAgoraLive && ((video as any)?.sourceType === 'mux' || Boolean(muxPlaybackId));
-  const ytId = extractYouTubeId(effectiveRawUrl) || decryptedYouTubeId;
-  const gDriveId = extractGoogleDriveId(effectiveRawUrl);
-  const vimeoId = extractVimeoId(effectiveRawUrl);
+  const ytId = extractYouTubeId(effectiveRawUrl) || resolvedExternalVideo?.ytId || decryptedYouTubeId;
+  const gDriveId = extractGoogleDriveId(effectiveRawUrl) || resolvedExternalVideo?.gDriveId || null;
+  const vimeoId = extractVimeoId(effectiveRawUrl) || resolvedExternalVideo?.vimeoId || null;
   const dailymotionId = extractDailymotionId(effectiveRawUrl);
   const isTeraBox = isTeraBoxShareUrl(effectiveRawUrl);
   const isAvcaption = isAvcaptionUrl(effectiveRawUrl);
@@ -645,8 +665,6 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       ? avcaptionStreamUrl
       : degooHash
       ? `/api/video/stream/degoo_${degooHash}`
-      : effectiveRawUrl.startsWith('http') && !isDropbox
-      ? platformSecure.streamUrl
       : playableDirectUrl;
   }, [ytId, ytSilentDirectUrl, isVcdn, vcdnStreamUrl, vcdnVideoId, isStreamtape, isPixeldrain, platformSecure.streamUrl, isAvcaption, avcaptionStreamUrl, effectiveRawUrl, isDropbox, playableDirectUrl]);
 
@@ -1837,6 +1855,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       publicPlayback: boolean;
       forceLogout: boolean;
       error?: string;
+      externalVideo?: {
+        url: string;
+        sourceType?: string;
+        ytId?: string;
+        gDriveId?: string;
+        vimeoId?: string;
+        isEmbed?: boolean;
+      };
     };
     let muxRefreshPromise: Promise<MuxResolutionResult> | null = null;
 
@@ -1932,10 +1958,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         try {
           let headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           if (currentUser?.id && !headers.Authorization) {
-            for (let attempt = 0; attempt < 3 && !headers.Authorization; attempt += 1) {
-              await new Promise((resolve) => setTimeout(resolve, 80));
-              headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-            }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           }
           let ticketRes = await fetch('/api/video/ticket', {
             method: 'POST',
@@ -1979,6 +2003,33 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           if (ticketRes.status === 400 || ticketRes.status >= 500) {
             const errMsg = ticketData?.error || 'حدث خطأ أثناء الاتصال بخادم تشغيل الفيديو.';
             return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+          }
+          if (
+            ticketRes.ok &&
+            ticketData?.sourceType !== 'mux' &&
+            (ticketData?.ytId || ticketData?.resolvedUrl)
+          ) {
+            const externalUrl = ticketData.ytId
+              ? `https://www.youtube.com/watch?v=${ticketData.ytId}`
+              : String(ticketData.resolvedUrl || '').trim();
+            const externalVideo = {
+              url: externalUrl,
+              sourceType: ticketData.sourceType,
+              ytId: ticketData.ytId,
+              gDriveId: ticketData.gDriveId,
+              vimeoId: ticketData.vimeoId,
+              isEmbed: Boolean(ticketData.isEmbed),
+            };
+            setAuthBlockedMessage(null);
+            setResolvedExternalVideo(externalVideo);
+            return {
+              source: '',
+              token: '',
+              expiresIn: 0,
+              publicPlayback: false,
+              forceLogout: false,
+              externalVideo,
+            };
           }
           if (!ticketRes.ok || !ticketData?.gatewayUrl) {
             const errMsg = ticketData?.error || 'تعذر جلب تذكرة التشغيل.';
@@ -2074,11 +2125,19 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       Boolean(String((video as any)?.courseId || '').trim()) &&
       Boolean(String((video as any)?.id || '').trim());
 
+    const hlsImportPromise: Promise<{ default: typeof HlsType } | null> =
+      isMuxVideo || isHls || isProtectedTicketRequest
+        ? import('hls.js').catch(() => null)
+        : Promise.resolve(null);
+
     if (isProtectedTicketRequest) {
       setLoading(true);
       setError(null);
       const initialTicket = await resolveMuxSource();
       if (!isEffectActive) return;
+      if (initialTicket.externalVideo) {
+        return;
+      }
       if (initialTicket.source) {
         activePlayableSource = initialTicket.source;
         muxTargetSource = initialTicket.source;
@@ -2132,8 +2191,6 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       ? avcaptionStreamUrl
       : degooHash
       ? `/api/video/stream/degoo_${degooHash}`
-      : activePlayableSource.startsWith('http') && !isDropbox
-      ? platformSecure.streamUrl
       : playableDirectUrl;
 
     const shouldUseSignedUrl = Boolean(
@@ -2152,8 +2209,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       (async () => {
         let Hls: typeof HlsType | null = null;
         try {
-          const mod = await import('hls.js');
-          Hls = mod.default;
+          const mod = (await hlsImportPromise) || (await import('hls.js'));
+          Hls = mod?.default || null;
         } catch {}
         if (!isEffectActive) return;
         if (Hls && Hls.isSupported()) {
@@ -2195,12 +2252,12 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         maxBufferLength: 20,
         maxMaxBufferLength: 40,
         backBufferLength: 30,
-        fragLoadingTimeOut: 120000,
+        fragLoadingTimeOut: 20000,
         fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 1000,
-        manifestLoadingTimeOut: 30000,
+        fragLoadingRetryDelay: 500,
+        manifestLoadingTimeOut: 10000,
         manifestLoadingMaxRetry: 4,
-        levelLoadingTimeOut: 30000,
+        levelLoadingTimeOut: 10000,
         levelLoadingMaxRetry: 4,
         xhrSetup: (xhr, url) => {
           if (

@@ -1115,15 +1115,29 @@ export const onRequest = async (context) => {
     return false;
   };
 
+  const videoTargetCache = globalThis.__mtafVideoTargetCache || (globalThis.__mtafVideoTargetCache = new Map());
+  const muxSigningKeyCache = globalThis.__mtafMuxSigningKeyCache || (globalThis.__mtafMuxSigningKeyCache = { value: null, expiresAt: 0 });
+  const muxPolicyCache = globalThis.__mtafMuxPolicyCache || (globalThis.__mtafMuxPolicyCache = new Map());
+
   const resolveVideoMediaTarget = async (courseId, videoId) => {
     const cleanCourseId = String(courseId || '').trim();
     const cleanVideoId = String(videoId || '').trim();
-    if (!cleanCourseId || !cleanVideoId) return { muxPlaybackId: null, directUrl: '' };
+    if (!cleanCourseId || !cleanVideoId) return { muxPlaybackId: null, directUrl: '', sourceType: '' };
+
+    const cacheKey = `${cleanCourseId}::${cleanVideoId}`;
+    const cached = videoTargetCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
 
     let fallbackAssetId = '';
     let fallbackDirectUrl = '';
+    let fallbackSourceType = '';
     const inspectVideoObj = (obj) => {
       if (!obj || typeof obj !== 'object') return '';
+      if (!fallbackSourceType && obj.sourceType) {
+        fallbackSourceType = String(obj.sourceType).trim();
+      }
       if (obj.muxPlaybackId) return String(obj.muxPlaybackId).trim();
       const fromUrl = extractMuxPlaybackIdFromString(obj.originalUrl || obj.url || '');
       if (fromUrl) return fromUrl;
@@ -1137,6 +1151,17 @@ export const onRequest = async (context) => {
       return '';
     };
 
+    const rememberTarget = (val) => {
+      if (val.muxPlaybackId || val.directUrl) {
+        videoTargetCache.set(cacheKey, { value: val, expiresAt: Date.now() + 60000 });
+        if (videoTargetCache.size > 500) {
+          const oldestKey = videoTargetCache.keys().next().value;
+          if (oldestKey) videoTargetCache.delete(oldestKey);
+        }
+      }
+      return val;
+    };
+
     try {
       const { data, error } = await serverSupabase
         .from('protected_course_media')
@@ -1146,7 +1171,10 @@ export const onRequest = async (context) => {
       if (!error && data?.media_payload?.videos) {
         const vMeta = data.media_payload.videos[cleanVideoId];
         const resolved = inspectVideoObj(vMeta);
-        if (resolved) return { muxPlaybackId: resolved, directUrl: '' };
+        if (resolved) return rememberTarget({ muxPlaybackId: resolved, directUrl: '', sourceType: 'mux' });
+        if (fallbackDirectUrl) {
+          return rememberTarget({ muxPlaybackId: null, directUrl: fallbackDirectUrl, sourceType: fallbackSourceType || 'url' });
+        }
       }
     } catch {}
 
@@ -1158,7 +1186,10 @@ export const onRequest = async (context) => {
             for (const v of l.videos) {
               if (String(v?.id || '') === cleanVideoId) {
                 const resolved = inspectVideoObj(v);
-                if (resolved) return { muxPlaybackId: resolved, directUrl: '' };
+                if (resolved) return rememberTarget({ muxPlaybackId: resolved, directUrl: '', sourceType: 'mux' });
+                if (fallbackDirectUrl) {
+                  return rememberTarget({ muxPlaybackId: null, directUrl: fallbackDirectUrl, sourceType: fallbackSourceType || 'url' });
+                }
               }
             }
           }
@@ -1175,12 +1206,12 @@ export const onRequest = async (context) => {
           const assetPayload = await assetRes.json().catch(() => ({}));
           const pbList = assetPayload?.data?.playback_ids || [];
           const found = pbList.find((p) => p.policy === 'public')?.id || pbList.find((p) => p.policy === 'signed')?.id || pbList[0]?.id || '';
-          if (found) return { muxPlaybackId: String(found).trim(), directUrl: '' };
+          if (found) return rememberTarget({ muxPlaybackId: String(found).trim(), directUrl: '', sourceType: 'mux' });
         }
       } catch {}
     }
 
-    return { muxPlaybackId: null, directUrl: fallbackDirectUrl };
+    return rememberTarget({ muxPlaybackId: null, directUrl: fallbackDirectUrl, sourceType: fallbackSourceType });
   };
 
   // Shared non-secret state helper for active account index (1 | 2). All keys stay in Cloudflare Pages Env Vars.
@@ -1294,14 +1325,14 @@ export const onRequest = async (context) => {
     const res = await muxFetchWithTimeout(urlStr, {
       ...options,
       headers: { ...(options.headers || {}), Authorization: auth },
-    }, 4000);
+    }, 2500);
     const otherIdx = idx === 1 ? 2 : 1;
     const otherAuth = muxAuthFor(otherIdx);
     if (!res.ok && otherAuth && [400, 402, 403, 404, 429].includes(res.status)) {
       const retryRes = await muxFetchWithTimeout(urlStr, {
         ...options,
         headers: { ...(options.headers || {}), Authorization: otherAuth },
-      }, 4000);
+      }, 2500);
       return { res: retryRes, accountUsed: otherIdx };
     }
     return { res, accountUsed: idx };
@@ -1340,10 +1371,20 @@ export const onRequest = async (context) => {
     if (envKid && envPriv) {
       return { keyId: envKid, privateKey: envPriv };
     }
+    if (muxSigningKeyCache.expiresAt > Date.now()) {
+      return muxSigningKeyCache.value;
+    }
     const { data, error } = await serverSupabase.from('platform_store').select('data').eq('key', 'mux_signing_key').maybeSingle();
-    if (error || !data?.data?.keyId || !data?.data?.encryptedPrivateKey) return null;
+    if (error || !data?.data?.keyId || !data?.data?.encryptedPrivateKey) {
+      muxSigningKeyCache.value = null;
+      muxSigningKeyCache.expiresAt = Date.now() + 60000;
+      return null;
+    }
     const privateKey = await decryptMuxPrivateKey(data.data.encryptedPrivateKey);
-    return { keyId: data.data.keyId, privateKey };
+    const result = { keyId: data.data.keyId, privateKey };
+    muxSigningKeyCache.value = result;
+    muxSigningKeyCache.expiresAt = Date.now() + 300000;
+    return result;
   };
   const signMuxPlaybackJwt = async (playbackId, keyId, privateKeyPem, ttlSeconds = 480) => {
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -2614,20 +2655,61 @@ export const onRequest = async (context) => {
       if (!courseId || !videoId) {
         return new Response(JSON.stringify({ success: false, error: 'بيانات الكورس والفيديو مطلوبة' }), { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
-      const canWatch = await callerCanWatchCourse(auth.user.id, courseId, staff);
+      const [canWatch, target] = await Promise.all([
+        callerCanWatchCourse(auth.user.id, courseId, staff),
+        resolveVideoMediaTarget(courseId, videoId),
+      ]);
       if (!canWatch) {
         return new Response(JSON.stringify({ success: false, error: 'غير مصرح لك بمشاهدة هذا الفيديو' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
-      const exp = Date.now() + 120000;
-      const ticketPayload = { u: auth.user.id, c: courseId, l: lessonId, v: videoId, exp };
+      const now = Date.now();
+      const exp = now + 120000;
+      const ticketPayload = { u: auth.user.id, c: courseId, l: lessonId, v: videoId, iat: now, exp };
       const ticket = await signVideoTicket(ticketPayload);
+      const muxPlaybackId = target?.muxPlaybackId;
+      const directUrl = target?.directUrl || '';
+      const isMux = Boolean(muxPlaybackId || directUrl.includes('stream.mux.com') || target?.sourceType === 'mux');
+
+      if (isMux) {
+        return new Response(JSON.stringify({
+          success: true,
+          ticket,
+          gatewayUrl: `/api/video/gateway/${ticket}`,
+          expiresAt: exp,
+          sourceType: 'mux',
+          isEmbed: false,
+        }), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders },
+        });
+      }
+
+      const ytMatch = directUrl.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/i);
+      const gDriveMatch = directUrl.match(/(?:drive|docs)\.google\.com\/(?:file\/d\/|(?:open|uc)\?(?:[^&]*&)*id=)([a-zA-Z0-9_-]+)/i);
+      const vimeoMatch = directUrl.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/(?:[^\/]*)\/videos\/|)(\d+)/i);
+      const isTeraBox = /terabox|1024tera|mirrobox|nephobox|4funbox/i.test(directUrl);
+      const isAvcap = /avcaption\.com|avcaption/i.test(directUrl);
+      const isExternalEmbedVideo = Boolean(
+        ytMatch ||
+          gDriveMatch ||
+          vimeoMatch ||
+          isTeraBox ||
+          isAvcap ||
+          /dailymotion\.com|facebook\.com|fb\.watch|streamable\.com|loom\.com|ok\.ru|sharepoint\.com|onedrive\.live\.com|mediadelivery\.net|bunnycdn\.com|b-cdn\.net|wistia\.com|cloudflarestream\.com/i.test(directUrl)
+      );
+
       return new Response(JSON.stringify({
         success: true,
         ticket,
         gatewayUrl: `/api/video/gateway/${ticket}`,
         expiresAt: exp,
+        sourceType: ytMatch ? 'youtube' : gDriveMatch ? 'drive' : vimeoMatch ? 'vimeo' : isTeraBox ? 'terabox' : isAvcap ? 'avcaption' : (target?.sourceType || 'url'),
+        resolvedUrl: directUrl,
+        ytId: ytMatch ? ytMatch[1] : undefined,
+        gDriveId: gDriveMatch ? gDriveMatch[1] : undefined,
+        vimeoId: vimeoMatch ? vimeoMatch[1] : undefined,
+        isEmbed: isExternalEmbedVideo,
       }), {
-        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders },
       });
     } catch (err) {
       return new Response(JSON.stringify({ success: false, error: err?.message || 'تعذر إصدار تذكرة الفيديو' }), { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
@@ -2644,12 +2726,20 @@ export const onRequest = async (context) => {
     if (!payload || !payload.u || !payload.c || !payload.v) {
       return new Response(JSON.stringify({ success: false, error: 'التذكرة غير صالحة أو منتهية الصلاحية' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
-    const staffCheck = await isUserStaff(serverSupabase, payload.u, null, null);
-    const canWatch = await callerCanWatchCourse(payload.u, payload.c, staffCheck);
+    // Tickets are HMAC-signed and strictly checked on issuance. Skip redundant DB re-checks within the first 20s so playback starts immediately.
+    const isFreshTicket = typeof payload.iat === 'number' && Date.now() - payload.iat < 20000;
+    const [canWatch, target] = await Promise.all([
+      isFreshTicket
+        ? Promise.resolve(true)
+        : (async () => {
+            const staffCheck = await isUserStaff(serverSupabase, payload.u, null, null);
+            return callerCanWatchCourse(payload.u, payload.c, staffCheck);
+          })(),
+      resolveVideoMediaTarget(payload.c, payload.v),
+    ]);
     if (!canWatch) {
       return new Response(JSON.stringify({ success: false, error: 'انتهت صلاحية اشتراك الكورس أو تم إيقافه' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
-    const target = await resolveVideoMediaTarget(payload.c, payload.v);
     const muxPlaybackId = target?.muxPlaybackId;
     if (!muxPlaybackId) {
       if (target?.directUrl) {
@@ -2666,32 +2756,35 @@ export const onRequest = async (context) => {
     }
     let redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8`;
     try {
-      const acc1 = resolveMuxCreds(1);
-      const acc2 = resolveMuxCreds(2);
-      const hasMuxApiCreds = Boolean((acc1.tokenId && acc1.tokenSecret) || (acc2.tokenId && acc2.tokenSecret));
-      const [signingKey, explicitPolicy] = await Promise.all([
-        loadMuxSigningKey().catch(() => null),
-        hasMuxApiCreds
-          ? muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(muxPlaybackId), {
+      const signingKey = await loadMuxSigningKey().catch(() => null);
+      if (signingKey) {
+        let explicitPolicy = null;
+        const cachedPolicy = muxPolicyCache.get(muxPlaybackId);
+        if (cachedPolicy && cachedPolicy.expiresAt > Date.now()) {
+          explicitPolicy = cachedPolicy.policy;
+        } else {
+          const acc1 = resolveMuxCreds(1);
+          const acc2 = resolveMuxCreds(2);
+          const hasMuxApiCreds = Boolean((acc1.tokenId && acc1.tokenSecret) || (acc2.tokenId && acc2.tokenSecret));
+          if (hasMuxApiCreds) {
+            explicitPolicy = await muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(muxPlaybackId), {
               headers: { Accept: 'application/json' },
             })
               .then(async ({ res: pbRes }) => {
                 if (!pbRes.ok) return null;
                 const pbJson = await pbRes.json().catch(() => ({}));
-                return pbJson?.data?.policy ? String(pbJson.data.policy) : null;
+                const pol = pbJson?.data?.policy ? String(pbJson.data.policy) : null;
+                if (pol) {
+                  muxPolicyCache.set(muxPlaybackId, { policy: pol, expiresAt: Date.now() + 600000 });
+                }
+                return pol;
               })
-              .catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (explicitPolicy === 'signed') {
-        if (signingKey) {
+              .catch(() => null);
+          }
+        }
+        if (explicitPolicy === 'signed') {
           const signed = await signMuxPlaybackJwt(muxPlaybackId, signingKey.keyId, signingKey.privateKey, 480);
           redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8?token=${encodeURIComponent(signed.token)}`;
-        } else {
-          const publicPlayback = await ensurePublicPlaybackForPlaybackId(muxPlaybackId);
-          if (publicPlayback?.playbackUrl) {
-            redirectUrl = publicPlayback.playbackUrl;
-          }
         }
       }
     } catch {}
