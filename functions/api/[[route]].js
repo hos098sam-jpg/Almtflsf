@@ -2756,17 +2756,14 @@ export const onRequest = async (context) => {
               const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
               if (canAccessCourseMedia) {
                 return {
-                  ...v,
+                  id: v.id,
+                  title: v.title || mv?.title || '',
+                  duration: v.duration || mv?.duration || '',
+                  sourceType: sourceType || v.sourceType || 'mux',
+                  description: v.description || mv?.description || '',
                   courseId: course.id,
                   lessonId: l.id,
-                  ...(sourceType ? { sourceType } : {}),
-                  ...(muxPlaybackId ? { muxPlaybackId } : {}),
-                  ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
-                  url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
-                  ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
-                  ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
-                  ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
-                  ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+                  muxPlaybackId: muxPlaybackId || '',
                 };
               } else {
                 const copy = { ...v };
