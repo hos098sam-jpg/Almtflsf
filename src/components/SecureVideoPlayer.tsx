@@ -1800,7 +1800,18 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       return;
     }
 
-    const activePlayableSource =
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    let isEffectActive = true;
+    let signRefreshTimer: ReturnType<typeof setInterval> | null = null;
+    let muxRefreshTimer: ReturnType<typeof setInterval> | null = null;
+    let fallbackReadyTimer: ReturnType<typeof setTimeout> | null = null;
+    let safetyLoadTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanupVideoListeners: (() => void) | null = null;
+
+    (async () => {
+    let activePlayableSource =
       isMuxVideo
         ? ''
         : ytId && ytSilentDirectUrl
@@ -1812,69 +1823,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         : isAvcaption && avcaptionStreamUrl
         ? avcaptionStreamUrl
         : effectiveRawUrl;
-    if (!activePlayableSource) {
-      if (isVcdn && (vcdnLoading || vcdnStatus === 'processing')) {
-        setLoading(true);
-        return;
-      }
-      setLoading(false);
-      setError('لم يتم حفظ رابط هذا الفيديو في قاعدة البيانات. يرجى حذفه وإعادة رفعه أو إضافة رابطه من إدارة الدروس.');
-      return;
-    }
 
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-
-    setLoading(true);
-    setError(null);
-
-    // Destroy previous HLS instance
-    if (hlsRef.current) {
-      try {
-        hlsRef.current.destroy();
-      } catch {}
-      hlsRef.current = null;
-    }
-
-    const isM3u8Stream = Boolean(
-      activePlayableSource &&
-      (activePlayableSource.includes('.m3u8') ||
-        activePlayableSource.includes('/api/github-hls/') ||
-        activePlayableSource.includes('/hls/') ||
-        activePlayableSource.includes('/avcaption-hls')) &&
-      !activePlayableSource.includes('.mp4') &&
-      !activePlayableSource.includes('/api/vcdn/stream/') &&
-      !activePlayableSource.includes('/api/video/stream/')
-    );
-
-    const degooHash = extractDegooShareHash(effectiveRawUrl);
-    const directPlayableCandidate = isVcdn
-      ? (vcdnStreamUrl || (vcdnVideoId ? `/api/vcdn/stream/${encodeURIComponent(vcdnVideoId)}` : activePlayableSource))
-      : isStreamtape || isPixeldrain
-      ? platformSecure.streamUrl
-      : isAvcaption && avcaptionStreamUrl
-      ? avcaptionStreamUrl
-      : degooHash
-      ? `/api/video/stream/degoo_${degooHash}`
-      : activePlayableSource.startsWith('http') && !isDropbox
-      ? platformSecure.streamUrl
-      : playableDirectUrl;
-
-    const shouldUseSignedUrl = Boolean(
-      !isM3u8Stream &&
-      directPlayableCandidate &&
-      (directPlayableCandidate.includes('/api/video/stream/') ||
-        directPlayableCandidate.includes('/api/vcdn/stream/') ||
-        directPlayableCandidate.includes('/api/github-hls/') ||
-        isVcdn ||
-        isStreamtape ||
-        isPixeldrain ||
-        Boolean(degooHash))
-    );
-
-    let isEffectActive = true;
-    let signRefreshTimer: ReturnType<typeof setInterval> | null = null;
-    let muxRefreshTimer: ReturnType<typeof setInterval> | null = null;
     let liveStreamToken = '';
     let muxPlaybackToken = '';
     let muxTokenExpiresAt = 0;
@@ -2072,6 +2021,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
           isMuxPublicPlayback = true;
           muxPlaybackToken = '';
           muxTokenExpiresAt = 0;
+        } else if (res.source) {
+          muxTargetSource = res.source;
         }
         return res;
       })().finally(() => {
@@ -2116,6 +2067,86 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
     let muxAuthRetryCount = 0;
 
+    let muxTicketError = '';
+    const isMuxSourceRequest =
+      ((video as any)?.sourceType === 'mux' || isMuxVideo) &&
+      Boolean(String((video as any)?.courseId || '').trim()) &&
+      Boolean(String((video as any)?.id || '').trim());
+
+    if (isMuxSourceRequest) {
+      setLoading(true);
+      setError(null);
+      const initialTicket = await resolveMuxSource();
+      if (!isEffectActive) return;
+      if (initialTicket.source) {
+        activePlayableSource = initialTicket.source;
+        muxTargetSource = initialTicket.source;
+      } else {
+        muxTicketError = initialTicket.error || 'تعذر جلب تذكرة التشغيل.';
+      }
+    }
+
+    if (!activePlayableSource) {
+      if (isVcdn && (vcdnLoading || vcdnStatus === 'processing')) {
+        setLoading(true);
+        return;
+      }
+      setLoading(false);
+      setError(
+        muxTicketError ||
+          'لم يتم حفظ رابط هذا الفيديو في قاعدة البيانات. يرجى حذفه وإعادة رفعه أو إضافة رابطه من إدارة الدروس.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    // Destroy previous HLS instance
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {}
+      hlsRef.current = null;
+    }
+
+    const isM3u8Stream = Boolean(
+      activePlayableSource &&
+      (activePlayableSource.includes('.m3u8') ||
+        activePlayableSource.includes('/api/github-hls/') ||
+        activePlayableSource.includes('/hls/') ||
+        activePlayableSource.includes('/avcaption-hls') ||
+        activePlayableSource.includes('/api/video/gateway/')) &&
+      !activePlayableSource.includes('.mp4') &&
+      !activePlayableSource.includes('/api/vcdn/stream/') &&
+      !activePlayableSource.includes('/api/video/stream/')
+    );
+
+    const degooHash = extractDegooShareHash(effectiveRawUrl);
+    const directPlayableCandidate = isVcdn
+      ? (vcdnStreamUrl || (vcdnVideoId ? `/api/vcdn/stream/${encodeURIComponent(vcdnVideoId)}` : activePlayableSource))
+      : isStreamtape || isPixeldrain
+      ? platformSecure.streamUrl
+      : isAvcaption && avcaptionStreamUrl
+      ? avcaptionStreamUrl
+      : degooHash
+      ? `/api/video/stream/degoo_${degooHash}`
+      : activePlayableSource.startsWith('http') && !isDropbox
+      ? platformSecure.streamUrl
+      : playableDirectUrl;
+
+    const shouldUseSignedUrl = Boolean(
+      !isM3u8Stream &&
+      directPlayableCandidate &&
+      (directPlayableCandidate.includes('/api/video/stream/') ||
+        directPlayableCandidate.includes('/api/vcdn/stream/') ||
+        directPlayableCandidate.includes('/api/github-hls/') ||
+        isVcdn ||
+        isStreamtape ||
+        isPixeldrain ||
+        Boolean(degooHash))
+    );
+
     if (isM3u8Stream && activePlayableSource) {
       (async () => {
         let Hls: typeof HlsType | null = null;
@@ -2128,7 +2159,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       let hlsNetworkRetried = false;
       const isProtectedPlatformHls =
         activePlayableSource.includes('/api/github-hls/') ||
-        activePlayableSource.includes('/api/video/');
+        (activePlayableSource.includes('/api/video/') && !activePlayableSource.includes('/api/video/gateway/'));
 
       // Auto-renew rotating stream token every 5 seconds while HLS video is active
       if (isProtectedPlatformHls) {
@@ -2190,7 +2221,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               } catch {}
             }
           }
-          if (url && (url.includes('/api/github-hls/') || url.includes('/api/video/'))) {
+          if (url && (url.includes('/api/github-hls/') || (url.includes('/api/video/') && !url.includes('/api/video/gateway/')))) {
             let targetUrl = url;
             if (liveStreamToken) {
               try {
@@ -2215,7 +2246,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       });
       hlsRef.current = hls;
       (async () => {
-        if (isMuxVideo) {
+        if (isMuxVideo && !muxTargetSource) {
           const resolvedMux = await refreshMuxToken(true);
           if (!isEffectActive) return;
           if (resolvedMux.error || !resolvedMux.source) {
@@ -2480,23 +2511,30 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         } else {
           // Native HLS playback (e.g. Safari on iOS / iPadOS / macOS) with sliding Mux token renewal
           if (isMuxVideo) {
-            const resolvedMux = await refreshMuxToken(true);
-            if (!isEffectActive) return;
-            if (resolvedMux.error || !resolvedMux.source) {
-              setLoading(false);
-              setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
-              return;
+            if (!muxTargetSource) {
+              const resolvedMux = await refreshMuxToken(true);
+              if (!isEffectActive) return;
+              if (resolvedMux.error || !resolvedMux.source) {
+                setLoading(false);
+                setError(resolvedMux.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.');
+                return;
+              }
+              videoEl.src = resolvedMux.source;
+              if (!resolvedMux.publicPlayback && resolvedMux.token) {
+                const nativeRenewMs = Math.max(120000, Math.min(360000, Math.floor((resolvedMux.expiresIn || 480) * 750)));
+                muxRefreshTimer = setInterval(() => {
+                  if (isEffectActive) {
+                    swapNativeMuxSource().catch(() => {});
+                  }
+                }, nativeRenewMs);
+              }
+            } else {
+              videoEl.src = muxTargetSource;
             }
-            videoEl.src = resolvedMux.source;
-            if (!resolvedMux.publicPlayback && resolvedMux.token) {
-              const nativeRenewMs = Math.max(120000, Math.min(360000, Math.floor((resolvedMux.expiresIn || 480) * 750)));
-              muxRefreshTimer = setInterval(() => {
-                if (isEffectActive) {
-                  swapNativeMuxSource().catch(() => {});
-                }
-              }, nativeRenewMs);
-            }
-          } else if (activePlayableSource.includes('/api/github-hls/') || activePlayableSource.includes('/api/video/')) {
+          } else if (
+            activePlayableSource.includes('/api/github-hls/') ||
+            (activePlayableSource.includes('/api/video/') && !activePlayableSource.includes('/api/video/gateway/'))
+          ) {
             const signedRes = await fetchSignedVideoUrl(activePlayableSource);
             if (!isEffectActive) return;
             videoEl.src = signedRes.url || activePlayableSource;
@@ -2552,11 +2590,11 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       }
     }
 
-    const fallbackReadyTimer = setTimeout(() => {
+    fallbackReadyTimer = setTimeout(() => {
       setLoading(false);
     }, 1200);
 
-    const safetyLoadTimer = setTimeout(() => {
+    safetyLoadTimer = setTimeout(() => {
       setLoading(false);
     }, 2500);
 
@@ -2787,13 +2825,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     videoEl.addEventListener('ended', handleEnded);
     videoEl.addEventListener('error', handleErr);
 
-    return () => {
-      isEffectActive = false;
-      clearTimeout(fallbackReadyTimer);
-      clearTimeout(safetyLoadTimer);
-      if (signRefreshTimer) clearInterval(signRefreshTimer);
-      if (muxRefreshTimer) clearInterval(muxRefreshTimer);
-      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+    cleanupVideoListeners = () => {
       videoEl.removeEventListener('loadedmetadata', handleLoadedMetadata);
       videoEl.removeEventListener('canplay', handleCanPlay);
       videoEl.removeEventListener('seeked', handleSeeked);
@@ -2805,6 +2837,17 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       videoEl.removeEventListener('pause', handlePause);
       videoEl.removeEventListener('ended', handleEnded);
       videoEl.removeEventListener('error', handleErr);
+    };
+    })();
+
+    return () => {
+      isEffectActive = false;
+      if (fallbackReadyTimer) clearTimeout(fallbackReadyTimer);
+      if (safetyLoadTimer) clearTimeout(safetyLoadTimer);
+      if (signRefreshTimer) clearInterval(signRefreshTimer);
+      if (muxRefreshTimer) clearInterval(muxRefreshTimer);
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      cleanupVideoListeners?.();
       if (hlsRef.current) {
         try {
           hlsRef.current.destroy();
@@ -2812,7 +2855,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id, isMuxVideo, muxPlaybackId, (video as any)?.courseId, playbackRetryNonce]);
+  }, [effectiveRawUrl, playerMode, isHls, isTeraBox, isAvcaption, avcaptionStreamUrl, isStreamtape, isPixeldrain, isVcdn, vcdnStreamUrl, currentUser?.id, isMuxVideo, muxPlaybackId, (video as any)?.courseId, (video as any)?.id, playbackRetryNonce]);
 
   // Fullscreen and Landscape Orientation Management
   const enterLandscapeFullscreen = async () => {
