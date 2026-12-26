@@ -2757,6 +2757,8 @@ export const onRequest = async (context) => {
               if (canAccessCourseMedia) {
                 return {
                   ...v,
+                  courseId: course.id,
+                  lessonId: l.id,
                   ...(sourceType ? { sourceType } : {}),
                   ...(muxPlaybackId ? { muxPlaybackId } : {}),
                   ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),

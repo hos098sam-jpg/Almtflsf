@@ -174,7 +174,7 @@ export function isDirectMediaUrl(url: string): boolean {
   if (!url || typeof url !== 'string') return false;
   return (
     url.includes('/api/github-hls/') ||
-    /\.m3u8(\?.*)?$/i.test(url) ||
+    (/\.m3u8(\?.*)?$/i.test(url) && !url.includes('stream.mux.com') && !url.includes('mux.com')) ||
     isStreamtapeUrl(url) ||
     isPixeldrainUrl(url) ||
     isDoodStreamUrl(url) ||

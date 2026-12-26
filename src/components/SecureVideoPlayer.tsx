@@ -1801,8 +1801,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     }
 
     const activePlayableSource =
-      isMuxVideo && muxPlaybackId
-        ? `https://stream.mux.com/${encodeURIComponent(muxPlaybackId)}.m3u8`
+      isMuxVideo
+        ? ''
         : ytId && ytSilentDirectUrl
         ? ytSilentDirectUrl
         : isVcdn
@@ -1975,155 +1975,68 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     let muxTargetSource = activePlayableSource;
 
     const resolveMuxSource = async (): Promise<MuxResolutionResult> => {
-      const storedAssetId = String((video as any)?.muxAssetId || '').trim();
-      const explicitPlaybackId = String((video as any)?.muxPlaybackId || urlMuxPlaybackId || '').trim();
-      if (!muxPlaybackId && !storedAssetId) {
-        return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: 'بيانات تشغيل الفيديو غير مكتملة.' };
-      }
       const courseId = String((video as any)?.courseId || '').trim();
-      let resolvedPlaybackId = explicitPlaybackId || storedAssetId;
-      // Only query /api/mux/asset when no playback ID exists yet and a staff
-      // member is previewing; students resolve legacy Asset IDs directly inside
-      // /api/mux/playback-token without hitting teacher-only asset endpoints.
-      if (!explicitPlaybackId && storedAssetId && isStaffViewer) {
-        const assetTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
+      const lessonId = String((video as any)?.lessonId || '').trim();
+      const videoId = String((video as any)?.id || '').trim();
+
+      if (courseId && videoId) {
         try {
-          const assetHeaders = await getClientAuthHeaders();
-          const assetResponse = await fetch(
-            `/api/mux/asset/${encodeURIComponent(storedAssetId)}?courseId=${encodeURIComponent(courseId)}`,
-            { headers: assetHeaders, ...(assetTimeout.signal ? { signal: assetTimeout.signal } : {}) }
-          );
-          const assetData = await assetResponse.json().catch(() => ({}));
-          if (assetResponse.ok && assetData?.playbackId) {
-            resolvedPlaybackId = String(assetData.playbackId).trim();
-          }
-        } catch {} finally {
-          assetTimeout.clear();
-        }
-      }
-      const defaultSource = `https://stream.mux.com/${encodeURIComponent(resolvedPlaybackId)}.m3u8`;
-      if (!courseId) {
-        return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
-      }
-      const directSubPromise: Promise<boolean | null> =
-        currentUser?.id && isSupabaseConfigured() && !isStaffViewer
-          ? checkDirectCourseSubscription(currentUser.id, courseId, currentUser.uid).catch(() => null)
-          : Promise.resolve(null);
-      const hasClientAccess =
-        currentUser?.role === 'admin' ||
-        currentUser?.role === 'teacher' ||
-        currentUser?.role === 'assistant' ||
-        Boolean(courseId && (currentUser?.enrolledCourseIds || []).includes(courseId));
-      const fetchMuxTokenWithTimeout = async (headers: Record<string, string>) => {
-        const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
-        try {
-          return await fetch(
-            `/api/mux/playback-token?playbackId=${encodeURIComponent(resolvedPlaybackId)}&courseId=${encodeURIComponent(courseId)}`,
-            { headers, ...(timeout.signal ? { signal: timeout.signal } : {}) }
-          );
-        } finally {
-          timeout.clear();
-        }
-      };
-      try {
-        let muxHeaders = await getClientAuthHeaders();
-        if (currentUser?.id && !muxHeaders.Authorization) {
-          for (let attempt = 0; attempt < 2 && !muxHeaders.Authorization; attempt += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 80));
-            muxHeaders = await getClientAuthHeaders();
-          }
-        }
-        let tokenResponse = await fetchMuxTokenWithTimeout(muxHeaders);
-        if (tokenResponse.status === 401 && currentUser?.id) {
-          const currentBearer = String(muxHeaders.Authorization || '').replace(/^Bearer\s+/i, '').trim();
-          const refreshedToken = await getClientAuthToken(true).catch(() => null);
-          const nextToken =
-            refreshedToken && refreshedToken !== currentBearer
-              ? refreshedToken
-              : await getFallbackAlternateToken(currentBearer).catch(() => null);
-          if (nextToken) {
-            muxHeaders = { ...muxHeaders, Authorization: `Bearer ${nextToken}` };
-            tokenResponse = await fetchMuxTokenWithTimeout(muxHeaders);
-          }
-        }
-        const tokenData = await tokenResponse.json().catch(() => ({}));
-        if (tokenResponse.status === 403) {
-          const errMsg = tokenData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
-          setAuthBlockedMessage(errMsg);
-          return {
-            source: '',
-            token: '',
-            expiresIn: 0,
-            publicPlayback: false,
-            forceLogout: false,
-            error: errMsg,
-          };
-        }
-        if (tokenResponse.ok && (tokenData?.token || tokenData?.publicPlayback)) {
-          setAuthBlockedMessage(null);
-          const resolvedUrl = tokenData.playbackUrl || defaultSource;
-          const resolvedToken = tokenData.token || '';
-          const expiresIn = Number(tokenData.expiresIn || 480);
-          const publicPlayback = Boolean(tokenData.publicPlayback) || !resolvedToken;
-          if (resolvedToken) {
-            try {
-              const parsed = new URL(resolvedUrl, window.location.origin);
-              parsed.searchParams.set('token', resolvedToken);
-              return { source: parsed.toString(), token: resolvedToken, expiresIn, publicPlayback: false, forceLogout: false };
-            } catch {
-              return { source: resolvedUrl, token: resolvedToken, expiresIn, publicPlayback: false, forceLogout: false };
+          let headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+          if (currentUser?.id && !headers.Authorization) {
+            for (let attempt = 0; attempt < 3 && !headers.Authorization; attempt += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 80));
+              headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
             }
           }
-          return { source: resolvedUrl, token: '', expiresIn: 0, publicPlayback, forceLogout: false };
+          let ticketRes = await fetch('/api/video/ticket', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ courseId, lessonId, videoId }),
+          });
+          if (ticketRes.status === 401 && currentUser?.id) {
+            const currentBearer = String(headers.Authorization || '').replace(/^Bearer\s+/i, '').trim();
+            const refreshedToken = await getClientAuthToken(true).catch(() => null);
+            const nextToken =
+              refreshedToken && refreshedToken !== currentBearer
+                ? refreshedToken
+                : await getFallbackAlternateToken(currentBearer).catch(() => null);
+            if (nextToken) {
+              headers = { ...headers, Authorization: `Bearer ${nextToken}` };
+              ticketRes = await fetch('/api/video/ticket', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ courseId, lessonId, videoId }),
+              });
+            }
+          }
+          const ticketData = await ticketRes.json().catch(() => ({}));
+          if (ticketRes.status === 401 && (ticketData?.forceLogout || ticketData?.code === 'FORCE_LOGOUT')) {
+            const msg = ticketData?.error || 'تم تسجيل الدخول من جهاز آخر';
+            window.dispatchEvent(new CustomEvent('force-logout', { detail: { message: msg } }));
+            window.dispatchEvent(new CustomEvent('al_motafalsifa_session_expired', { detail: { message: msg } }));
+            return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: true, error: msg };
+          }
+          if (ticketRes.status === 403) {
+            const errMsg = ticketData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
+            setAuthBlockedMessage(errMsg);
+            return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+          }
+          if (ticketRes.status === 400 || ticketRes.status >= 500) {
+            const errMsg = ticketData?.error || 'حدث خطأ أثناء الاتصال بخادم تشغيل الفيديو.';
+            return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+          }
+          if (!ticketRes.ok || !ticketData?.gatewayUrl) {
+            const errMsg = ticketData?.error || 'تعذر جلب تذكرة التشغيل.';
+            return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
+          }
+          setAuthBlockedMessage(null);
+          return { source: ticketData.gatewayUrl, token: '', expiresIn: 0, publicPlayback: false, forceLogout: false };
+        } catch (err: any) {
+          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: err?.message || 'فشل الاتصال بخادم تشغيل الفيديو.' };
         }
-        if (tokenResponse.status === 401 && (tokenData?.forceLogout || tokenData?.code === 'FORCE_LOGOUT')) {
-          const msg = tokenData?.error || 'تم تسجيل الدخول من جهاز آخر';
-          window.dispatchEvent(new CustomEvent('force-logout', { detail: { message: msg } }));
-          window.dispatchEvent(new CustomEvent('al_motafalsifa_session_expired', { detail: { message: msg } }));
-          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: true, error: msg };
-        }
-        const directSub = await directSubPromise;
-        if (
-          directSub === false &&
-          !isStaffViewer &&
-          !hasClientAccess &&
-          !effectiveRawUrl.includes('stream.mux.com')
-        ) {
-          const errMsg = 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
-          setAuthBlockedMessage(errMsg);
-          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
-        }
-        if (
-          (tokenResponse.status === 404 || tokenResponse.status >= 500 || (tokenResponse.status === 401 && isStaffViewer)) &&
-          (directSub === true || hasClientAccess || effectiveRawUrl.includes('stream.mux.com'))
-        ) {
-          return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
-        }
-        return {
-          source: '',
-          token: '',
-          expiresIn: 0,
-          publicPlayback: false,
-          forceLogout: false,
-          error: tokenData?.error || 'تعذر تشغيل فيديو Mux حالياً.',
-        };
-      } catch {
-        const directSub = await directSubPromise;
-        if (
-          directSub === false &&
-          !isStaffViewer &&
-          !hasClientAccess &&
-          !effectiveRawUrl.includes('stream.mux.com')
-        ) {
-          const errMsg = 'هذا الفيديو متاح للمشتركين في الكورس فقط.';
-          setAuthBlockedMessage(errMsg);
-          return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: errMsg };
-        }
-        if (directSub === true || hasClientAccess || effectiveRawUrl.includes('stream.mux.com')) {
-          return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
-        }
-        return { source: defaultSource, token: '', expiresIn: 0, publicPlayback: true, forceLogout: false };
       }
+
+      return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: false, error: 'بيانات الكورس أو الفيديو غير مكتملة.' };
     };
 
     const refreshMuxToken = async (force = false): Promise<MuxResolutionResult> => {
