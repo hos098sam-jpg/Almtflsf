@@ -144,12 +144,31 @@ function decodeTokenPayload(token: string | null | undefined): Record<string, an
   }
 }
 
+let serverClockOffsetMs = 0;
+
+export function syncServerClockFromResponse(res?: Response | null): void {
+  try {
+    const dateHeader = res?.headers?.get('Date');
+    if (!dateHeader) return;
+    const serverMs = Date.parse(dateHeader);
+    if (Number.isFinite(serverMs)) {
+      serverClockOffsetMs = serverMs - Date.now();
+    }
+  } catch {
+    // ignore invalid Date headers
+  }
+}
+
+export function getServerNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
 export function isAuthTokenExpired(token: string | null | undefined, bufferSeconds = 45): boolean {
   if (!token || !token.trim()) return true;
   const payload = decodeTokenPayload(token);
   if (!payload) return false;
   if (typeof payload.exp === 'number') {
-    return payload.exp <= Math.floor(Date.now() / 1000) + bufferSeconds;
+    return payload.exp <= Math.floor(getServerNowMs() / 1000) + bufferSeconds;
   }
   return false;
 }
@@ -301,7 +320,7 @@ async function getValidSupabaseToken(
       return null;
     }
 
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSec = Math.floor(getServerNowMs() / 1000);
     const expiringSoon =
       !session?.access_token ||
       forceRefresh ||

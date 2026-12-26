@@ -65,7 +65,12 @@ import {
   extractVideoUrlFromTicket,
 } from '../utils/mediaUtils';
 import { getVideoProgress, saveVideoProgress, clearVideoProgress } from '../utils/videoProgress';
-import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
+import {
+  getClientAuthHeaders,
+  getClientAuthToken,
+  getFallbackAlternateToken,
+  syncServerClockFromResponse,
+} from '../utils/authToken';
 import { requestDeviceNotificationPermission, showDeviceNotification } from '../utils/notifications';
 
 declare global {
@@ -1309,14 +1314,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
   }, [isAgoraLive]);
 
-  // Completely silent same-origin background stream fallback (Zero UI notifications or buttons)
+  // Show clear guidance when an external YouTube stream is blocked by the school tablet / firewall
   const activateSilentStreamFallback = () => {
     if (!ytId) return;
     isNetworkWeakRef.current = false;
     setIsNetworkWeakOrOffline(false);
-    setError(null);
-    setYtSilentDirectUrl(`/api/video/yt-silent-stream/${encodeURIComponent(ytId)}`);
-    setPlayerMode('direct');
+    setLoading(false);
+    setIsPlaying(false);
+    setError('هذا الفيديو خارجي (يوتيوب) وقد يكون محظوراً من شبكة أو تابلت المدرسة. يرجى التواصل مع المعلمة لتشغيل النسخة المرفوعة على المنصة.');
   };
 
   // Anti-tamper & contextmenu prevention
@@ -1982,6 +1987,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               });
             }
           }
+          syncServerClockFromResponse(ticketRes);
           const ticketData = await ticketRes.json().catch(() => ({}));
           if (ticketRes.status === 401) {
             const errMsg = "سجل الدخول من جديد";
@@ -2217,7 +2223,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       let hlsNetworkRetried = false;
       const isProtectedPlatformHls =
         activePlayableSource.includes('/api/github-hls/') ||
-        (activePlayableSource.includes('/api/video/') && !activePlayableSource.includes('/api/video/gateway/'));
+        (activePlayableSource.includes('/api/video/') &&
+          !activePlayableSource.includes('/api/video/gateway/') &&
+          !activePlayableSource.includes('/api/video/mux-proxy'));
 
       // Auto-renew rotating stream token every 5 seconds while HLS video is active
       if (isProtectedPlatformHls) {
@@ -2279,7 +2287,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               } catch {}
             }
           }
-          if (url && (url.includes('/api/github-hls/') || (url.includes('/api/video/') && !url.includes('/api/video/gateway/')))) {
+          if (
+            url &&
+            (url.includes('/api/github-hls/') ||
+              (url.includes('/api/video/') &&
+                !url.includes('/api/video/gateway/') &&
+                !url.includes('/api/video/mux-proxy')))
+          ) {
             let targetUrl = url;
             if (liveStreamToken) {
               try {
@@ -2591,7 +2605,9 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             }
           } else if (
             activePlayableSource.includes('/api/github-hls/') ||
-            (activePlayableSource.includes('/api/video/') && !activePlayableSource.includes('/api/video/gateway/'))
+            (activePlayableSource.includes('/api/video/') &&
+              !activePlayableSource.includes('/api/video/gateway/') &&
+              !activePlayableSource.includes('/api/video/mux-proxy'))
           ) {
             const signedRes = await fetchSignedVideoUrl(activePlayableSource);
             if (!isEffectActive) return;

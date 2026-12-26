@@ -1026,15 +1026,141 @@ export const onRequest = async (context) => {
   };
 
   const videoTicketKey = async () => {
+    if (globalThis.__mtafTicketHmacKey) return globalThis.__mtafTicketHmacKey;
     const secret = String(env?.VIDEO_TICKET_SECRET || sbServiceKey || sbUrl || 'al-motafalsifa-video-ticket-secret').trim();
     const enc = new TextEncoder();
-    return crypto.subtle.importKey(
+    const key = await crypto.subtle.importKey(
       'raw',
       enc.encode(secret),
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['sign', 'verify']
     );
+    globalThis.__mtafTicketHmacKey = key;
+    return key;
+  };
+
+  const muxProxyAesKey = async () => {
+    if (globalThis.__mtafMuxProxyAesKey) return globalThis.__mtafMuxProxyAesKey;
+    const secret = String(env?.VIDEO_TICKET_SECRET || sbServiceKey || sbUrl || 'al-motafalsifa-video-ticket-secret').trim();
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mux-proxy:${secret}`));
+    const key = await crypto.subtle.importKey(
+      'raw',
+      digest,
+      { name: 'AES-GCM' },
+      false,
+      ['encrypt', 'decrypt']
+    );
+    globalThis.__mtafMuxProxyAesKey = key;
+    return key;
+  };
+
+  const isAllowedMuxProxyUrl = (rawUrl) => {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'stream.mux.com' ||
+        host === 'mux.com' ||
+        host.endsWith('.mux.com') ||
+        host.endsWith('.edgemux.net') ||
+        host.endsWith('.fastly.net')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const encryptMuxProxyBase = async (baseUrl, exp) => {
+    const key = await muxProxyAesKey();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plaintext = new TextEncoder().encode(JSON.stringify({ b: baseUrl, e: exp }));
+    const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const combined = new Uint8Array(iv.length + cipherBytes.length);
+    combined.set(iv, 0);
+    combined.set(cipherBytes, iv.length);
+    return videoTicketB64(combined);
+  };
+
+  const decryptMuxProxyBase = async (token) => {
+    try {
+      const combined = videoTicketBytes(String(token || ''));
+      if (combined.length < 16) return null;
+      const iv = combined.slice(0, 12);
+      const ciphertext = combined.slice(12);
+      const key = await muxProxyAesKey();
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+      const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+      if (!parsed || typeof parsed.b !== 'string' || typeof parsed.e !== 'number') return null;
+      if (parsed.e <= Date.now()) return null;
+      if (!isAllowedMuxProxyUrl(parsed.b)) return null;
+      return { base: parsed.b, exp: parsed.e };
+    } catch {
+      return null;
+    }
+  };
+
+  const rewriteMuxHlsPlaylist = async (playlistText, finalManifestUrl, exp) => {
+    const prefixCache = new Map();
+    const getPrefixToken = async (dirUrl) => {
+      let cached = prefixCache.get(dirUrl);
+      if (!cached) {
+        cached = await encryptMuxProxyBase(dirUrl, exp);
+        prefixCache.set(dirUrl, cached);
+      }
+      return cached;
+    };
+
+    const toProxyUrl = async (rawRef) => {
+      const trimmed = String(rawRef || '').trim();
+      if (!trimmed || trimmed.startsWith('data:')) return rawRef;
+      let absUrl;
+      try {
+        absUrl = new URL(trimmed, finalManifestUrl);
+      } catch {
+        return rawRef;
+      }
+      if (!isAllowedMuxProxyUrl(absUrl.toString())) return rawRef;
+      const pathname = absUrl.pathname || '/';
+      const lastSlash = pathname.lastIndexOf('/');
+      const dirPath = lastSlash >= 0 ? pathname.slice(0, lastSlash + 1) : '/';
+      const filePart = (lastSlash >= 0 ? pathname.slice(lastSlash + 1) : pathname) + absUrl.search;
+      const baseOriginDir = `${absUrl.origin}${dirPath}`;
+      const bToken = await getPrefixToken(baseOriginDir);
+      if (!filePart) {
+        return `/api/video/mux-proxy?b=${encodeURIComponent(bToken)}`;
+      }
+      return `/api/video/mux-proxy?b=${encodeURIComponent(bToken)}&f=${encodeURIComponent(filePart)}`;
+    };
+
+    const lines = String(playlistText || '').split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        out.push(line);
+        continue;
+      }
+      if (trimmed.startsWith('#')) {
+        if (trimmed.includes('URI="')) {
+          const matches = Array.from(line.matchAll(/URI="([^"]+)"/g));
+          let updated = line;
+          for (const m of matches) {
+            const origUri = m[1];
+            const proxied = await toProxyUrl(origUri);
+            updated = updated.replace(`URI="${origUri}"`, `URI="${proxied}"`);
+          }
+          out.push(updated);
+        } else {
+          out.push(line);
+        }
+        continue;
+      }
+      out.push(await toProxyUrl(trimmed));
+    }
+    return out.join('\n');
   };
 
   const signVideoTicket = async (payload) => {
@@ -2788,14 +2914,152 @@ export const onRequest = async (context) => {
         }
       }
     } catch {}
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: redirectUrl,
-        'Cache-Control': 'no-store',
-        ...corsHeaders,
-      },
-    });
+    // Proxy the Mux HLS manifest through this platform's own domain (Same-Origin)
+    // so school tablets never have to connect directly to stream.mux.com or chunk-*.mux.com.
+    try {
+      const upstreamRes = await fetch(redirectUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*',
+          'User-Agent': 'Mozilla/5.0 (compatible; AlMotafalsifaVideoGateway/1.0)',
+        },
+      });
+      if (!upstreamRes.ok) {
+        return new Response(
+          JSON.stringify({ success: false, error: `تعذر تحميل بث الفيديو (${upstreamRes.status})` }),
+          {
+            status: upstreamRes.status === 404 || upstreamRes.status === 412 ? upstreamRes.status : 502,
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders },
+          }
+        );
+      }
+      const playlistText = await upstreamRes.text();
+      const finalManifestUrl = upstreamRes.url || redirectUrl;
+      const proxyExp = Date.now() + 2 * 60 * 60 * 1000;
+      const rewritten = await rewriteMuxHlsPlaylist(playlistText, finalManifestUrl, proxyExp);
+      return new Response(rewritten, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...corsHeaders,
+        },
+      });
+    } catch {
+      return new Response(
+        JSON.stringify({ success: false, error: 'تعذر الاتصال بخادم البث حالياً' }),
+        { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders } }
+      );
+    }
+  }
+
+  // Same-Origin Mux HLS Segment & Nested Manifest Proxy (keeps traffic strictly on platform domain)
+  if (path === '/api/video/mux-proxy') {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+    const reqUrl = new URL(request.url);
+    const bToken = String(reqUrl.searchParams.get('b') || '').trim();
+    const filePart = String(reqUrl.searchParams.get('f') || '');
+    if (!bToken) {
+      return new Response(JSON.stringify({ success: false, error: 'رابط البث غير مكتمل' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const baseInfo = await decryptMuxProxyBase(bToken);
+    if (!baseInfo) {
+      return new Response(JSON.stringify({ success: false, error: 'انتهت صلاحية جلسة البث، أعد فتح الفيديو' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    if (filePart && (filePart.includes('..') || filePart.startsWith('/') || filePart.startsWith('\\') || /^https?:/i.test(filePart))) {
+      return new Response(JSON.stringify({ success: false, error: 'مسار مقطع غير مسموح' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    let targetUrl;
+    try {
+      const baseParsed = new URL(baseInfo.base);
+      const resolved = filePart ? new URL(filePart, baseParsed) : baseParsed;
+      if (resolved.origin !== baseParsed.origin || !isAllowedMuxProxyUrl(resolved.toString())) {
+        return new Response(JSON.stringify({ success: false, error: 'مصدر بث غير مسموح' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      targetUrl = resolved.toString();
+    } catch {
+      return new Response(JSON.stringify({ success: false, error: 'رابط بث غير صالح' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    try {
+      const upstreamHeaders = {
+        'User-Agent': 'Mozilla/5.0 (compatible; AlMotafalsifaVideoGateway/1.0)',
+      };
+      const rangeHeader = request.headers.get('Range');
+      if (rangeHeader) {
+        upstreamHeaders['Range'] = rangeHeader;
+      }
+      const upstreamRes = await fetch(targetUrl, {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        redirect: 'follow',
+        headers: upstreamHeaders,
+      });
+      if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        return new Response(null, {
+          status: upstreamRes.status,
+          headers: { 'Cache-Control': 'no-store', ...corsHeaders },
+        });
+      }
+      const contentType = String(upstreamRes.headers.get('Content-Type') || '').toLowerCase();
+      const targetPathLower = new URL(upstreamRes.url || targetUrl).pathname.toLowerCase();
+      const isPlaylist =
+        contentType.includes('mpegurl') ||
+        targetPathLower.endsWith('.m3u8');
+
+      if (isPlaylist && request.method !== 'HEAD') {
+        const playlistText = await upstreamRes.text();
+        const rewritten = await rewriteMuxHlsPlaylist(
+          playlistText,
+          upstreamRes.url || targetUrl,
+          baseInfo.exp
+        );
+        return new Response(rewritten, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            ...corsHeaders,
+          },
+        });
+      }
+
+      const respHeaders = new Headers(corsHeaders);
+      const passHeaders = ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag'];
+      for (const h of passHeaders) {
+        const val = upstreamRes.headers.get(h);
+        if (val) respHeaders.set(h, val);
+      }
+      respHeaders.set('Cache-Control', 'private, max-age=3600');
+      respHeaders.set('X-Content-Type-Options', 'nosniff');
+      return new Response(request.method === 'HEAD' ? null : upstreamRes.body, {
+        status: upstreamRes.status,
+        headers: respHeaders,
+      });
+    } catch {
+      return new Response(JSON.stringify({ success: false, error: 'تعذر جلب مقطع الفيديو' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders },
+      });
+    }
   }
 
   // 3. Platform Data (Enforces RLS & Role Separation + Single-Device Session + Strips Exam Answer Keys for Students)
