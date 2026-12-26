@@ -2347,7 +2347,7 @@ export default function App() {
             let syncedUser = currentUserRef.current || privileged;
             if (regRes && regRes.ok) {
               const regData = await regRes.json().catch(() => null);
-              if (!existingStoredToken && regData?.current_session_token && regData.current_session_token !== newSessionId) {
+              if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
                 newSessionId = regData.current_session_token;
                 saveSessionToken(newSessionId);
               }

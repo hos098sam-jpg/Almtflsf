@@ -28,6 +28,7 @@ import {
   createAbortTimeout,
   DEFAULT_READ_TIMEOUT_MS,
 } from '../lib/supabaseSync';
+import { isMissingLoginEndpointResponse } from '../utils/authLoginHelpers';
 import loginIllustration from '../assets/images/login_page_illustration_1790724497630.jpg';
 const motafalsifaLogo = '/logo.png';
 
@@ -213,6 +214,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           });
           const ct = sRes.headers.get('content-type') || '';
           const data = ct.includes('application/json') ? await sRes.json().catch(() => ({})) : {};
+          if (isMissingLoginEndpointResponse({ status: sRes.status, data })) {
+            return null;
+          }
           return { status: sRes.status, ok: sRes.ok, data };
         } catch (netErr) {
           console.warn('Direct server login network notice:', netErr);
@@ -337,7 +341,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           await finishSupabaseLogin(winner.user);
           return;
         }
-        if (winner.server && (winner.server.status === 401 || winner.server.status === 404)) {
+        if (winner.server && !isMissingLoginEndpointResponse(winner.server) && (winner.server.status === 401 || winner.server.status === 404)) {
           if (winner.server.data?.needsBootstrap) setNeedsAdminBootstrap(true);
           serverErrMsg = winner.server.data?.error || null;
         } else if (winner.sb?.error) {
@@ -353,7 +357,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           setError(sRes.data?.error || 'تعذر تفعيل الجلسة الجديدة، يرجى تسجيل الدخول مرة أخرى.');
           return;
         }
-        if (sRes && (sRes.status === 401 || sRes.status === 404)) {
+        if (sRes && !isMissingLoginEndpointResponse(sRes) && (sRes.status === 401 || sRes.status === 404)) {
           if (sRes.data?.needsBootstrap) setNeedsAdminBootstrap(true);
           setError(
             sRes.data?.error ||

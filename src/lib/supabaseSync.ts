@@ -21,6 +21,7 @@ import {
   mergePreservingUserFields,
   resolvePreferredPersonName,
 } from '../utils/nameUtils';
+import { mapSupabaseAuthErrorToArabic } from '../utils/authLoginHelpers';
 
 export const DEFAULT_READ_TIMEOUT_MS = 4000;
 
@@ -720,6 +721,7 @@ export async function supabaseLoginWithIdentifier(
     ? [`${cleanDigits}@al-motafalsifa.edu`]
     : [];
 
+  let lastAuthError = '';
   for (const email of candidateEmails) {
     try {
       const signInResult = await withTimeout(
@@ -727,11 +729,16 @@ export async function supabaseLoginWithIdentifier(
           email,
           password: cleanPass,
         }),
-        6000,
+        12000,
         { data: { user: null, session: null }, error: { message: 'timeout' } } as any
       );
       const { data, error } = signInResult;
-      if (error || !data?.user) continue;
+      if (error || !data?.user) {
+        if (error?.message) {
+          lastAuthError = String(error.message);
+        }
+        continue;
+      }
 
       const authUser = data.user;
       const lowerEmail = email.toLowerCase();
@@ -830,10 +837,15 @@ export async function supabaseLoginWithIdentifier(
       };
 
       return { user: freshLoginProfile };
-    } catch {}
+    } catch (err: any) {
+      if (err?.message && !lastAuthError) {
+        lastAuthError = String(err.message);
+      }
+    }
   }
 
-  return { user: null };
+  const mappedError = mapSupabaseAuthErrorToArabic(lastAuthError);
+  return { user: null, ...(mappedError ? { error: mappedError } : {}) };
 }
 
 export async function supabaseSignupStudent(

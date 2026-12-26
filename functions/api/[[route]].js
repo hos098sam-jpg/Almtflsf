@@ -1097,6 +1097,21 @@ export const onRequest = async (context) => {
       }
     } catch {}
 
+    try {
+      const row = await findPlatformUserRow(serverSupabase, { id: cleanUid, authUid: cleanUid });
+      if (row) {
+        const norm = normalizePlatformUserRow(row);
+        const enrolled = await getStudentActiveSubscribedCourseIds(serverSupabase, {
+          studentId: row.id || cleanUid,
+          authUid: cleanUid,
+          rowEnrolled: Array.isArray(norm?.enrolledCourseIds) ? norm.enrolledCourseIds : [],
+        });
+        if (enrolled.includes(cleanCourseId)) {
+          return true;
+        }
+      }
+    } catch {}
+
     return false;
   };
 
@@ -1104,6 +1119,18 @@ export const onRequest = async (context) => {
     const cleanCourseId = String(courseId || '').trim();
     const cleanVideoId = String(videoId || '').trim();
     if (!cleanCourseId || !cleanVideoId) return null;
+
+    let fallbackAssetId = '';
+    const pickPlaybackFromObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return '';
+      if (obj.muxPlaybackId) return String(obj.muxPlaybackId).trim();
+      const fromUrl = extractMuxPlaybackIdFromString(obj.originalUrl || obj.url || '');
+      if (fromUrl) return fromUrl;
+      if (!fallbackAssetId && obj.muxAssetId) {
+        fallbackAssetId = String(obj.muxAssetId).trim();
+      }
+      return '';
+    };
 
     try {
       const { data, error } = await serverSupabase
@@ -1113,9 +1140,8 @@ export const onRequest = async (context) => {
         .maybeSingle();
       if (!error && data?.media_payload?.videos) {
         const vMeta = data.media_payload.videos[cleanVideoId];
-        if (vMeta?.muxPlaybackId) {
-          return String(vMeta.muxPlaybackId).trim();
-        }
+        const resolved = pickPlaybackFromObj(vMeta);
+        if (resolved) return resolved;
       }
     } catch {}
 
@@ -1125,14 +1151,29 @@ export const onRequest = async (context) => {
         for (const l of data.catalog_data.lessons) {
           if (Array.isArray(l.videos)) {
             for (const v of l.videos) {
-              if (String(v.id || '') === cleanVideoId && v.muxPlaybackId) {
-                return String(v.muxPlaybackId).trim();
+              if (String(v?.id || '') === cleanVideoId) {
+                const resolved = pickPlaybackFromObj(v);
+                if (resolved) return resolved;
               }
             }
           }
         }
       }
     } catch {}
+
+    if (fallbackAssetId) {
+      try {
+        const { res: assetRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(fallbackAssetId), {
+          headers: { Accept: 'application/json' },
+        });
+        if (assetRes.ok) {
+          const assetPayload = await assetRes.json().catch(() => ({}));
+          const pbList = assetPayload?.data?.playback_ids || [];
+          const found = pbList.find((p) => p.policy === 'public')?.id || pbList.find((p) => p.policy === 'signed')?.id || pbList[0]?.id || '';
+          if (found) return String(found).trim();
+        }
+      } catch {}
+    }
 
     return null;
   };
@@ -1298,6 +1339,23 @@ export const onRequest = async (context) => {
     if (error || !data?.data?.keyId || !data?.data?.encryptedPrivateKey) return null;
     const privateKey = await decryptMuxPrivateKey(data.data.encryptedPrivateKey);
     return { keyId: data.data.keyId, privateKey };
+  };
+  const signMuxPlaybackJwt = async (playbackId, keyId, privateKeyPem, ttlSeconds = 480) => {
+    const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const enc = new TextEncoder();
+    const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
+    const now = Math.floor(Date.now() / 1000);
+    const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', iat: now, exp: now + ttlSeconds, nbf: now - 60 })));
+    const unsigned = header + '.' + payload;
+    let pemText = String(privateKeyPem || '').trim();
+    if (!pemText.includes('-----BEGIN')) {
+      try { pemText = atob(pemText); } catch {}
+    }
+    const cleanPem = pemText.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+    const binary = Uint8Array.from(atob(cleanPem), (c) => c.charCodeAt(0));
+    const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
+    return { token: unsigned + '.' + b64url(signature), expiresIn: ttlSeconds, expiresAt: now + ttlSeconds };
   };
   const getMuxUser = async () => {
     const { user, error } = await verifyAuthUser(request, publicSupabase);
@@ -1822,24 +1880,8 @@ export const onRequest = async (context) => {
           expiresIn: null,
         });
       }
-      const keyId = signingKey.keyId;
-      const pem = signingKey.privateKey;
-      const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-      const enc = new TextEncoder();
-      const header = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: keyId })));
-      const now = Math.floor(Date.now() / 1000);
-      const muxTtlSeconds = 480;
-      const payload = b64url(enc.encode(JSON.stringify({ sub: playbackId, aud: 'v', iat: now, exp: now + muxTtlSeconds, nbf: now - 60 })));
-      const unsigned = header + '.' + payload;
-      let pemText = String(pem).trim();
-      if (!pemText.includes('-----BEGIN')) {
-        try { pemText = atob(pemText); } catch {}
-      }
-      const cleanPem = pemText.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
-      const binary = Uint8Array.from(atob(cleanPem), c => c.charCodeAt(0));
-      const privateKey = await crypto.subtle.importKey('pkcs8', binary.buffer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(unsigned));
-      return muxJson({ success: true, token: unsigned + '.' + b64url(signature), expiresIn: muxTtlSeconds, expiresAt: now + muxTtlSeconds });
+      const signed = await signMuxPlaybackJwt(playbackId, signingKey.keyId, signingKey.privateKey, 480);
+      return muxJson({ success: true, token: signed.token, expiresIn: signed.expiresIn, expiresAt: signed.expiresAt });
     } catch (err) {
       return muxJson({ success: false, error: 'تعذر إصدار تصريح تشغيل الفيديو.' }, 500);
     }
@@ -2606,7 +2648,37 @@ export const onRequest = async (context) => {
     if (!muxPlaybackId) {
       return new Response(JSON.stringify({ success: false, error: 'معرّف الفيديو غير موجود' }), { status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
     }
-    const redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8`;
+    let redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8`;
+    try {
+      const acc1 = resolveMuxCreds(1);
+      const acc2 = resolveMuxCreds(2);
+      const hasMuxApiCreds = Boolean((acc1.tokenId && acc1.tokenSecret) || (acc2.tokenId && acc2.tokenSecret));
+      const [signingKey, explicitPolicy] = await Promise.all([
+        loadMuxSigningKey().catch(() => null),
+        hasMuxApiCreds
+          ? muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(muxPlaybackId), {
+              headers: { Accept: 'application/json' },
+            })
+              .then(async ({ res: pbRes }) => {
+                if (!pbRes.ok) return null;
+                const pbJson = await pbRes.json().catch(() => ({}));
+                return pbJson?.data?.policy ? String(pbJson.data.policy) : null;
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (explicitPolicy === 'signed') {
+        if (signingKey) {
+          const signed = await signMuxPlaybackJwt(muxPlaybackId, signingKey.keyId, signingKey.privateKey, 480);
+          redirectUrl = `https://stream.mux.com/${muxPlaybackId}.m3u8?token=${encodeURIComponent(signed.token)}`;
+        } else {
+          const publicPlayback = await ensurePublicPlaybackForPlaybackId(muxPlaybackId);
+          if (publicPlayback?.playbackUrl) {
+            redirectUrl = publicPlayback.playbackUrl;
+          }
+        }
+      }
+    } catch {}
     return new Response(null, {
       status: 302,
       headers: {
@@ -2759,7 +2831,7 @@ export const onRequest = async (context) => {
             ...l,
             videos: (l.videos || []).map((v) => {
               const mv = (media && media.videos && v?.id) ? media.videos[v.id] : null;
-              const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId;
+              const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId || extractMuxPlaybackIdFromString(mv?.originalUrl || mv?.url || v.originalUrl || v.url);
               const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
               if (canAccessCourseMedia) {
                 if (staffCheck.isStaff) {
@@ -3859,14 +3931,11 @@ export const onRequest = async (context) => {
         ? evaluateStudentDeviceBinding(normBase, deviceId, deviceName)
         : { allowed: true, updatedUser: normBase };
 
-      // Accept a freshly generated UUID from the authenticated owner so localStorage,
-      // Supabase Realtime, and the server stay in sync without race-evicting the new device.
-      const prevDbToken = String(normBase?.current_session_token || normBase?.activeSessionId || '').trim();
+      // Accept a valid UUID provided by the authenticated owner (including reused localStorage
+      // tokens on the same device/browser) so client and DB stay synchronized without false FORCE_LOGOUT.
       const rawClientToken = String(body?.current_session_token || body?.activeSessionId || '').trim();
       const isValidUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawClientToken);
-      const prevLoginMs = normBase?.lastLoginAt ? Date.parse(String(normBase.lastLoginAt)) || 0 : 0;
-      const recentlyWrittenSameToken = Boolean(prevDbToken && rawClientToken === prevDbToken && prevLoginMs && Date.now() - prevLoginMs < 15000);
-      const nextToken = isValidUuid && (rawClientToken !== prevDbToken || recentlyWrittenSameToken) ? rawClientToken : crypto.randomUUID();
+      const nextToken = isValidUuid ? rawClientToken : crypto.randomUUID();
       const nowIso = new Date().toISOString();
       const updatedProfile = {
         ...bindingEval.updatedUser,

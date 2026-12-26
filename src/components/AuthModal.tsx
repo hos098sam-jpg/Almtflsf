@@ -43,6 +43,7 @@ import {
   createAbortTimeout,
   DEFAULT_READ_TIMEOUT_MS,
 } from '../lib/supabaseSync';
+import { isMissingLoginEndpointResponse } from '../utils/authLoginHelpers';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -237,6 +238,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           const sContentType = sRes.headers.get("content-type") || "";
           if (!sContentType.includes("application/json")) return null;
           const data = await sRes.json().catch(() => ({}));
+          if (isMissingLoginEndpointResponse({ status: sRes.status, data })) {
+            return null;
+          }
           return { status: sRes.status, ok: sRes.ok, data };
         } catch {
           return null;
@@ -363,7 +367,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           await finishSupabaseLogin(winner.user);
           return;
         }
-        if (winner.server && (winner.server.status === 401 || winner.server.status === 404)) {
+        if (winner.server && !isMissingLoginEndpointResponse(winner.server) && (winner.server.status === 401 || winner.server.status === 404)) {
           serverErrMsg = winner.server.data?.error || "بيانات الدخول غير صحيحة.";
         } else if (winner.sb?.error) {
           serverErrMsg = winner.sb.error;
@@ -379,7 +383,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setIsSubmitting(false);
           return;
         }
-        if (sRes && (sRes.status === 401 || sRes.status === 404)) {
+        if (sRes && !isMissingLoginEndpointResponse(sRes) && (sRes.status === 401 || sRes.status === 404)) {
           setError(sRes.data?.error || "بيانات الدخول غير صحيحة.");
           setIsSubmitting(false);
           return;

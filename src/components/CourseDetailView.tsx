@@ -59,6 +59,7 @@ const CertificateModal = lazy(() => import('./CertificateModal').then((m) => ({ 
 const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
+import { resolvePostAuthRefreshHeaders } from '../utils/authLoginHelpers';
 import { uploadOptimizedImage, compressImageFile } from '../utils/imageUtils';
 import { matchesUrlId } from '../utils/urlRouter';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
@@ -352,23 +353,42 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     setCouponLoading(true);
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/courses/subscribe-db', {
+      const requestBody = JSON.stringify({
+        method: 'coupon_100',
+        courseId: course.id,
+        courseTitle: course.title,
+        coursePrice: courseBasePrice,
+        studentId: currentUser.id,
+        studentName: currentUser.name,
+        studentPhone: currentUser.phone,
+        couponCode: cleanCode,
+      });
+      let res = await fetch('/api/courses/subscribe-db', {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          method: 'coupon_100',
-          courseId: course.id,
-          courseTitle: course.title,
-          coursePrice: courseBasePrice,
-          studentId: currentUser.id,
-          studentName: currentUser.name,
-          studentPhone: currentUser.phone,
-          couponCode: cleanCode,
-        }),
+        body: requestBody,
         signal: AbortSignal.timeout(12000),
       });
-      const contentType = res.headers.get('content-type') || '';
-      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+      let contentType = res.headers.get('content-type') || '';
+      let data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+      if (res.status === 401 && data?.code !== 'FORCE_LOGOUT' && !data?.forceLogout) {
+        const refreshedToken = await getClientAuthToken(true).catch(() => null);
+        const primaryTok = headers.Authorization ? headers.Authorization.replace(/^Bearer\s+/i, '') : '';
+        const altTok =
+          refreshedToken && refreshedToken !== primaryTok
+            ? refreshedToken
+            : await getFallbackAlternateToken(primaryTok);
+        if (altTok) {
+          res = await fetch('/api/courses/subscribe-db', {
+            method: 'POST',
+            headers: resolvePostAuthRefreshHeaders(headers, altTok),
+            body: requestBody,
+            signal: AbortSignal.timeout(12000),
+          });
+          contentType = res.headers.get('content-type') || '';
+          data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+        }
+      }
       if (!res.ok || !data?.success) {
         setCouponError(data?.error || 'تعذر فتح الكورس بكود الخصم، يرجى المحاولة مرة أخرى.');
         return;
@@ -1355,24 +1375,43 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     try {
       const localKnownCodes = getSavedAccessCodes();
       const cardHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/courses/subscribe-db', {
+      const cardBody = JSON.stringify({
+        method: 'purchase_card',
+        courseId: course.id,
+        courseTitle: course.title,
+        coursePrice: courseBasePrice,
+        studentId: currentUser.id,
+        studentName: currentUser.name,
+        studentPhone: currentUser.phone,
+        purchaseCardCode: trimmed,
+        clientKnownCodes: localKnownCodes,
+      });
+      let res = await fetch('/api/courses/subscribe-db', {
         method: 'POST',
         headers: cardHeaders,
-        body: JSON.stringify({
-          method: 'purchase_card',
-          courseId: course.id,
-          courseTitle: course.title,
-          coursePrice: courseBasePrice,
-          studentId: currentUser.id,
-          studentName: currentUser.name,
-          studentPhone: currentUser.phone,
-          purchaseCardCode: trimmed,
-          clientKnownCodes: localKnownCodes,
-        }),
+        body: cardBody,
       }).catch(() => null);
 
-      const contentType = res?.headers.get('content-type') || '';
+      let contentType = res?.headers.get('content-type') || '';
       let data: any = res && contentType.includes('application/json') ? await res.json().catch(() => ({})) : null;
+
+      if (res && res.status === 401 && data?.code !== 'FORCE_LOGOUT' && !data?.forceLogout) {
+        const refreshedToken = await getClientAuthToken(true).catch(() => null);
+        const primaryTok = cardHeaders.Authorization ? cardHeaders.Authorization.replace(/^Bearer\s+/i, '') : '';
+        const altTok =
+          refreshedToken && refreshedToken !== primaryTok
+            ? refreshedToken
+            : await getFallbackAlternateToken(primaryTok);
+        if (altTok) {
+          res = await fetch('/api/courses/subscribe-db', {
+            method: 'POST',
+            headers: resolvePostAuthRefreshHeaders(cardHeaders, altTok),
+            body: cardBody,
+          }).catch(() => null);
+          contentType = res?.headers.get('content-type') || '';
+          data = res && contentType.includes('application/json') ? await res.json().catch(() => ({})) : null;
+        }
+      }
 
       if ((!res || !contentType.includes('application/json')) && isSupabaseConfigured()) {
         const sbRes = await redeemCourseAccessCodeViaSupabase(trimmed, course.id);
@@ -1455,14 +1494,15 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       // Silent auth recovery retry if the first request hit an expired access token without FORCE_LOGOUT
       if (res.status === 401 && data?.code !== 'FORCE_LOGOUT' && !data?.forceLogout) {
         const refreshedToken = await getClientAuthToken(true).catch(() => null);
-        const primaryTok = freeHeaders.Authorization ? freeHeaders.Authorization.replace(/^Bearer\s+/i, '') : undefined;
-        const altTok = refreshedToken && refreshedToken !== primaryTok
-          ? refreshedToken
-          : getFallbackAlternateToken(primaryTok);
+        const primaryTok = freeHeaders.Authorization ? freeHeaders.Authorization.replace(/^Bearer\s+/i, '') : '';
+        const altTok =
+          refreshedToken && refreshedToken !== primaryTok
+            ? refreshedToken
+            : await getFallbackAlternateToken(primaryTok);
         if (altTok) {
           res = await fetch('/api/courses/subscribe-db', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${altTok}` },
+            headers: resolvePostAuthRefreshHeaders(freeHeaders, altTok),
             body: requestBody,
             signal: AbortSignal.timeout(15000),
           });
@@ -2936,7 +2976,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                       <Suspense fallback={<div className="aspect-video w-full flex items-center justify-center bg-slate-950 text-white text-xs font-bold">جاري تحميل المشغل...</div>}>
                         <SecureVideoPlayer
                           key={topVid.id || topVid.url || 'top-video'}
-                          video={{ ...topVid, courseId: course.id }}
+                          video={{
+                            ...topVid,
+                            courseId: course.id,
+                            ...(activeTopMedia.lessonId || (topVid as any).lessonId
+                              ? { lessonId: activeTopMedia.lessonId || (topVid as any).lessonId }
+                              : {}),
+                          }}
                           currentUser={currentUser}
                           onEnded={() => handleMarkVideoCompleted(topVid.id)}
                         />
