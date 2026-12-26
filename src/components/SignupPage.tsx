@@ -21,7 +21,7 @@ import {
 import { ThemeToggleSwitch } from './ThemeToggleSwitch';
 import { User, AppView } from '../types';
 import { getSavedUsers, saveUsers, saveCurrentUser } from '../data/initialData';
-import { getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { getClientAuthToken, getOrCreateSessionToken, getStoredSessionToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import { supabaseSignupStudent } from '../lib/supabaseSync';
@@ -232,7 +232,9 @@ export const SignupPage: React.FC<SignupPageProps> = ({
         if (signupData.token) {
           saveServerAuthToken(signupData.token);
         }
-        const issuedSessionToken = signupData.current_session_token || signupData.sessionId || '';
+        const existingStoredToken = getStoredSessionToken();
+        const serverIssuedToken = signupData.current_session_token || signupData.sessionId || '';
+        const issuedSessionToken = existingStoredToken || serverIssuedToken;
         if (issuedSessionToken) {
           saveSessionToken(issuedSessionToken);
         }
@@ -243,13 +245,13 @@ export const SignupPage: React.FC<SignupPageProps> = ({
             : {}),
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
           _deviceInfo: deviceInfo,
-          _serverSessionRegistered: true,
+          _serverSessionRegistered: !(existingStoredToken && serverIssuedToken && existingStoredToken !== serverIssuedToken),
           _freshServerSession: true,
         } as any;
       } else if (!newUser) {
         throw new Error(signupData?.error || 'تعذر إنشاء الحساب على الخادم.');
       } else if (newUser) {
-        const sid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `sess_${Date.now()}`;
+        const sid = getOrCreateSessionToken();
         saveSessionToken(sid);
         newUser = {
           ...newUser,

@@ -95,7 +95,7 @@ import {
   PlatformThemeConfig,
 } from './utils/themeEngine';
 import { getDeviceInfoPayload, getStableBrowserFingerprint } from './utils/deviceFingerprint';
-import { clearServerAuthToken, getClientAuthHeaders, getClientAuthToken, getSavedServerAuthToken, getSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
+import { clearServerAuthToken, clearServerJwtOnly, getClientAuthHeaders, getClientAuthToken, getOrCreateSessionToken, getSavedServerAuthToken, getSessionToken, getStoredSessionToken, getSyncAuthTokenForBeacon, saveSessionToken } from './utils/authToken';
 import { connectRealtimeSessionWatcher, installSessionFetchInterceptor } from './utils/sessionGuard';
 import { isPlaceholderPersonName, resolvePreferredPersonName } from './utils/nameUtils';
 import {
@@ -2034,14 +2034,12 @@ export default function App() {
 
     // Ensure current device has a session token registered if missing
     try {
-      let localSessionId = getSessionToken();
-      if (!localSessionId) {
-        localSessionId =
+      const existingStoredToken = getStoredSessionToken();
+      if (!existingStoredToken) {
+        const localSessionId =
           currentUser.current_session_token ||
           currentUser.activeSessionId ||
-          (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
+          getOrCreateSessionToken();
         saveSessionToken(localSessionId);
       }
     } catch {}
@@ -2236,13 +2234,14 @@ export default function App() {
     const isServerSessionRegistered = Boolean((rawUser as any)?._serverSessionRegistered);
     const providedDeviceInfo = (rawUser as any)?._deviceInfo;
 
-    // Use server-provided UUID current_session_token or generate a fresh UUID for single-device isolation
+    // Read saved session token from localStorage before generating a new UUID.
+    // Generate a new UUID only if no value is saved at all (or after explicit logout cleared it).
+    const existingStoredToken = getStoredSessionToken();
     let newSessionId =
-      isFreshServer && (rawUser.current_session_token || rawUser.activeSessionId)
+      existingStoredToken ||
+      (isFreshServer && (rawUser.current_session_token || rawUser.activeSessionId)
         ? rawUser.current_session_token || rawUser.activeSessionId
-        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+        : getOrCreateSessionToken());
 
     const nowIso = new Date().toISOString();
     saveSessionToken(newSessionId);
@@ -2289,22 +2288,19 @@ export default function App() {
     setStudents(mergedUsersList);
 
     if (!isServerSessionRegistered) {
-      // Immediately push the fresh session token to public.platform_users so
-      // any older device receives the Realtime eviction event within milliseconds,
-      // even before /api/auth/register-session responds.
-      if (isSupabaseConfigured()) {
-        void updateOwnSessionTokenInSupabase({
-          userId: privileged.id,
-          sessionToken: newSessionId,
-          device_fingerprint: deviceInfo.fingerprintHash || privileged.device_fingerprint,
-          currentDeviceId: privileged.currentDeviceId || deviceInfo.deviceId,
-          currentDeviceName: privileged.currentDeviceName || deviceInfo.deviceName,
-        }).catch(() => {});
-      }
-
       void (async () => {
         const regTimeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
         try {
+          if (isSupabaseConfigured()) {
+            await updateOwnSessionTokenInSupabase({
+              userId: privileged.id,
+              sessionToken: newSessionId,
+              device_fingerprint: deviceInfo.fingerprintHash || privileged.device_fingerprint,
+              currentDeviceId: privileged.currentDeviceId || deviceInfo.deviceId,
+              currentDeviceName: privileged.currentDeviceName || deviceInfo.deviceName,
+            }).catch(() => false);
+          }
+
           const regHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
           const regRes = await fetch('/api/auth/register-session', {
             method: 'POST',
@@ -2351,7 +2347,7 @@ export default function App() {
           let syncedUser = currentUserRef.current || privileged;
           if (regRes && regRes.ok) {
             const regData = await regRes.json().catch(() => null);
-            if (regData?.current_session_token && regData.current_session_token !== newSessionId) {
+            if (!existingStoredToken && regData?.current_session_token && regData.current_session_token !== newSessionId) {
               newSessionId = regData.current_session_token;
               saveSessionToken(newSessionId);
             }
@@ -2532,12 +2528,13 @@ export default function App() {
 
   const performLogout = async (
     redirectView: AppView = 'home',
-    options: { remoteCleanup?: boolean } = {}
+    options: { remoteCleanup?: boolean; explicit?: boolean } = {}
   ) => {
     isLoggingOutRef.current = true;
     const activeUser = currentUserRef.current || getCurrentUser();
     currentUserRef.current = null;
     const shouldRemoteCleanup = options.remoteCleanup !== false;
+    const isExplicitLogout = options.explicit === true;
 
     // Logout is local-first: never block the UI on remote cleanup requests.
     if (activeUser?.id && shouldRemoteCleanup) {
@@ -2564,11 +2561,20 @@ export default function App() {
       })();
     }
 
-    clearServerAuthToken();
+    if (isExplicitLogout) {
+      clearServerAuthToken();
+      try {
+        localStorage.removeItem('al_motafalsifa_current_session_token');
+        localStorage.removeItem('al_motafalsifa_device_session_id');
+        localStorage.removeItem('al_motafalsifa_session_login_ts');
+      } catch {}
+    } else {
+      clearServerJwtOnly();
+      try {
+        localStorage.removeItem('al_motafalsifa_session_login_ts');
+      } catch {}
+    }
     try {
-      localStorage.removeItem('al_motafalsifa_current_session_token');
-      localStorage.removeItem('al_motafalsifa_device_session_id');
-      localStorage.removeItem('al_motafalsifa_session_login_ts');
       localStorage.removeItem('al_motafalsifa_current_user');
     } catch {}
     setCurrentUser(null);
@@ -2596,7 +2602,7 @@ export default function App() {
       sessionStorage.setItem('al_motafalsifa_session_last_path', '/');
       localStorage.setItem('al_motafalsifa_last_visited_path', '/');
     } catch {}
-    void performLogout('home');
+    void performLogout('home', { explicit: true });
   };
 
   const handleOpenAuth = (mode: 'login' | 'signup' | 'parent' = 'login') => {

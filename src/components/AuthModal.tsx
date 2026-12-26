@@ -34,7 +34,7 @@ const motafalsifaLogo = '/logo.png';
 import {
   getFriendlyAuthErrorMessage,
 } from '../auth';
-import { clearServerJwtOnly, getClientAuthToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { clearServerJwtOnly, getClientAuthToken, getOrCreateSessionToken, getStoredSessionToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -253,12 +253,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         if (sData.token) {
           saveServerAuthToken(sData.token);
         }
-        const sid =
-          sData.current_session_token ||
-          sData.sessionId ||
-          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`);
+        const existingStoredToken = getStoredSessionToken();
+        const serverIssuedToken = sData.current_session_token || sData.sessionId || '';
+        const sid = existingStoredToken || serverIssuedToken || getOrCreateSessionToken();
         saveSessionToken(sid);
         const sbCandidateEmail = sData.user.email || targetEmail;
         if (sbEnabled) {
@@ -285,7 +282,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           activeSessionId: sid,
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
           _deviceInfo: deviceInfo,
-          _serverSessionRegistered: true,
+          _serverSessionRegistered: !(existingStoredToken && serverIssuedToken && existingStoredToken !== serverIssuedToken),
           _freshServerSession: true,
         } as any;
         saveCurrentUser(authedUser);
@@ -294,10 +291,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       };
 
       const finishSupabaseLogin = async (sbUser: User) => {
-        const sid =
-          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+        const sid = getOrCreateSessionToken();
         clearServerJwtOnly();
         saveSessionToken(sid);
         const authedUser: User = {
@@ -611,10 +605,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     const fullName = `${firstName.trim()} ${secondName.trim()} ${thirdName.trim()} ${lastName.trim()}`;
     const primaryParentPhone = fatherPhone.trim() || motherPhone.trim();
-    let deviceSessionId =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : "sess_" + Date.now() + "_" + Math.random().toString(36).substring(2, 10);
+    let deviceSessionId = getOrCreateSessionToken();
     const deviceInfo = await getDeviceInfoPayload().catch(() => ({
       deviceId: "",
       deviceName: "",
@@ -691,7 +682,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           serverUser = sData.user;
           if (sData.token) saveServerAuthToken(sData.token);
           if (sData.current_session_token || sData.sessionId) {
-            deviceSessionId = sData.current_session_token || sData.sessionId;
+            const existingStoredToken = getStoredSessionToken();
+            deviceSessionId = existingStoredToken || sData.current_session_token || sData.sessionId;
             saveSessionToken(deviceSessionId);
           }
         } else if (!profile && !sRes.ok) {

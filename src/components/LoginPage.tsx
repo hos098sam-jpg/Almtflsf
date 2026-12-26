@@ -20,7 +20,7 @@ import {
 import { ThemeToggleSwitch } from './ThemeToggleSwitch';
 import { User, AppView } from '../types';
 import { getSavedUsers, saveCurrentUser } from '../data/initialData';
-import { clearServerJwtOnly, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
+import { clearServerJwtOnly, getOrCreateSessionToken, getStoredSessionToken, saveServerAuthToken, saveSessionToken } from '../utils/authToken';
 import { getDeviceInfoPayload } from '../utils/deviceFingerprint';
 import { getSupabaseClient, initSupabaseConfigFromServer, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -129,8 +129,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         return;
       }
       if (data.token) saveServerAuthToken(data.token);
-      if (data.current_session_token || data.sessionId) {
-        saveSessionToken(data.current_session_token || data.sessionId);
+      const existingStoredToken = getStoredSessionToken();
+      const effectiveSessionToken = existingStoredToken || data.current_session_token || data.sessionId || '';
+      if (effectiveSessionToken) {
+        saveSessionToken(effectiveSessionToken);
       }
       setNeedsAdminBootstrap(false);
       setIsBootstrapMode(false);
@@ -229,7 +231,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         if (sData.token) {
           saveServerAuthToken(sData.token);
         }
-        const issuedSessionToken = sData.current_session_token || sData.sessionId || '';
+        const existingStoredToken = getStoredSessionToken();
+        const serverIssuedToken = sData.current_session_token || sData.sessionId || '';
+        const issuedSessionToken = existingStoredToken || serverIssuedToken;
         if (issuedSessionToken) {
           saveSessionToken(issuedSessionToken);
         }
@@ -243,7 +247,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             : {}),
           ...(deviceInfo.fingerprintHash ? { device_fingerprint: deviceInfo.fingerprintHash } : {}),
           _deviceInfo: deviceInfo,
-          _serverSessionRegistered: true,
+          _serverSessionRegistered: !(existingStoredToken && serverIssuedToken && existingStoredToken !== serverIssuedToken),
           _freshServerSession: true,
         } as any;
         const sbSyncEmail = isSupervisor
@@ -262,10 +266,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       };
 
       const finishSupabaseLogin = async (sbUser: User) => {
-        const newSessionId =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+        const newSessionId = getOrCreateSessionToken();
         clearServerJwtOnly();
         saveSessionToken(newSessionId);
         onDismissSessionConflict?.();

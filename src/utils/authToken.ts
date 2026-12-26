@@ -9,29 +9,22 @@ let memorySessionToken: string | null = null;
 
 export function saveSessionToken(token: string | null | undefined): void {
   const clean = typeof token === 'string' ? token.trim() : '';
-  memorySessionToken = clean || null;
+  if (!clean) return;
+  memorySessionToken = clean;
   try {
     if (typeof window === 'undefined') return;
-    if (clean) {
-      localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, clean);
-      localStorage.setItem(LEGACY_SESSION_ID_KEY, clean);
-      localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
-    } else {
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-      localStorage.removeItem(LEGACY_SESSION_ID_KEY);
-    }
+    localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, clean);
+    localStorage.setItem(LEGACY_SESSION_ID_KEY, clean);
+    localStorage.setItem('al_motafalsifa_session_login_ts', String(Date.now()));
   } catch {
     // ignore storage errors
   }
 }
 
-export function getSessionToken(): string | null {
-  if (memorySessionToken) return memorySessionToken;
+export function getStoredSessionToken(): string | null {
   try {
     if (typeof window === 'undefined') return null;
-    const val =
-      localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) ||
-      localStorage.getItem(LEGACY_SESSION_ID_KEY);
+    const val = localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
     if (val && val.trim()) {
       memorySessionToken = val.trim();
       return memorySessionToken;
@@ -40,6 +33,36 @@ export function getSessionToken(): string | null {
     // ignore
   }
   return null;
+}
+
+export function getOrCreateSessionToken(): string {
+  const existing = getStoredSessionToken();
+  if (existing) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `sess_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+  saveSessionToken(generated);
+  return generated;
+}
+
+export function getSessionToken(): string | null {
+  try {
+    if (typeof window !== 'undefined') {
+      const val =
+        localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) ||
+        localStorage.getItem(LEGACY_SESSION_ID_KEY);
+      if (val && val.trim()) {
+        memorySessionToken = val.trim();
+        return memorySessionToken;
+      }
+      memorySessionToken = null;
+      return null;
+    }
+  } catch {
+    // ignore
+  }
+  return memorySessionToken;
 }
 
 export function clearSessionToken(): void {
