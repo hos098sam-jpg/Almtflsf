@@ -2545,32 +2545,48 @@ export const onRequest = async (context) => {
         const media = mediaMap.get(course.id);
         const canAccessCourseMedia =
           staffCheck.isStaff ||
-          Number(course.price || 0) === 0 ||
-          enrolledCourseIds.includes(course.id);
-        if (!media || !canAccessCourseMedia) return course;
+          (Boolean(callerUser) && (Number(course.price || 0) === 0 || enrolledCourseIds.includes(course.id)));
         return {
           ...course,
           lessons: (course.lessons || []).map((l) => ({
             ...l,
             videos: (l.videos || []).map((v) => {
-              const mv = v?.id ? media.videos?.[v.id] : null;
+              const mv = (media && media.videos && v?.id) ? media.videos[v.id] : null;
               const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId;
               const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
-              return {
-                ...v,
-                ...(sourceType ? { sourceType } : {}),
-                ...(muxPlaybackId ? { muxPlaybackId } : {}),
-                ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
-                url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
-                ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
-                ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
-                ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
-                ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
-              };
+              if (canAccessCourseMedia) {
+                return {
+                  ...v,
+                  ...(sourceType ? { sourceType } : {}),
+                  ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                  ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
+                  url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                  ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
+                  ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
+                  ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
+                  ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+                };
+              } else {
+                const copy = { ...v };
+                delete copy.url;
+                delete copy.muxPlaybackId;
+                delete copy.muxAssetId;
+                delete copy.originalUrl;
+                delete copy.vcdnHlsUrl;
+                delete copy.vcdnEmbedUrl;
+                delete copy.vcdnVideoId;
+                return copy;
+              }
             }),
             pdfs: (l.pdfs || []).map((p) => {
-              const mp = p?.id ? media.pdfs?.[p.id] : null;
-              return mp?.fileUrl ? { ...p, fileUrl: mp.fileUrl } : p;
+              const mp = (media && media.pdfs && p?.id) ? media.pdfs[p.id] : null;
+              if (canAccessCourseMedia) {
+                return mp?.fileUrl ? { ...p, fileUrl: mp.fileUrl } : p;
+              } else {
+                const copy = { ...p };
+                delete copy.fileUrl;
+                return copy;
+              }
             }),
           })),
         };
@@ -2578,27 +2594,43 @@ export const onRequest = async (context) => {
 
       const safeCourses = staffCheck.isStaff ? hydratedCourses : hydratedCourses.map((course) => {
         const canAccessCourseMedia =
-          Number(course.price || 0) === 0 ||
-          enrolledCourseIds.includes(course.id);
+          staffCheck.isStaff ||
+          (Boolean(callerUser) && (Number(course.price || 0) === 0 || enrolledCourseIds.includes(course.id)));
         return {
           ...course,
           lessons: (course.lessons || []).map((l) => ({
             ...l,
-            videos: (l.videos || []).map((v) => ({
-              ...v,
-              url: canAccessCourseMedia ? (v.url || '') : '',
-              vcdnHlsUrl: canAccessCourseMedia ? (v.vcdnHlsUrl || '') : '',
-              vcdnEmbedUrl: canAccessCourseMedia ? (v.vcdnEmbedUrl || '') : '',
-              quiz: v.quiz ? {
-                ...v.quiz,
-                questions: (v.quiz.questions || []).map((q) => ({
-                  ...q,
-                  correctOptionIndex: undefined,
-                  modelAnswer: '',
-                  modelAnswerImage: '',
-                })),
-              } : undefined,
-            })),
+            videos: (l.videos || []).map((v) => {
+              const copy = { ...v };
+              if (!canAccessCourseMedia) {
+                delete copy.url;
+                delete copy.muxPlaybackId;
+                delete copy.muxAssetId;
+                delete copy.originalUrl;
+                delete copy.vcdnHlsUrl;
+                delete copy.vcdnEmbedUrl;
+                delete copy.vcdnVideoId;
+              }
+              if (copy.quiz) {
+                copy.quiz = {
+                  ...copy.quiz,
+                  questions: (copy.quiz.questions || []).map((q) => ({
+                    ...q,
+                    correctOptionIndex: undefined,
+                    modelAnswer: '',
+                    modelAnswerImage: '',
+                  })),
+                };
+              }
+              return copy;
+            }),
+            pdfs: (l.pdfs || []).map((p) => {
+              const copy = { ...p };
+              if (!canAccessCourseMedia) {
+                delete copy.fileUrl;
+              }
+              return copy;
+            }),
             exams: (l.exams || []).map((ex) => ({
               ...ex,
               questions: (ex.questions || []).map((q) => ({
