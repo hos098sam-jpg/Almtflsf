@@ -2010,11 +2010,17 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             }
           }
           const ticketData = await ticketRes.json().catch(() => ({}));
-          if (ticketRes.status === 401 && (ticketData?.forceLogout || ticketData?.code === 'FORCE_LOGOUT')) {
-            const msg = ticketData?.error || 'تم تسجيل الدخول من جهاز آخر';
-            window.dispatchEvent(new CustomEvent('force-logout', { detail: { message: msg } }));
-            window.dispatchEvent(new CustomEvent('al_motafalsifa_session_expired', { detail: { message: msg } }));
-            return { source: '', token: '', expiresIn: 0, publicPlayback: false, forceLogout: true, error: msg };
+          if (ticketRes.status === 401) {
+            const errMsg = "سجل الدخول من جديد";
+            setAuthBlockedMessage(errMsg);
+            return {
+              source: '',
+              token: '',
+              expiresIn: 0,
+              publicPlayback: false,
+              forceLogout: false,
+              error: errMsg,
+            };
           }
           if (ticketRes.status === 403) {
             const errMsg = ticketData?.error || 'هذا الفيديو متاح للمشتركين في الكورس فقط.';

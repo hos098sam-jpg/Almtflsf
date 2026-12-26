@@ -2550,8 +2550,15 @@ export const onRequest = async (context) => {
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ success: false, error: 'Method not allowed' }), { status: 405, headers: corsHeaders });
     }
-    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
-    if (!authRes.ok) return authRes.response;
+    const auth = await verifyAuthUser(request, publicSupabase);
+    if (auth.error || !auth.user) {
+      return new Response(JSON.stringify({ success: false, error: "سجل الدخول من جديد" }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const phone = extractPhoneFromAuthUser(auth.user);
+    const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email, phone);
     try {
       const body = await request.json().catch(() => ({}));
       const courseId = String(body.courseId || '').trim();
@@ -2560,12 +2567,12 @@ export const onRequest = async (context) => {
       if (!courseId || !videoId) {
         return new Response(JSON.stringify({ success: false, error: 'بيانات الكورس والفيديو مطلوبة' }), { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
-      const canWatch = await callerCanWatchCourse(authRes.user.id, courseId, authRes.staff);
+      const canWatch = await callerCanWatchCourse(auth.user.id, courseId, staff);
       if (!canWatch) {
         return new Response(JSON.stringify({ success: false, error: 'غير مصرح لك بمشاهدة هذا الفيديو' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
       }
       const exp = Date.now() + 120000;
-      const ticketPayload = { u: authRes.user.id, c: courseId, l: lessonId, v: videoId, exp };
+      const ticketPayload = { u: auth.user.id, c: courseId, l: lessonId, v: videoId, exp };
       const ticket = await signVideoTicket(ticketPayload);
       return new Response(JSON.stringify({
         success: true,
@@ -2755,6 +2762,21 @@ export const onRequest = async (context) => {
               const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId;
               const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
               if (canAccessCourseMedia) {
+                if (staffCheck.isStaff) {
+                  return {
+                    ...v,
+                    courseId: course.id,
+                    lessonId: l.id,
+                    ...(sourceType ? { sourceType } : {}),
+                    ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                    ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
+                    url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                    ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
+                    ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
+                    ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
+                    ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+                  };
+                }
                 return {
                   id: v.id,
                   title: v.title || mv?.title || '',
