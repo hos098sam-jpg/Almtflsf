@@ -155,7 +155,7 @@ export function getAppBaseUrl(req?: any): string {
       return `${proto}://${host}`;
     }
   }
-  return "https://sozan.pages.dev";
+  return "https://ms-souzan.pages.dev";
 }
 
 export function updateFawaterakConfig(newHashKey?: string, newProviderKey?: string) {

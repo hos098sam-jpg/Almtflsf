@@ -176,7 +176,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const localUsers = getSavedUsers();
       const cleanDigits = cleanIdentifier.replace(/\D/g, '');
       const isEmail = cleanIdentifier.includes('@');
-      const isSupervisor = cleanIdentifier.toLowerCase() === 'hos098sam@gmail.com' || cleanIdentifier.toLowerCase() === 'ho1029ssam@gmail.com' || cleanDigits === '01040672314';
+      const isSupervisor = cleanIdentifier.toLowerCase() === 'hos098sam@gmail.com' || cleanIdentifier.toLowerCase() === 'ho1029ssam@gmail.com';
 
       // Normalize Egyptian phone numbers (e.g., +2010... -> 010...)
       const normalizePhoneDigits = (p: string) => {

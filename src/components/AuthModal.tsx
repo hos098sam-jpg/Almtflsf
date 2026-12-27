@@ -199,9 +199,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const cleanDigits = cleanInput.replace(/\D/g, "");
       const isSupervisorInput =
         targetEmail === "hos098sam@gmail.com" ||
-        targetEmail === "ho1029ssam@gmail.com" ||
-        cleanDigits === "01040672314" ||
-        cleanInput === "+201040672314";
+        targetEmail === "ho1029ssam@gmail.com";
 
       if (isSupervisorInput) {
         targetEmail = targetEmail === "hos098sam@gmail.com" || targetEmail === "ho1029ssam@gmail.com"

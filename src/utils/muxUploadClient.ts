@@ -252,14 +252,17 @@ export async function uploadVideoDirectlyToMux(
 export async function deleteMuxVideoFromServer(params: {
   assetId?: string;
   playbackId?: string;
+  videoId?: string;
   url?: string;
   courseId?: string;
 }): Promise<{ success: boolean; alreadyDeleted?: boolean; error?: string }> {
   const urlMatch = String(params.url || '').match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
   const playbackId = String(params.playbackId || urlMatch?.[1] || '').trim();
   const assetId = String(params.assetId || '').trim();
+  const videoId = String(params.videoId || '').trim();
+  const courseId = String(params.courseId || '').trim();
 
-  if (!assetId && !playbackId) {
+  if (!assetId && !playbackId && !(courseId && videoId)) {
     return { success: true, alreadyDeleted: true };
   }
 
@@ -271,7 +274,9 @@ export async function deleteMuxVideoFromServer(params: {
       body: JSON.stringify({
         assetId: assetId || undefined,
         playbackId: playbackId || undefined,
-        courseId: params.courseId || undefined,
+        videoId: videoId || undefined,
+        url: params.url || undefined,
+        courseId: courseId || undefined,
       }),
     });
     const data = await res.json().catch(() => ({}));

@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
+let CF_ENV = {};
+
 async function verifyAuthUser(request, supabase) {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -554,57 +556,72 @@ function buildPlatformUserDbRecord(userObj, existingRow, fallbackAuthUid) {
   };
 }
 
-async function isUserStaff(supabaseAdmin, authUid, email, phone) {
-  const cleanEmailRaw = String(email || '').trim().toLowerCase();
+async function isUserStaff(supabaseAdmin, authUid, email, _phoneIgnored) {
   const cleanUid = String(authUid || '').trim();
-  const cleanPhone = normalizePhoneDigits(phone);
+  const cleanEmailRaw = String(email || '').trim().toLowerCase();
+  const STAFF_ROLES = ['admin', 'teacher', 'assistant'];
 
-  if (
-    cleanEmailRaw === 'hos098sam@gmail.com' ||
-    cleanEmailRaw === 'ho1029ssam@gmail.com' ||
-    cleanUid === 'admin-hosam-supervisor' ||
-    cleanUid === 'admin_hos098sam' ||
-    cleanPhone === '01040672314'
-  ) {
-    return { isStaff: true, role: 'admin' };
-  }
-  if (
-    cleanEmailRaw === 'almtflsft@gmail.com' ||
-    cleanUid === '8595150a-1437-4d41-83fc-e0a3a3c1989f' ||
-    cleanUid === 'teacher-1791139743075'
-  ) {
-    return { isStaff: true, role: 'teacher' };
+  // (1) صريح وموثوق: قائمة UIDs الأدمن من متغيرات بيئة Cloudflare
+  const adminUidsRaw = String(CF_ENV?.ADMIN_AUTH_UIDS || '').trim();
+  if (cleanUid && adminUidsRaw) {
+    const adminUids = adminUidsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (adminUids.includes(cleanUid)) {
+      return { isStaff: true, role: 'admin' };
+    }
   }
 
-  try {
-    const orParts = [];
-    if (cleanUid && !/[(),]/.test(cleanUid)) {
+  // (2) من قاعدة البيانات بالـ auth_uid / id فقط (لا يُستخدم التليفون ولا الإيميل غير المؤكد ولا user_metadata)
+  if (cleanUid && !/[(),"\\]/.test(cleanUid)) {
+    try {
+      const orParts = [];
       if (isValidUuid(cleanUid)) orParts.push(`auth_uid.eq."${cleanUid}"`);
       orParts.push(`id.eq."${cleanUid}"`);
-    }
-    if (cleanEmailRaw && !/[(),]/.test(cleanEmailRaw)) {
-      orParts.push(`email.ilike."${cleanEmailRaw}"`);
-    }
-    if (cleanPhone.length >= 10) {
-      orParts.push(`phone.eq."${cleanPhone}"`);
-      orParts.push(`phone.eq."2${cleanPhone}"`);
-    }
-    if (orParts.length === 0) return { isStaff: false, role: 'student' };
 
-    const res = await supabaseAdmin
-      .from('platform_users')
-      .select('id, auth_uid, email, phone, role, status')
-      .or(orParts.join(','))
-      .limit(5);
+      const res = await supabaseAdmin
+        .from('platform_users')
+        .select('id, auth_uid, email, phone, role, status')
+        .or(orParts.join(','))
+        .limit(5);
 
-    if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
-      const rows = res.data;
-      const matched = rows.find((r) => r.status !== 'suspended' && ['admin', 'teacher', 'assistant'].includes(r.role));
-      if (matched) {
-        return { isStaff: true, role: matched.role, matchedRow: matched };
+      if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
+        const matched = res.data.find(
+          (r) => r.status !== 'suspended' && STAFF_ROLES.includes(String(r.role || '').toLowerCase())
+        );
+        if (matched) {
+          return { isStaff: true, role: String(matched.role).toLowerCase(), matchedRow: matched };
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
+
+  // (3) احتياطي بالإيميل فقط إذا كان الإيميل مؤكَّداً فعلياً في Supabase Auth
+  if (cleanEmailRaw && !/[(),"\\]/.test(cleanEmailRaw) && cleanUid && isValidUuid(cleanUid)) {
+    try {
+      const authLookup = await supabaseAdmin.auth.admin.getUserById(cleanUid);
+      const authUser = authLookup?.data?.user;
+      const confirmed = Boolean(authUser?.email_confirmed_at || authUser?.confirmed_at);
+      const verifiedEmail = String(authUser?.email || '').trim().toLowerCase();
+      if (confirmed && verifiedEmail && verifiedEmail === cleanEmailRaw) {
+        const res = await supabaseAdmin
+          .from('platform_users')
+          .select('id, auth_uid, email, phone, role, status')
+          .ilike('email', verifiedEmail)
+          .limit(5);
+
+        if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
+          const matched = res.data.find(
+            (r) => r.status !== 'suspended' && STAFF_ROLES.includes(String(r.role || '').toLowerCase())
+          );
+          if (matched) {
+            return { isStaff: true, role: String(matched.role).toLowerCase(), matchedRow: matched };
+          }
+        }
+      }
+    } catch {}
+  }
 
   return { isStaff: false, role: 'student' };
 }
@@ -918,6 +935,7 @@ async function buildAgoraRtcToken2(appId, appCertificate, channelName, uid, role
 
 export const onRequest = async (context) => {
   const { request, env } = context;
+  CF_ENV = env || {};
   const url = new URL(request.url);
   const path = url.pathname;
 
@@ -1447,18 +1465,19 @@ export const onRequest = async (context) => {
     }
   };
   const muxFetch = async (urlStr, options = {}) => {
+    const { timeoutMs = 6000, ...fetchOpts } = options;
     const { auth, idx } = await muxAuthPrimary();
     const res = await muxFetchWithTimeout(urlStr, {
-      ...options,
-      headers: { ...(options.headers || {}), Authorization: auth },
-    }, 2500);
+      ...fetchOpts,
+      headers: { ...(fetchOpts.headers || {}), Authorization: auth },
+    }, timeoutMs);
     const otherIdx = idx === 1 ? 2 : 1;
     const otherAuth = muxAuthFor(otherIdx);
-    if (!res.ok && otherAuth && [400, 402, 403, 404, 429].includes(res.status)) {
+    if (!res.ok && otherAuth && [400, 401, 402, 403, 404, 429].includes(res.status)) {
       const retryRes = await muxFetchWithTimeout(urlStr, {
-        ...options,
-        headers: { ...(options.headers || {}), Authorization: otherAuth },
-      }, 2500);
+        ...fetchOpts,
+        headers: { ...(fetchOpts.headers || {}), Authorization: otherAuth },
+      }, timeoutMs);
       return { res: retryRes, accountUsed: otherIdx };
     }
     return { res, accountUsed: idx };
@@ -1544,6 +1563,7 @@ export const onRequest = async (context) => {
     try {
       const { res } = await muxFetch('https://api.mux.com/video/v1/playback-ids/' + encodeURIComponent(cleanId), {
         headers: { Accept: 'application/json' },
+        timeoutMs: 10000,
       });
       if (!res.ok) return null;
       const payload = await res.json().catch(() => ({}));
@@ -1600,30 +1620,125 @@ export const onRequest = async (context) => {
       return fallback;
     }
   };
+  const lookupStoredMuxIdsForVideo = async (courseId, videoId) => {
+    const cleanCourseId = String(courseId || '').trim();
+    const cleanVideoId = String(videoId || '').trim();
+    if (!cleanCourseId || !cleanVideoId) return { assetId: '', playbackId: '', isMux: false };
+    let assetId = '';
+    let playbackId = '';
+    let isMux = false;
+    const inspect = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (!assetId && obj.muxAssetId) assetId = String(obj.muxAssetId).trim();
+      if (!playbackId && obj.muxPlaybackId) playbackId = String(obj.muxPlaybackId).trim();
+      const fromUrl = extractMuxPlaybackIdFromString(obj.originalUrl || obj.url || '');
+      if (!playbackId && fromUrl) playbackId = fromUrl;
+      if (obj.sourceType === 'mux' || assetId || playbackId) isMux = true;
+    };
+    try {
+      const { data } = await serverSupabase
+        .from('protected_course_media')
+        .select('media_payload')
+        .eq('course_id', cleanCourseId)
+        .maybeSingle();
+      inspect(data?.media_payload?.videos?.[cleanVideoId]);
+    } catch {}
+    if (!assetId || !playbackId) {
+      try {
+        const { data } = await serverSupabase
+          .from('courses')
+          .select('catalog_data')
+          .eq('id', cleanCourseId)
+          .maybeSingle();
+        for (const l of data?.catalog_data?.lessons || []) {
+          for (const v of l?.videos || []) {
+            if (String(v?.id || '') === cleanVideoId) {
+              inspect(v);
+              break;
+            }
+          }
+        }
+      } catch {}
+    }
+    return { assetId, playbackId, isMux };
+  };
+  const removeVideoFromProtectedMedia = async (courseId, videoId) => {
+    const cleanCourseId = String(courseId || '').trim();
+    const cleanVideoId = String(videoId || '').trim();
+    if (!cleanCourseId || !cleanVideoId) return;
+    try {
+      videoTargetCache.delete(`${cleanCourseId}::${cleanVideoId}`);
+      const { data } = await serverSupabase
+        .from('protected_course_media')
+        .select('media_payload')
+        .eq('course_id', cleanCourseId)
+        .maybeSingle();
+      const payload = data?.media_payload;
+      if (payload?.videos && payload.videos[cleanVideoId]) {
+        const nextVideos = { ...payload.videos };
+        delete nextVideos[cleanVideoId];
+        await serverSupabase.from('protected_course_media').upsert({
+          course_id: cleanCourseId,
+          media_payload: { ...payload, videos: nextVideos },
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'course_id' });
+      }
+    } catch {}
+  };
   const deleteMuxAssetByTarget = async ({ assetId, playbackId }) => {
     let targetAssetId = String(assetId || '').trim();
-    if (!targetAssetId && playbackId) {
-      targetAssetId = (await resolveAssetIdFromPlaybackId(playbackId)) || '';
+    const cleanPlaybackId = String(playbackId || '').trim();
+    const triedAssetIds = new Set();
+    const tryDeleteAsset = async (idToDelete) => {
+      const clean = String(idToDelete || '').trim();
+      if (!clean || triedAssetIds.has(clean)) return null;
+      triedAssetIds.add(clean);
+      const { res: delRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(clean), {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' },
+        timeoutMs: 10000,
+      });
+      return { clean, delRes };
+    };
+
+    if (targetAssetId) {
+      const first = await tryDeleteAsset(targetAssetId);
+      if (first?.delRes?.ok) {
+        return { success: true, assetId: first.clean, alreadyDeleted: false };
+      }
+      if (first && first.delRes.status !== 404) {
+        const errJson = await first.delRes.json().catch(() => ({}));
+        return {
+          success: false,
+          status: first.delRes.status >= 400 ? first.delRes.status : 502,
+          error: errJson?.error?.messages?.[0] || errJson?.error?.message || `فشل حذف الفيديو من حساب Mux (HTTP ${first.delRes.status}).`,
+        };
+      }
     }
-    if (!targetAssetId) {
-      return { success: false, status: 404, error: 'تعذر تحديد معرف الفيديو على Mux.' };
+
+    if (cleanPlaybackId) {
+      const resolvedId = await resolveAssetIdFromPlaybackId(cleanPlaybackId);
+      if (resolvedId && !triedAssetIds.has(resolvedId)) {
+        const second = await tryDeleteAsset(resolvedId);
+        if (second?.delRes?.ok) {
+          return { success: true, assetId: second.clean, alreadyDeleted: false };
+        }
+        if (second && second.delRes.status !== 404) {
+          const errJson = await second.delRes.json().catch(() => ({}));
+          return {
+            success: false,
+            status: second.delRes.status >= 400 ? second.delRes.status : 502,
+            error: errJson?.error?.messages?.[0] || errJson?.error?.message || `فشل حذف الفيديو من حساب Mux (HTTP ${second.delRes.status}).`,
+          };
+        }
+        targetAssetId = resolvedId;
+      }
     }
-    const { res: delRes } = await muxFetch('https://api.mux.com/video/v1/assets/' + encodeURIComponent(targetAssetId), {
-      method: 'DELETE',
-      headers: { Accept: 'application/json' },
-    });
-    if (delRes.status === 404) {
+
+    if (targetAssetId) {
       return { success: true, assetId: targetAssetId, alreadyDeleted: true };
     }
-    if (!delRes.ok) {
-      const errJson = await delRes.json().catch(() => ({}));
-      return {
-        success: false,
-        status: delRes.status >= 400 ? delRes.status : 502,
-        error: errJson?.error?.messages?.[0] || 'فشل حذف الفيديو من حساب Mux.',
-      };
-    }
-    return { success: true, assetId: targetAssetId, alreadyDeleted: false };
+    return { success: true, assetId: null, alreadyDeleted: true };
   };
 
   // Dual-Account Mux Status, Switch, and Env-Only Credentials Guard
@@ -1876,19 +1991,31 @@ export const onRequest = async (context) => {
     try {
       const body = await request.json().catch(() => ({}));
       const courseId = String(body.courseId || '').trim();
+      const videoId = String(body.videoId || '').trim();
       if (courseId) {
         const managedCourse = await getMuxManagedCourse(serverSupabase, auth.user.id, staff.role, courseId, auth.user.email, phone);
         if (!managedCourse.ok) return muxJson({ success: false, error: managedCourse.error }, managedCourse.status);
       } else if (staff.role !== 'admin') {
         return muxJson({ success: false, error: 'معرف الكورس مطلوب.' }, 400);
       }
-      const playbackId = String(body.playbackId || extractMuxPlaybackIdFromString(body.url) || '').trim();
-      const assetId = String(body.assetId || '').trim();
+      let playbackId = String(body.playbackId || extractMuxPlaybackIdFromString(body.url) || '').trim();
+      let assetId = String(body.assetId || '').trim();
+      if (courseId && videoId && (!assetId || !playbackId)) {
+        const stored = await lookupStoredMuxIdsForVideo(courseId, videoId);
+        if (!assetId && stored.assetId) assetId = stored.assetId;
+        if (!playbackId && stored.playbackId) playbackId = stored.playbackId;
+        if (!assetId && !playbackId && !stored.isMux) {
+          return muxJson({ success: true, skipped: true, alreadyDeleted: true });
+        }
+      }
       if (!assetId && !playbackId) {
-        return muxJson({ success: false, error: 'معرف الفيديو أو رابط Mux مطلوب.' }, 400);
+        return muxJson({ success: true, skipped: true, alreadyDeleted: true });
       }
       const result = await deleteMuxAssetByTarget({ assetId, playbackId });
       if (!result.success) return muxJson({ success: false, error: result.error }, result.status || 502);
+      if (courseId && videoId) {
+        await removeVideoFromProtectedMedia(courseId, videoId);
+      }
       return muxJson(result);
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الفيديو من حساب Mux.' }, 500);
@@ -3479,8 +3606,10 @@ export const onRequest = async (context) => {
           null;
         const sanitizedUser = { ...u };
         sanitizedUser.name = resolvePreferredPersonName(sanitizedUser.name, sanitizedUser, existingRow?.name, existingRow?.profile_data?.name);
-        if (staffCheck.role !== 'admin' && sanitizedUser.role === 'admin') {
+        if (staffCheck.role !== 'admin') {
+          // غير الأدمن ميقدرش يغيّر دور أي حساب — الدور بيفضل زي ما هو في الداتابيز
           sanitizedUser.role = existingRow?.role || 'student';
+          sanitizedUser.isAssistant = existingRow?.profile_data?.isAssistant;
         }
         const prevEnrolledSet = new Set(Array.isArray(existingRow?.enrolled_course_ids) ? existingRow.enrolled_course_ids.map(String) : []);
         if (existingRow) {
@@ -4050,7 +4179,13 @@ export const onRequest = async (context) => {
         email: body?.email || url.searchParams.get('email') || undefined,
         phone: body?.phone || url.searchParams.get('phone') || undefined,
       });
-      const targetRole = String(targetRow?.role || body?.role || 'student').toLowerCase();
+      if (!targetRow) {
+        return new Response(JSON.stringify({ error: 'المستخدم غير موجود في قاعدة البيانات.' }), {
+          status: 404,
+          headers: corsHeaders,
+        });
+      }
+      const targetRole = String(targetRow?.role || 'student').toLowerCase();
       if (staff.role !== 'admin') {
         const isTeacherDeletingAssistant = staff.role === 'teacher' && (targetRole === 'assistant' || targetRow?.profile_data?.isAssistant === true);
         if (!isTeacherDeletingAssistant) {
@@ -5135,6 +5270,31 @@ export const onRequest = async (context) => {
       });
     }
     const courseId = decodeURIComponent(courseDeleteMatch[1]);
+    try {
+      const [mediaRes, courseRes] = await Promise.all([
+        serverSupabase.from('protected_course_media').select('media_payload').eq('course_id', courseId).maybeSingle(),
+        serverSupabase.from('courses').select('catalog_data').eq('id', courseId).maybeSingle(),
+      ]);
+      const targets = new Map();
+      const addTarget = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        const assetId = String(obj.muxAssetId || '').trim();
+        const playbackId = String(obj.muxPlaybackId || extractMuxPlaybackIdFromString(obj.originalUrl || obj.url || '') || '').trim();
+        if (!assetId && !playbackId) return;
+        const key = `${assetId}::${playbackId}`;
+        if (!targets.has(key)) targets.set(key, { assetId, playbackId });
+      };
+      const mediaVideos = mediaRes?.data?.media_payload?.videos || {};
+      for (const v of Object.values(mediaVideos)) addTarget(v);
+      for (const l of courseRes?.data?.catalog_data?.lessons || []) {
+        for (const v of l?.videos || []) addTarget(v);
+      }
+      if (targets.size > 0) {
+        await Promise.allSettled(
+          Array.from(targets.values()).map((t) => deleteMuxAssetByTarget(t))
+        );
+      }
+    } catch {}
     await serverSupabase.from('courses').delete().eq('id', courseId);
     await serverSupabase.from('protected_course_media').delete().eq('course_id', courseId);
     return new Response(JSON.stringify({ success: true, deletedCourseId: courseId }), {

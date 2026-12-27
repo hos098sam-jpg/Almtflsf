@@ -831,7 +831,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     baseUrl: string;
   }>({
     isConfigured: true,
-    domain: typeof window !== 'undefined' ? window.location.host : 'sozan.pages.dev',
+    domain: typeof window !== 'undefined' ? window.location.host : 'ms-souzan.pages.dev',
     baseUrl: 'https://cdn.vcdn.me',
   });
   const [vcdnApiKeyInput, setVcdnApiKeyInput] = useState('');
@@ -1109,14 +1109,26 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     setPendingDeleteLesson(null);
     const targetLesson = lessons.find((l) => l.id === lessonId);
     for (const vid of targetLesson?.videos || []) {
-      const isMux = vid.sourceType === 'mux' || Boolean(vid.muxAssetId) || Boolean(vid.muxPlaybackId) || (vid.url || '').includes('stream.mux.com');
+      const isMux =
+        vid.sourceType === 'mux' ||
+        Boolean(vid.muxAssetId) ||
+        Boolean(vid.muxPlaybackId) ||
+        (vid.url || '').includes('stream.mux.com') ||
+        !vid.sourceType;
       if (isMux) {
-        deleteMuxVideoFromServer({
+        void deleteMuxVideoFromServer({
           assetId: vid.muxAssetId,
           playbackId: vid.muxPlaybackId,
+          videoId: vid.id,
           url: vid.url,
           courseId: course.id,
-        }).catch(() => {});
+        }).then((res) => {
+          if (!res.success) {
+            setCourseSaveError(
+              `تم حذف الفيديو "${vid.title}" من المنصة، لكن تعذر حذفه من حساب Mux (${res.error || 'خطأ غير متوقع'}).`
+            );
+          }
+        });
       }
       addDeletedVideoId(vid.id);
     }
@@ -1519,14 +1531,22 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         targetVideo.sourceType === 'mux' ||
         Boolean(targetVideo.muxAssetId) ||
         Boolean(targetVideo.muxPlaybackId) ||
-        (targetVideo.url || '').includes('stream.mux.com');
+        (targetVideo.url || '').includes('stream.mux.com') ||
+        !targetVideo.sourceType;
       if (isMux) {
-        deleteMuxVideoFromServer({
+        void deleteMuxVideoFromServer({
           assetId: targetVideo.muxAssetId,
           playbackId: targetVideo.muxPlaybackId,
+          videoId: targetVideo.id,
           url: targetVideo.url,
           courseId: course.id,
-        }).catch(() => {});
+        }).then((res) => {
+          if (!res.success) {
+            setCourseSaveError(
+              `تم حذف الفيديو "${targetVideo.title}" من المنصة، لكن تعذر حذفه من حساب Mux (${res.error || 'خطأ غير متوقع'}).`
+            );
+          }
+        });
       }
     }
     if (previewingVideo?.id === videoId) {

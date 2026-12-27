@@ -703,8 +703,7 @@ export async function supabaseLoginWithIdentifier(
   const lowerCleanId = cleanId.toLowerCase();
   const isSupervisor =
     lowerCleanId === 'hos098sam@gmail.com' ||
-    lowerCleanId === 'ho1029ssam@gmail.com' ||
-    cleanDigits === '01040672314';
+    lowerCleanId === 'ho1029ssam@gmail.com';
 
   const candidateEmails = isSupervisor
     ? Array.from(
@@ -747,7 +746,7 @@ export async function supabaseLoginWithIdentifier(
       const meta = (authUser.user_metadata || {}) as Record<string, any>;
       const metaFields = extractRegistrationProfileFields({ user_metadata: meta });
       const metaResolvedName = resolvePreferredPersonName(metaFields, meta);
-      const fallbackPhone = metaFields.phone || meta.phone || (isAdminEmail ? '01040672314' : cleanDigits || '');
+      const fallbackPhone = metaFields.phone || meta.phone || cleanDigits || '';
 
       let profile: User | null = null;
       if (options?.deferProfileFetch) {
@@ -995,8 +994,6 @@ export async function supabaseConnectAdminSession(
         options: {
           data: {
             name: 'إدارة المنصة',
-            role: 'admin',
-            phone: '01040672314',
           },
         },
       });
@@ -1032,7 +1029,7 @@ export async function supabaseConnectAdminSession(
         uid: data.user?.id,
         name: 'إدارة المنصة',
         email: cleanEmail,
-        phone: '01040672314',
+        phone: '',
         parentPhone: '',
         role: 'admin',
         status: 'active',
@@ -1063,7 +1060,7 @@ export async function supabaseConnectAdminSession(
       uid: data.user.id,
       name: 'إدارة المنصة',
       email: cleanEmail,
-      phone: '01040672314',
+      phone: '',
       parentPhone: '',
       role: 'admin',
       status: 'active',

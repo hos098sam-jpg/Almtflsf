@@ -993,7 +993,7 @@ export function rateLimiter(limit: number, windowMs: number) {
 // Strict CORS: No '*' for sensitive APIs; uses ALLOWED_ORIGIN env or platform domains
 const defaultAllowedOrigins = [
   "https://motafalsifa.vercel.app",
-  "https://sozan.pages.dev",
+  "https://ms-souzan.pages.dev",
 ];
 
 function getCorsOrigin(originHeader?: string): string | null {
@@ -4930,6 +4930,23 @@ app.delete("/api/courses/:id", verifyCloudAuthToken, requireRestrictedTeacher, a
     addDeletedId("courses", id);
 
     const existing = readDiskCourses();
+    const removedCourse = existing.find((c: any) => c.id === id);
+    if (removedCourse) {
+      const muxTargets: Array<{ assetId?: string; playbackId?: string }> = [];
+      for (const l of removedCourse.lessons || []) {
+        for (const v of l?.videos || []) {
+          const urlMatch = String(v?.originalUrl || v?.url || "").match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+          const assetId = String(v?.muxAssetId || "").trim();
+          const playbackId = String(v?.muxPlaybackId || urlMatch?.[1] || "").trim();
+          if (assetId || playbackId) {
+            muxTargets.push({ assetId: assetId || undefined, playbackId: playbackId || undefined });
+          }
+        }
+      }
+      if (muxTargets.length > 0) {
+        await Promise.allSettled(muxTargets.map((t) => deleteMuxAsset(t)));
+      }
+    }
     const updated = existing.filter((c: any) => c.id !== id);
     writeDiskCourses(updated);
 
@@ -15224,8 +15241,28 @@ app.delete("/api/mux/asset/:assetId", verifyCloudAuthToken, requireRestrictedTea
 
 app.post("/api/mux/delete", verifyCloudAuthToken, requireRestrictedTeacher, async (req, res) => {
   try {
-    const assetId = String(req.body?.assetId || "").trim();
-    const playbackId = String(req.body?.playbackId || "").trim();
+    let assetId = String(req.body?.assetId || "").trim();
+    let playbackId = String(req.body?.playbackId || "").trim();
+    const urlMatch = String(req.body?.url || "").match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+    if (!playbackId && urlMatch?.[1]) playbackId = urlMatch[1];
+    const courseId = String(req.body?.courseId || "").trim();
+    const videoId = String(req.body?.videoId || "").trim();
+    if (courseId && videoId && (!assetId || !playbackId)) {
+      const courses = readDiskCourses();
+      const course = courses.find((c: any) => String(c?.id || "") === courseId);
+      for (const l of course?.lessons || []) {
+        const found = (l?.videos || []).find((v: any) => String(v?.id || "") === videoId);
+        if (found) {
+          if (!assetId && found.muxAssetId) assetId = String(found.muxAssetId).trim();
+          const fMatch = String(found.originalUrl || found.url || "").match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+          if (!playbackId) playbackId = String(found.muxPlaybackId || fMatch?.[1] || "").trim();
+          break;
+        }
+      }
+    }
+    if (!assetId && !playbackId) {
+      return res.json({ success: true, alreadyDeleted: true, skipped: true });
+    }
     const result = await deleteMuxAsset({ assetId, playbackId });
     if (!result.success) {
       return res.status(500).json(result);

@@ -3,4 +3,4 @@ User-agent: *
 Allow: /
 
 # Sitemaps
-Sitemap: https://sozan.pages.dev/sitemap.xml
+Sitemap: https://ms-souzan.pages.dev/sitemap.xml

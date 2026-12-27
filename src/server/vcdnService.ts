@@ -217,7 +217,7 @@ export function getVcdnConfig(): VcdnConfig {
     ? ''
     : rawBase;
 
-  let domain = 'sozan.pages.dev';
+  let domain = 'ms-souzan.pages.dev';
   const originRaw = (process.env.PLATFORM_ORIGIN || process.env.APP_URL || '').trim();
   if (originRaw) {
     try {

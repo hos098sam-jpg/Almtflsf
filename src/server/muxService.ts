@@ -486,24 +486,40 @@ export function isMuxCredentialsConfigured(): boolean {
 /**
  * Resolves the parent Mux Asset ID from a Playback ID
  */
+function getOrderedMuxAuthHeaders(): string[] {
+  const first: 1 | 2 = activeMuxAccountIndex === 2 ? 2 : 1;
+  const second: 1 | 2 = first === 1 ? 2 : 1;
+  const headers: string[] = [];
+  for (const idx of [first, second] as const) {
+    const creds = resolveAccountCredentials(idx);
+    if (creds.tokenId && creds.tokenSecret) {
+      headers.push(`Basic ${Buffer.from(`${creds.tokenId}:${creds.tokenSecret}`).toString('base64')}`);
+    }
+  }
+  return headers;
+}
+
 export async function resolveAssetIdFromPlaybackId(playbackId: string): Promise<{ assetId: string | null; policy?: string }> {
   const cleanPlaybackId = String(playbackId || '').trim();
-  if (!cleanPlaybackId || !isMuxCredentialsConfigured()) {
+  const authHeaders = getOrderedMuxAuthHeaders();
+  if (!cleanPlaybackId || authHeaders.length === 0) {
     return { assetId: null };
   }
-  try {
-    const res = await axios.get(`${MUX_API_BASE}/playback-ids/${encodeURIComponent(cleanPlaybackId)}`, {
-      headers: { Authorization: getMuxAuthHeader() },
-      timeout: 12000,
-    });
-    const data = res.data?.data;
-    const obj = data?.object;
-    if (obj?.type === 'asset' && obj?.id) {
-      return { assetId: String(obj.id), policy: data?.policy };
-    }
-  } catch (err: any) {
-    if (err?.response?.status !== 404) {
-      console.warn('[Mux PlaybackID Lookup Error]', err?.response?.data || err?.message);
+  for (const auth of authHeaders) {
+    try {
+      const res = await axios.get(`${MUX_API_BASE}/playback-ids/${encodeURIComponent(cleanPlaybackId)}`, {
+        headers: { Authorization: auth },
+        timeout: 12000,
+      });
+      const data = res.data?.data;
+      const obj = data?.object;
+      if (obj?.type === 'asset' && obj?.id) {
+        return { assetId: String(obj.id), policy: data?.policy };
+      }
+    } catch (err: any) {
+      if (err?.response?.status !== 404) {
+        console.warn('[Mux PlaybackID Lookup Error]', err?.response?.data || err?.message);
+      }
     }
   }
   return { assetId: null };
@@ -585,50 +601,66 @@ export async function deleteMuxAsset(params: { assetId?: string; playbackId?: st
   alreadyDeleted?: boolean;
   error?: string;
 }> {
-  if (!isMuxCredentialsConfigured()) {
+  const authHeaders = getOrderedMuxAuthHeaders();
+  if (authHeaders.length === 0) {
     return {
       success: false,
       error: 'إعدادات Mux (MUX_TOKEN_ID و MUX_TOKEN_SECRET) غير مضافة على الخادم.',
     };
   }
 
-  let targetAssetId = String(params.assetId || '').trim();
+  const targetAssetId = String(params.assetId || '').trim();
   const targetPlaybackId = String(params.playbackId || '').trim();
 
-  if (!targetAssetId && targetPlaybackId) {
+  const tryDeleteId = async (idToDelete: string): Promise<{ status: 'deleted' | 'not_found' | 'error'; error?: string }> => {
+    let lastError = '';
+    for (const auth of authHeaders) {
+      try {
+        await axios.delete(`${MUX_API_BASE}/assets/${encodeURIComponent(idToDelete)}`, {
+          headers: { Authorization: auth },
+          timeout: 15000,
+        });
+        return { status: 'deleted' };
+      } catch (err: any) {
+        const httpStatus = err?.response?.status;
+        if (httpStatus === 404) {
+          continue;
+        }
+        lastError =
+          err?.response?.data?.error?.messages?.[0] ||
+          err?.response?.data?.error?.message ||
+          err?.message ||
+          'فشل حذف الفيديو من Mux.';
+        if (httpStatus === 401 || httpStatus === 403) {
+          continue;
+        }
+        return { status: 'error', error: lastError };
+      }
+    }
+    return lastError ? { status: 'error', error: lastError } : { status: 'not_found' };
+  };
+
+  const tried = new Set<string>();
+  if (targetAssetId) {
+    tried.add(targetAssetId);
+    const res = await tryDeleteId(targetAssetId);
+    if (res.status === 'deleted') return { success: true, deletedAssetId: targetAssetId };
+    if (res.status === 'error') return { success: false, error: res.error };
+  }
+
+  if (targetPlaybackId) {
     const resolved = await resolveAssetIdFromPlaybackId(targetPlaybackId);
-    if (resolved.assetId) {
-      targetAssetId = resolved.assetId;
+    if (resolved.assetId && !tried.has(resolved.assetId)) {
+      const res = await tryDeleteId(resolved.assetId);
+      if (res.status === 'deleted') return { success: true, deletedAssetId: resolved.assetId };
+      if (res.status === 'error') return { success: false, error: res.error };
+      return { success: true, deletedAssetId: resolved.assetId, alreadyDeleted: true };
     }
   }
 
-  if (!targetAssetId) {
-    return {
-      success: true,
-      alreadyDeleted: true,
-    };
-  }
-
-  try {
-    await axios.delete(`${MUX_API_BASE}/assets/${encodeURIComponent(targetAssetId)}`, {
-      headers: { Authorization: getMuxAuthHeader() },
-      timeout: 15000,
-    });
-    return {
-      success: true,
-      deletedAssetId: targetAssetId,
-    };
-  } catch (err: any) {
-    if (err?.response?.status === 404) {
-      return {
-        success: true,
-        deletedAssetId: targetAssetId,
-        alreadyDeleted: true,
-      };
-    }
-    return {
-      success: false,
-      error: err?.response?.data?.error?.messages?.[0] || err?.response?.data?.error?.message || err?.message || 'فشل حذف الفيديو من Mux.',
-    };
-  }
+  return {
+    success: true,
+    ...(targetAssetId ? { deletedAssetId: targetAssetId } : {}),
+    alreadyDeleted: true,
+  };
 }

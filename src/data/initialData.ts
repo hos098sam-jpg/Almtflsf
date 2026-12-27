@@ -1379,11 +1379,13 @@ export async function deleteCourseFromServer(courseId: string): Promise<boolean>
             vid.sourceType === 'mux' ||
             Boolean(vid.muxAssetId) ||
             Boolean(vid.muxPlaybackId) ||
-            (vid.url || '').includes('stream.mux.com');
+            (vid.url || '').includes('stream.mux.com') ||
+            !vid.sourceType;
           if (isMux) {
             deleteMuxVideoFromServer({
               assetId: vid.muxAssetId,
               playbackId: vid.muxPlaybackId,
+              videoId: vid.id,
               url: vid.url,
               courseId,
             }).catch(() => {});
