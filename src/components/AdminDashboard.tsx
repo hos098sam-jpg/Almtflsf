@@ -693,7 +693,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Filter students and deduplicate by id or phone
   const rawRegisteredStudents = students.filter(
-    (s) => s && s.role !== 'teacher' && s.role !== 'admin' && s.role !== 'assistant' && !s.isAssistant
+    (s) => s && s.role !== 'teacher' && s.role !== 'admin' && s.role !== 'assistant' && s.role !== 'parent' && !s.isAssistant
   );
   const registeredStudentsMap = new Map<string, User>();
   rawRegisteredStudents.forEach((st) => {

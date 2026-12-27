@@ -2400,12 +2400,16 @@ export default function App() {
                 currentUserRef.current = syncedUser;
                 saveCurrentUser(syncedUser);
                 setCurrentUser(syncedUser);
-                const nextList = mergeUsers(getSavedUsers(), [syncedUser]);
-                saveUsers(nextList);
-                setStudents(nextList);
+                if (String(syncedUser.role || '').toLowerCase() !== 'parent') {
+                  const nextList = mergeUsers(getSavedUsers(), [syncedUser]);
+                  saveUsers(nextList);
+                  setStudents(nextList);
+                }
               }
             }
-            void saveSingleUserToServer(syncedUser).catch(() => {});
+            if (String(syncedUser.role || '').toLowerCase() !== 'parent') {
+              void saveSingleUserToServer(syncedUser).catch(() => {});
+            }
             return true;
           } catch {
             return true;

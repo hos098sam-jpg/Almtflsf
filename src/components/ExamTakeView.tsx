@@ -30,7 +30,6 @@ import { getSavedSubmissions, saveSubmissions } from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile, uploadOptimizedImage } from '../utils/imageUtils';
 import { formatDetailedExamDuration, formatDetailedSubmissionDate } from '../utils/studentStats';
-import { CertificateModal } from './CertificateModal';
 
 interface ExamTakeViewProps {
   exam: CourseExam;
@@ -182,7 +181,6 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submission, setSubmission] = useState<StudentExamSubmission | null>(initialSubmission);
   const [copiedSolution, setCopiedSolution] = useState(false);
-  const [showCertificateModal, setShowCertificateModal] = useState(false);
   const [compressingQuestions, setCompressingQuestions] = useState<Record<string, boolean>>({});
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
@@ -220,12 +218,8 @@ export const ExamTakeView: React.FC<ExamTakeViewProps> = ({
       const qId = String(q.id || `q_${originalQIdx}`);
       const isMCQ = isMcqQuestion(q);
       const optionIndices = isMCQ && Array.isArray(q.options) ? q.options.map((_, i) => i) : [];
-      if (!isReviewOnly && optionIndices.length > 1) {
-        for (let i = optionIndices.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [optionIndices[i], optionIndices[j]] = [optionIndices[j], optionIndices[i]];
-        }
-      }
+      // لا نخلط ترتيب الاختيارات: الترتيب المخزَّن هو نفسه اللي بيتعرض للطالب وبيتصحح عليه وبيتراجع عليه،
+      // عشان الإجابة المختارة تفضل في نفس مكانها في صفحة المراجعة.
       return { q, qId, originalQIdx, shuffledOptionIndices: optionIndices };
     });
     if (!isReviewOnly && indexed.length > 1) {
@@ -1243,16 +1237,6 @@ ${rawQuestions
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            {latestGrade && latestGrade.status !== 'under_review' && latestGrade.passed && (
-              <button
-                type="button"
-                onClick={() => setShowCertificateModal(true)}
-                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-neutral-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Award className="w-4 h-4" />
-                <span>شهادة التقدير (PDF)</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onBack}
@@ -1263,20 +1247,6 @@ ${rawQuestions
             </button>
           </div>
         </div>
-
-        {latestGrade && (
-          <CertificateModal
-            isOpen={showCertificateModal}
-            onClose={() => setShowCertificateModal(false)}
-            studentName={currentUser?.name || submission?.studentName || 'طالب متفوق'}
-            studentGrade={currentUser?.grade || currentUser?.schoolYear || submission?.studentSchoolYear}
-            courseTitle={courseTitle}
-            examTitle={exam.title}
-            scorePercentage={latestGrade.percentage}
-            scoreText={`${latestGrade.score} / ${latestGrade.maxScore}`}
-            issuedDate={latestGrade.submittedAt || ''}
-          />
-        )}
       </div>
     );
   }
@@ -1297,15 +1267,23 @@ ${rawQuestions
             </h3>
           </div>
           <div className="space-y-2 text-xs sm:text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed font-bold">
-            <p>
-              حاليًا امتحانك قيد التصحيح والنتيجة هتظهرلك بعد الانتهاء من تصحيح المقالي متقلقش!
-            </p>
+            {isUnderReview ? (
+              <p>
+                حاليًا امتحانك قيد التصحيح والنتيجة هتظهرلك بعد الانتهاء من تصحيح المقالي متقلقش!
+              </p>
+            ) : (
+              <p>
+                امتحانك اتصحح بالكامل ودرجتك النهائية ظاهرة تحت 👇 (الامتحان كله اختياري، فمفيش تصحيح مقالي مستني).
+              </p>
+            )}
             <p className="font-extrabold text-[#E31B23]">
               شكرًا لمجهودك، ونتمنى لك كل التوفيق والنجاح يا بطل! 💪🏻📚
             </p>
-            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              ملحوظة يا صديقي ⚠️:- تصحيح المقالي بيستغرق من 24 ساعة لـ 48 ساعة 👀.
-            </p>
+            {isUnderReview && (
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                ملحوظة يا صديقي ⚠️:- تصحيح المقالي بيستغرق من 24 ساعة لـ 48 ساعة 👀.
+              </p>
+            )}
             <div className="pt-2 border-t border-amber-200/50 dark:border-amber-500/20 space-y-1 text-xs text-neutral-600 dark:text-neutral-300">
               <p className="font-extrabold">
                 💡 تقدر تتابع نتائج الواجبات والامتحانات الخاصة بك عن طريق صورة البروفايل هتختار <span className="text-[#E31B23]">حسابي</span> وبعد كدا <span className="text-[#E31B23]">نتائج الواجبات والاختبارات</span> ثم تختار نتائج الاختبارات عشان تتابع نتيجة الامتحان الشامل.
@@ -1350,16 +1328,6 @@ ${rawQuestions
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {isPassed && (
-                <button
-                  type="button"
-                  onClick={() => setShowCertificateModal(true)}
-                  className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-neutral-950 font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Award className="w-4 h-4" />
-                  <span>شهادة التقدير (PDF)</span>
-                </button>
-              )}
               {isStaff && (
                 <button
                   type="button"
@@ -1464,17 +1432,6 @@ ${rawQuestions
           </div>
         )}
 
-        <CertificateModal
-          isOpen={showCertificateModal}
-          onClose={() => setShowCertificateModal(false)}
-          studentName={currentUser?.name || submission.studentName || 'طالب متفوق'}
-          studentGrade={currentUser?.grade || currentUser?.schoolYear || submission.studentSchoolYear}
-          courseTitle={courseTitle}
-          examTitle={exam.title}
-          scorePercentage={submission.percentage ?? 0}
-          scoreText={`${submission.totalScore ?? 0} / ${submission.maxScore ?? 100}`}
-          issuedDate={submission.submittedAt || ''}
-        />
       </div>
     );
   }

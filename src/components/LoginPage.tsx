@@ -65,6 +65,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 }) => {
   // Input fields
   const [identifier, setIdentifier] = useState('');
+  const [parentStudentPhone, setParentStudentPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [roleTab, setRoleTab] = useState<'student' | 'teacher' | 'parent' | 'admin'>(initialRole);
@@ -578,7 +579,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         const res = await fetch('/api/auth/parent-login', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ parentPhone: clean }),
+                          body: JSON.stringify({ parentPhone: clean, studentPhone: parentStudentPhone.trim().replace(/\s+/g, '') }),
                         });
                         const data = await res.json().catch(() => ({}));
                         if (res.ok && data?.user) {
@@ -612,6 +613,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
                           placeholder="رقم هاتف ولي الأمر (مثال: 010XXXXXXXX)"
+                          required
+                          className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs sm:text-sm placeholder:text-[#52525B]/60 dark:placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#E31B23] focus:ring-2 focus:ring-[#E31B23]/20 transition-all font-sans text-right"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="relative">
+                        <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-[#E31B23]">
+                          <Phone className="w-4 h-4" />
+                        </div>
+                        <input
+                          type="tel"
+                          value={parentStudentPhone}
+                          onChange={(e) => setParentStudentPhone(e.target.value)}
+                          placeholder="رقم هاتف الطالب (مثال: 01XXXXXXXXX)"
                           required
                           className="w-full pr-10 pl-3 py-2.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] text-[#151515] dark:text-white border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs sm:text-sm placeholder:text-[#52525B]/60 dark:placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#E31B23] focus:ring-2 focus:ring-[#E31B23]/20 transition-all font-sans text-right"
                         />

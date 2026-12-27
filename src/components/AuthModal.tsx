@@ -96,6 +96,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [parentLoginPhone, setParentLoginPhone] = useState('');
+  const [parentStudentPhone, setParentStudentPhone] = useState('');
   const [schoolYear, setSchoolYear] = useState<string>('الصف الأول الثانوي');
   const [division, setDivision] = useState<string>('عام');
 
@@ -416,7 +417,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const res = await fetch('/api/auth/parent-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ parentPhone: cleanPhone }),
+        body: JSON.stringify({ parentPhone: cleanPhone, studentPhone: parentStudentPhone.trim().replace(/\s+/g, '') }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.verified || !data.user) {
@@ -1634,6 +1635,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
                       يمكن إدخال رقم الأب أو رقم الأم المسجل في استمارة حساب الطالب بالمنصة.
                     </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                      رقم هاتف الطالب:
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        required
+                        value={parentStudentPhone}
+                        onChange={(e) => setParentStudentPhone(e.target.value)}
+                        placeholder="رقم هاتف الطالب"
+                        className="w-full pl-4 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-mono text-left bg-white dark:bg-slate-900"
+                        dir="ltr"
+                      />
+                      <Phone className="w-4 h-4 text-amber-600 absolute right-3.5 top-3.5 pointer-events-none" />
+                    </div>
                   </div>
 
                   <button

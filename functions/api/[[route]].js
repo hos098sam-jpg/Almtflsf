@@ -4168,6 +4168,64 @@ export const onRequest = async (context) => {
     }
   }
 
+  // بوابة ولي الأمر: تتحقق إن رقم الطالب ورقم ولي الأمر مربوطين بنفس الصف — قراءة فقط، بدون أي كتابة
+  if (path === '/api/auth/parent-login' && request.method === 'POST') {
+    try {
+      if (!serverSupabase) {
+        return new Response(JSON.stringify({ success: false, verified: false, error: 'خدمة الحسابات غير مهيأة على الخادم.' }), { status: 503, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const body = await request.json().catch(() => ({}));
+      const parentDigits = String(body?.parentPhone || '').replace(/\D/g, '');
+      const studentDigits = String(body?.studentPhone || '').replace(/\D/g, '');
+      if (parentDigits.length < 9 || studentDigits.length < 9) {
+        return new Response(JSON.stringify({ success: false, verified: false, error: 'لازم تدخل رقم الطالب ورقم ولي الأمر (9 أرقام على الأقل لكل واحد).' }), { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const last9 = (v) => String(v || '').replace(/\D/g, '').slice(-9);
+      const parentTail = last9(parentDigits);
+      const studentTail = last9(studentDigits);
+      const { data: rows, error: rowsErr } = await serverSupabase
+        .from('platform_users')
+        .select('id, auth_uid, name, phone, role, status, school_year, profile_data');
+      if (rowsErr) throw rowsErr;
+      const matched = (rows || []).find((u) => {
+        const p = u.profile_data && typeof u.profile_data === 'object' ? u.profile_data : {};
+        const role = String(u.role || p.role || 'student').toLowerCase();
+        if (role !== 'student') return false;
+        if (last9(u.phone || p.phone) !== studentTail) return false;
+        return [p.parentPhone, p.fatherPhone, p.motherPhone].some((v) => last9(v) === parentTail);
+      });
+      if (!matched) {
+        return new Response(JSON.stringify({ success: false, verified: false, error: 'الرقمين مش مربوطين بنفس حساب الطالب. تأكد من رقم الطالب ورقم ولي الأمر المسجلين في الاستمارة.' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      }
+      const prof = matched.profile_data && typeof matched.profile_data === 'object' ? matched.profile_data : {};
+      const student = {
+        id: matched.id,
+        name: matched.name || prof.name || '',
+        phone: matched.phone || prof.phone || '',
+        schoolYear: matched.school_year || prof.schoolYear || '',
+        governorate: prof.governorate || '',
+        status: matched.status || prof.status || 'active',
+        enrolledCourseIds: Array.isArray(prof.enrolledCourseIds) ? prof.enrolledCourseIds : [],
+      };
+      const parentUser = {
+        id: `parent-${parentTail}`,
+        name: `ولي أمر الطالب (${student.name || 'طالب المتفلسفة'})`,
+        phone: parentDigits,
+        parentPhone: parentDigits,
+        role: 'parent',
+        status: 'active',
+        schoolYear: student.schoolYear,
+        guardianVerified: true,
+        linkedStudentId: student.id,
+        linkedStudents: [student],
+        registeredAt: new Date().toISOString().split('T')[0],
+      };
+      return new Response(JSON.stringify({ success: true, verified: true, user: parentUser, linkedStudents: [student] }), { status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, verified: false, error: err?.message || 'تعذر التحقق من بيانات ولي الأمر حالياً.' }), { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+  }
+
   // 5e. Authoritative Current User Profile Endpoint
   if (path === '/api/auth/me' && request.method === 'GET') {
     const auth = await verifyAuthUser(request, publicSupabase);
