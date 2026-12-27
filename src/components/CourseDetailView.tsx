@@ -55,7 +55,6 @@ import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, 
 import { ExamTakeView } from './ExamTakeView';
 const loadSecureVideoPlayer = () => import('./SecureVideoPlayer');
 const SecureVideoPlayer = lazy(() => loadSecureVideoPlayer().then((m) => ({ default: m.SecureVideoPlayer })));
-const CertificateModal = lazy(() => import('./CertificateModal').then((m) => ({ default: m.CertificateModal })));
 const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
@@ -692,7 +691,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const [selectedVideo, setSelectedVideo] = useState<LessonVideo | null>(null);
   const [previewPdf, setPreviewPdf] = useState<LessonPdf | null>(null);
   const [receiptImageUrl, setReceiptImageUrl] = useState<string>('');
-  const [showCertificateModal, setShowCertificateModal] = useState<boolean>(false);
 
   const handleReceiptImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -4190,20 +4188,6 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         </div>
       )}
 
-      {/* Printable PDF Certificate Modal */}
-      {showCertificateModal && (
-        <Suspense fallback={null}>
-          <CertificateModal
-            isOpen={showCertificateModal}
-            onClose={() => setShowCertificateModal(false)}
-            studentName={currentUser?.name || 'طالب متفوق'}
-            studentGrade={currentUser?.grade || course.schoolYear}
-            courseTitle={course.title}
-            scorePercentage={Math.max(courseOverallProgress, 95)}
-            instructorName={course.instructor || 'أ/ سوزان كريم فهمي'}
-          />
-        </Suspense>
-      )}
     </div>
   );
 };

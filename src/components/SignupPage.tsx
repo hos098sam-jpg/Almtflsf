@@ -80,7 +80,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
   const handleNextStep1 = () => {
     setError(null);
     if (nameParts.length < 4) {
-      setError('يرجى إدخال الاسم الرباعي بالكامل لضمان توثيق الحساب والشهادات.');
+      setError('يرجى إدخال الاسم الرباعي بالكامل لضمان توثيق الحساب.');
       return;
     }
     const cleanPhone = phone.replace(/\D/g, '');

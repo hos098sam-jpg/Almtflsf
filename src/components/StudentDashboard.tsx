@@ -1,7 +1,6 @@
 import React, { useState, useMemo, lazy, Suspense } from 'react';
 import {
   GraduationCap,
-  Award,
   BookOpen,
   CheckCircle2,
   TrendingUp,
@@ -12,7 +11,6 @@ import {
   BarChart3,
   Calendar,
   ArrowRight,
-  Printer,
   Trophy,
   Target,
   Percent,
@@ -42,8 +40,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onNavigate,
   onRequireAuth,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams' | 'certificates'>('overview');
-  const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<Course | null>(null);
+  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'exams'>('overview');
 
   // Student Enrolled Courses
   const enrolledCourseIds = currentUser.enrolledCourseIds || [];
@@ -93,35 +90,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       const percentage = Math.min(100, Math.round((completedItems / totalItems) * 100));
       const isEnrolled = enrolledCourseIds.includes(course.id) || course.price === 0;
-      const isEligibleForCert = percentage >= 60 || (exams.length > 0 && exams.some((e) => examResults[e.id]?.passed));
 
       return {
         course,
         percentage,
         isEnrolled,
-        isEligibleForCert,
         totalLessons: lessons.length,
         totalExams: exams.length,
       };
     });
   }, [courses, completedVideosMap, examResults, enrolledCourseIds]);
 
-  // Courses eligible for certificates
-  const certifiedCourses = useMemo(() => {
-    return coursesProgress.filter((cp) => cp.isEligibleForCert).map((cp) => cp.course);
-  }, [coursesProgress]);
-
   // Student Full Display Name
   const studentDisplayName =
     (currentUser.name && currentUser.name !== 'مستخدم منصة المتفلسفة ' ? currentUser.name : '') ||
     `${currentUser.firstName || ''} ${currentUser.secondName || ''} ${currentUser.thirdName || ''} ${currentUser.lastName || ''}`.trim() ||
     'طالب المنصة المتميز';
-
-  const handlePrintCertificate = () => {
-    if (typeof window !== 'undefined') {
-      window.print();
-    }
-  };
 
   return (
     <div className="space-y-8 animate-fadeIn pb-20">
@@ -145,7 +129,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </h1>
 
             <p className="text-[#FFFFFF] text-xs sm:text-sm leading-relaxed">
-              هذه لوحة تحكمك التعليمية الشاملة: تابع تقدمك في المناهج، اختبر مهاراتك في الامتحانات الإلكترونية التتابعية، واحصل على شهادات التفوق والتميز فور اجتياز الاختبارات.
+              هذه لوحة تحكمك التعليمية الشاملة: تابع تقدمك في المناهج واختبر مهاراتك في الامتحانات الإلكترونية التتابعية.
             </p>
           </div>
 
@@ -156,14 +140,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             >
               <BookOpen className="w-4 h-4" />
               <span>تصفح الكورسات والمناهج</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('certificates')}
-              className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs sm:text-sm border border-white/20 transition-all cursor-pointer flex items-center gap-2"
-            >
-              <Award className="w-4 h-4 text-amber-300" />
-              <span>شهاداتي المكتسبة ({certifiedCourses.length})</span>
             </button>
           </div>
         </div>
@@ -211,16 +187,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Certificates Earned */}
+        {/* Card 4: Completed Videos */}
         <div className="p-5 sm:p-6 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-2">
           <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-            <Award className="w-5 h-5" />
+            <Play className="w-5 h-5" />
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white font-mono">
-              {certifiedCourses.length}
+              {completedLessonsCount}
             </div>
-            <div className="text-xs text-slate-500 font-bold mt-0.5">شهادات تفوق وإتمام</div>
+            <div className="text-xs text-slate-500 font-bold mt-0.5">دروس وفيديوهات مكتملة</div>
           </div>
         </div>
       </div>
@@ -231,7 +207,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           { id: 'overview', label: '📊 ملخص الأداء والرسوم البيانية' },
           { id: 'courses', label: `📚 كورساتي (${courses.length})` },
           { id: 'exams', label: `📝 نتائج الامتحانات (${examResultsList.length})` },
-          { id: 'certificates', label: `🏆 الشهادات والتكريم (${certifiedCourses.length})` },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -391,7 +366,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="space-y-0.5">
                 <h4 className="font-black text-base sm:text-lg">جاهز للمحاضرة أو الاختبار القادم؟</h4>
                 <p className="text-xs text-white/90">
-                  استكمل دراستك الآن واجتز الامتحانات لفتح الدروس المقفلة وحصد شهادات التفوق الرسمية.
+                  استكمل دراستك الآن واجتز الامتحانات لفتح الدروس المقفلة والتقدم في المنهج.
                 </p>
               </div>
             </div>
@@ -507,154 +482,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         </div>
       )}
 
-      {/* TAB 4: CERTIFICATES & HONORS */}
-      {activeTab === 'certificates' && (
-        <div className="space-y-6 animate-fadeIn">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                شهادات التفوق والإتمام الأكاديمي 🏆
-              </h3>
-              <p className="text-xs text-slate-500">
-                تمنح هذه الشهادات الرسمية للطالب فور اجتياز امتحانات الكورس بنسبة 60% فأكثر.
-              </p>
-            </div>
-          </div>
-
-          {certifiedCourses.length === 0 ? (
-            <div className="p-10 rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-3">
-              <Award className="w-12 h-12 text-amber-300 mx-auto" />
-              <h4 className="text-base font-black text-slate-800 dark:text-slate-200">
-                لا توجد شهادات مكتسبة بعد
-              </h4>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                اجتز امتحانات أي كورس بنجاح للحصول فوراً على شهادة التفوق المعتمدة باسمك وبياناتك الرسمية.
-              </p>
-              <button
-                onClick={() => onNavigate('courses')}
-                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-bold text-xs hover:bg-[#B5121B] cursor-pointer"
-              >
-                الدخول للكورسات والامتحانات الآن
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {certifiedCourses.map((course) => (
-                <div
-                  key={course.id}
-                  className="p-6 rounded-[28px] bg-gradient-to-br from-amber-500/10 via-[#151515]/10 to-slate-900 border border-amber-300/40 dark:border-amber-500/30 shadow-md space-y-4 relative overflow-hidden"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Award className="w-6 h-6 text-amber-500" />
-                      <span className="text-xs font-black text-amber-700 dark:text-amber-400">
-                        شهادة إتمام وتفوق رسمية
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono text-slate-400">معتمدة رقمياً</span>
-                  </div>
-
-                  <div>
-                    <h4 className="font-black text-base text-slate-900 dark:text-white">
-                      {course.title}
-                    </h4>
-                    <p className="text-xs text-slate-500 mt-1">
-                      مُنحت للطالب: <strong className="text-slate-800 dark:text-slate-200">{studentDisplayName}</strong>
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <button
-                      onClick={() => setSelectedCertificateCourse(course)}
-                      className="flex-1 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      <Award className="w-3.5 h-3.5" />
-                      <span>عرض الشهادة كاملة</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Certificate Modal View & Print Preview */}
-          {selectedCertificateCourse && (
-            <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-              <div className="bg-white text-slate-950 rounded-[32px] max-w-3xl w-full p-8 sm:p-12 shadow-2xl relative border-4 border-amber-400 print:border-none print:m-0 print:p-6 print:shadow-none">
-                {/* Close Button */}
-                <button
-                  onClick={() => setSelectedCertificateCourse(null)}
-                  className="absolute top-4 left-4 p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer print:hidden"
-                >
-                  ✕
-                </button>
-
-                {/* Certificate Printable Canvas */}
-                <div className="text-center space-y-6 py-4">
-                  <div className="flex items-center justify-center gap-2 text-amber-500">
-                    <Award className="w-12 h-12" />
-                  </div>
-
-                  <div className="space-y-1">
-                    <h2 className="text-xs uppercase tracking-widest font-black text-slate-400">
-                      جمهورية مصر العربية • منصة المتفلسفة  التعليمية
-                    </h2>
-                    <h1 className="text-2xl sm:text-3xl font-black text-[#151515]">
-                      شهادة تفوق وإتمام دورة تعليمية
-                    </h1>
-                  </div>
-
-                  <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-                    تشهد إدارة منصة المتفلسفة  التعليمية بأن الطالب/ـة:
-                  </p>
-
-                  <div className="py-2 border-b-2 border-[#E31B23]/20 max-w-md mx-auto">
-                    <span className="text-xl sm:text-2xl font-black text-[#151515]">
-                      {studentDisplayName}
-                    </span>
-                  </div>
-
-                  <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                    قد اجتاز بنجاح وتفوق امتحانات المحاضرات والتطبيقات التفاعلية المخصصة لكورس:
-                  </p>
-
-                  <div className="p-3 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/20 max-w-md mx-auto font-black text-[#151515] dark:text-[#FFFFFF] text-base">
-                    {selectedCertificateCourse.title}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-6 border-t border-slate-100 max-w-lg mx-auto text-xs text-slate-500 font-bold">
-                    <div className="text-right">
-                      <div>المرحلة: {selectedCertificateCourse.schoolYear}</div>
-                      <div>التاريخ: {new Date().toLocaleDateString('ar-EG')}</div>
-                    </div>
-                    <div className="text-left">
-                      <div className="font-black text-slate-900">المشرف العام وإدارة المنصة</div>
-                      <div className="text-emerald-600">اعتماد رقمي رسمي ✅</div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Actions */}
-                <div className="mt-8 flex items-center justify-center gap-3 print:hidden">
-                  <button
-                    onClick={handlePrintCertificate}
-                    className="px-6 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs flex items-center gap-2 cursor-pointer shadow-md"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>طباعة / حفظ كملف PDF</span>
-                  </button>
-                  <button
-                    onClick={() => setSelectedCertificateCourse(null)}
-                    className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
-                  >
-                    إغلاق
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };
