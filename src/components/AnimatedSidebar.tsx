@@ -84,9 +84,14 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.email === 'hos098sam@gmail.com' || currentUser?.email === 'ho1029ssam@gmail.com';
   const isTeacher = currentUser?.role === 'teacher' || currentUser?.email?.toLowerCase() === 'almtflsft@gmail.com';
+  const isParent = currentUser?.role === 'parent';
   const isStudent = currentUser?.role === 'student';
 
-  const items: Array<{ id: string; label: string; icon: React.ReactNode; isSubAdmin?: boolean; adminTab?: string }> = [
+  const items: Array<{ id: string; label: string; icon: React.ReactNode; isSubAdmin?: boolean; adminTab?: string }> = isParent
+    ? [
+        { id: 'parent_portal', label: 'تقدم وإحصائيات الطالب', icon: <BarChart3 className="h-5 w-5 shrink-0" /> },
+      ]
+    : [
     { id: 'home', label: 'الرئيسية', icon: <LayoutGrid className="h-5 w-5 shrink-0" /> },
     { id: 'courses', label: 'الكورسات', icon: <BookOpen className="h-5 w-5 shrink-0" /> },
     ...(isStudent ? [{ id: 'my_courses', label: 'كورساتي الحالية', icon: <GraduationCap className="h-5 w-5 shrink-0" /> }] : []),
@@ -122,7 +127,7 @@ export const AnimatedSidebar: React.FC<AnimatedSidebarProps> = ({
         <div className="flex flex-1 flex-col gap-5">
           <div className={`flex items-center ${compact ? 'justify-center' : 'justify-center px-1'}`}>
             {!compact ? (
-              <button type="button" onClick={() => navigate('home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
+              <button type="button" onClick={() => navigate(isParent ? 'parent_portal' : 'home')} className="flex w-full items-center justify-center text-white transition-opacity hover:opacity-90 dark:text-[#151515]">
                 <img src="/logo.png" alt="شعار منصة المتفلسفة" className="h-16 w-auto max-w-full rounded-xl object-contain shadow-md" />
               </button>
             ) : (

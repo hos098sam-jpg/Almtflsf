@@ -88,7 +88,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     : isTeacher
     ? { view: 'teacher_dashboard', label: 'لوحة المعلمة' }
     : isParent
-    ? { view: 'parent_portal', label: 'بوابة ولي الأمر' }
+    ? { view: 'parent_portal', label: 'تقدم وإحصائيات الطالب' }
     : isStudent
     ? { view: 'student_dashboard', label: 'لوحة تحكمي' }
     : null;
@@ -116,12 +116,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             {mobileOpen && !currentUser ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
           <a
-            href="/"
+            href={isParent ? '/parent-portal' : '/'}
             onClick={(e) => {
               e.preventDefault();
-              navigateAndClose('home');
+              navigateAndClose(isParent ? 'parent_portal' : 'home');
             }}
-            aria-label="العودة إلى الصفحة الرئيسية - منصة المتفلسفة"
+            aria-label={isParent ? 'تقدم وإحصائيات الطالب - منصة المتفلسفة' : 'العودة إلى الصفحة الرئيسية - منصة المتفلسفة'}
             className="flex shrink-0 cursor-pointer items-center rounded-lg transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E31B23]"
           >
             <img
@@ -138,31 +138,33 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Compact Search Bar */}
-        <div className="hidden md:flex items-center">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const input = (e.currentTarget.elements.namedItem('nav_search') as HTMLInputElement)?.value?.trim();
-              if (input) {
-                onNavigate('courses');
-                window.dispatchEvent(new CustomEvent('filter-courses', { detail: input }));
-              } else {
-                onNavigate('courses');
-              }
-            }}
-            className="relative flex items-center"
-          >
-            <input
-              type="text"
-              name="nav_search"
-              placeholder="ابحث عن كورس..."
-              className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-300 bg-white px-3 pr-8 text-xs text-neutral-900 placeholder-neutral-500 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-white dark:text-[#151515] dark:placeholder-neutral-500"
-            />
-            <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-[#E31B23] dark:text-neutral-500 dark:hover:text-[#151515] transition-colors cursor-pointer">
-              <Search className="h-3.5 w-3.5" />
-            </button>
-          </form>
-        </div>
+        {!isParent && (
+          <div className="hidden md:flex items-center">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const input = (e.currentTarget.elements.namedItem('nav_search') as HTMLInputElement)?.value?.trim();
+                if (input) {
+                  onNavigate('courses');
+                  window.dispatchEvent(new CustomEvent('filter-courses', { detail: input }));
+                } else {
+                  onNavigate('courses');
+                }
+              }}
+              className="relative flex items-center"
+            >
+              <input
+                type="text"
+                name="nav_search"
+                placeholder="ابحث عن كورس..."
+                className="h-9 w-36 lg:w-48 rounded-lg border border-neutral-300 bg-white px-3 pr-8 text-xs text-neutral-900 placeholder-neutral-500 outline-none transition-all focus:w-56 focus:border-[#E31B23] dark:border-neutral-300 dark:bg-white dark:text-[#151515] dark:placeholder-neutral-500"
+              />
+              <button type="submit" aria-label="بحث" className="absolute right-2.5 flex items-center justify-center text-neutral-400 hover:text-[#E31B23] dark:text-neutral-500 dark:hover:text-[#151515] transition-colors cursor-pointer">
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            </form>
+          </div>
+        )}
 
         {/* Utility & Auth Actions */}
         <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
@@ -171,6 +173,26 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
 
           {currentUser ? (
+            isParent ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigateAndClose('parent_portal')}
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#E31B23] px-4 text-sm font-bold text-white transition-colors hover:bg-[#B5121B]"
+                >
+                  <GraduationCap className="h-4 w-4" />
+                  <span>تقدم وإحصائيات الطالب</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-600 px-3.5 text-sm font-bold text-neutral-200 transition-colors hover:border-[#E31B23] hover:text-[#E31B23] dark:border-neutral-300 dark:text-[#151515]"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              </>
+            ) : (
             <>
               <NotificationBell
                 currentUser={currentUser}
@@ -291,6 +313,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 )}
               </div>
             </>
+            )
           ) : (
             <>
               <button
@@ -320,7 +343,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Mobile Controls */}
         <div className="flex items-center gap-2 lg:hidden">
-          {currentUser && (
+          {currentUser && !isParent && (
             <NotificationBell
               currentUser={currentUser}
               onNavigateToForum={() => navigateAndClose('forum')}
@@ -351,14 +374,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span>{primaryRoleTarget.label}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose('notifications')}
-                  className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#E31B23] px-4 text-sm font-bold text-white"
-                >
-                  <Bell className="h-4 w-4" />
-                  <span>الإشعارات والتنبيهات</span>
-                </button>
+                {!isParent && (
+                  <button
+                    type="button"
+                    onClick={() => navigateAndClose('notifications')}
+                    className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#E31B23] px-4 text-sm font-bold text-white"
+                  >
+                    <Bell className="h-4 w-4" />
+                    <span>الإشعارات والتنبيهات</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

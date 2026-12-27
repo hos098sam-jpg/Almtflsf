@@ -551,6 +551,16 @@ export default function App() {
 
   useEffect(() => {
     const handlePopState = () => {
+      if (currentUserRef.current?.role === 'parent') {
+        isPopStateNavRef.current = true;
+        setSelectedCourse(null);
+        setPendingCourseId(null);
+        setActiveCourseMedia(null);
+        setActiveExamRoute(null);
+        setCurrentView('parent_portal');
+        window.history.replaceState({}, '', '/parent-portal');
+        return;
+      }
       const parsed = parsePathnameToRoute(`${window.location.pathname}${window.location.search || ''}`);
       isPopStateNavRef.current = true;
 
@@ -1740,15 +1750,31 @@ export default function App() {
   const isTeacherUser =
     !isAdminUser &&
     (currentUser?.role === 'teacher' || lowerCurrentEmail === 'almtflsft@gmail.com');
+  const isParentUser = currentUser?.role === 'parent';
 
   useEffect(() => {
+    if (isParentUser && currentView !== 'parent_portal') {
+      setSelectedCourse(null);
+      setPendingCourseId(null);
+      setActiveCourseMedia(null);
+      setSelectedTeacherForView(null);
+      setPendingTeacherId(null);
+      setActiveExamRoute(null);
+      setActiveReviewSubmissionId(null);
+      setIsHomeVisualEditorOpen(false);
+      setCurrentView('parent_portal');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/parent-portal');
+      }
+      return;
+    }
     if (isAdminUser && currentView === 'my_courses') {
       setIsHomeVisualEditorOpen(false);
       setCurrentView('admin');
     } else if (isTeacherUser && currentView === 'my_courses') {
       setCurrentView('teacher_dashboard');
     }
-  }, [isAdminUser, isTeacherUser, currentView]);
+  }, [isParentUser, isAdminUser, isTeacherUser, currentView]);
 
   useEffect(() => {
     const cloudCustom = platformSettings?.customTheme;
@@ -2473,6 +2499,26 @@ export default function App() {
       } catch {}
     })();
 
+    // Parent accounts are strictly locked to the read-only student progress portal
+    if (privileged.role === 'parent') {
+      try {
+        sessionStorage.removeItem('pending_enroll_course_id');
+        sessionStorage.removeItem('post_auth_redirect_path');
+      } catch {}
+      setSelectedCourse(null);
+      setPendingCourseId(null);
+      setActiveCourseMedia(null);
+      setSelectedTeacherForView(null);
+      setPendingTeacherId(null);
+      setActiveExamRoute(null);
+      setCurrentView('parent_portal');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/parent-portal');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+
     // Check if user clicked "اشتراك في الكورس" and needs immediate checkout redirect!
     const pendingCourseIdEnroll = sessionStorage.getItem('pending_enroll_course_id');
     if (pendingCourseIdEnroll) {
@@ -2509,6 +2555,7 @@ export default function App() {
 
     const isRouteAllowedForUser = (parsed: ReturnType<typeof parsePathnameToRoute>): boolean => {
       const v = parsed.view;
+      if (privileged.role === 'parent') return v === 'parent_portal';
       if (!v || v === 'login' || v === 'signup' || v === 'privacy' || v === 'terms') return false;
       if (
         v === 'admin' ||
@@ -3628,6 +3675,8 @@ export default function App() {
     ? 'admin'
     : isTeacherUser
     ? 'teacher_dashboard'
+    : isParentUser
+    ? 'parent_portal'
     : 'home';
 
   return (
@@ -3635,11 +3684,15 @@ export default function App() {
       <AnimatedSidebar
         currentView={currentView}
         currentUser={currentUser}
-        onNavigate={(view) => { setCurrentView(view); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onNavigate={(view) => {
+          setCurrentView(isParentUser ? 'parent_portal' : view);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onLogout={handleLogout}
         onOpenAuth={handleOpenAuth}
         activeAdminTab={adminRequestedTab || 'students'}
         onOpenAdminTab={(tab) => {
+          if (isParentUser) return;
           setAdminRequestedTab(tab);
           setAdminTabNonce((n) => n + 1);
           setCurrentView('admin');
@@ -3667,7 +3720,10 @@ export default function App() {
 
         <Navbar
           currentView={currentView}
-          onNavigate={(view) => { setCurrentView(view); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+          onNavigate={(view) => {
+            setCurrentView(isParentUser ? 'parent_portal' : view);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           currentUser={currentUser}
           onLogout={handleLogout}
           onOpenAuth={handleOpenAuth}
@@ -4262,7 +4318,7 @@ export default function App() {
                 </div>
               )
             )}
-            {currentView === 'parent_portal' && <ParentPortalView parentPhone={currentUser?.phone || ''} linkedStudents={currentUser?.linkedStudents && currentUser.linkedStudents.length > 0 ? currentUser.linkedStudents : students.filter((s) => (s.parentPhone && currentUser?.phone && s.parentPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.fatherPhone && currentUser?.phone && s.fatherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.motherPhone && currentUser?.phone && s.motherPhone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')) || (s.phone && currentUser?.phone && s.phone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, '')))} allCourses={courses} platformSettings={platformSettings} onLogout={handleLogout} onBackToHome={() => setCurrentView(defaultFallbackView)} />}
+            {currentView === 'parent_portal' && <ParentPortalView parentPhone={currentUser?.phone || ''} linkedStudents={currentUser?.linkedStudents || []} allCourses={courses} platformSettings={platformSettings} onLogout={handleLogout} onBackToHome={() => setCurrentView('parent_portal')} />}
             {(currentView === 'privacy' || currentView === 'terms') && (
               <PrivacyTermsModal
                 isOpen={true}
@@ -4282,6 +4338,13 @@ export default function App() {
         )}
         </Suspense>
       </main>
+      {isParentUser ? (
+        <footer className="mt-auto border-t border-[#E4E4E7] bg-[#F3F4F6] text-[#151515] transition-colors duration-200 dark:border-[#27272A] dark:bg-[#0D0D0F] dark:text-[#FFFFFF] theme-surface">
+          <div className="mx-auto w-full max-w-7xl px-5 py-6 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            © {new Date().getFullYear()} {platformSettings.platformName || 'منصة المتفلسفة التعليمية'}. بوابة متابعة ولي الأمر (للقراءة فقط).
+          </div>
+        </footer>
+      ) : (
       <footer className="mt-auto border-t border-[#E4E4E7] bg-[#F3F4F6] text-[#151515] transition-colors duration-200 dark:border-[#27272A] dark:bg-[#0D0D0F] dark:text-[#FFFFFF] theme-surface">
         <div className="mx-auto w-full max-w-7xl px-5 pt-12 pb-8 sm:px-8 lg:px-10">
           {/* Brand Header */}
@@ -4532,6 +4595,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      )}
       </div>
       {isAuthModalOpen && (
         <Suspense fallback={null}>
@@ -4543,18 +4607,20 @@ export default function App() {
           <PrivacyTermsModal isOpen={isPrivacyTermsModalOpen} initialTab={privacyTermsInitialTab} onClose={() => setIsPrivacyTermsModalOpen(false)} />
         </Suspense>
       )}
-      <Suspense fallback={null}>
-        <FloatingSupportChat
-          currentUser={currentUser}
-          platformName={platformSettings.platformName}
-          onOpenAdminSupport={() => {
-            setAdminRequestedTab('support_chat');
-            setAdminTabNonce((n) => n + 1);
-            setCurrentView('admin');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
-      </Suspense>
+      {!isParentUser && (
+        <Suspense fallback={null}>
+          <FloatingSupportChat
+            currentUser={currentUser}
+            platformName={platformSettings.platformName}
+            onOpenAdminSupport={() => {
+              setAdminRequestedTab('support_chat');
+              setAdminTabNonce((n) => n + 1);
+              setCurrentView('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Concurrent Device / Session Conflict Notification Modal */}
       {sessionConflictNotice && (
