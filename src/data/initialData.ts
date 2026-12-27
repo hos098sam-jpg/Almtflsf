@@ -1626,15 +1626,55 @@ export function saveAccessCodes(codes: CourseAccessCode[]) {
   })();
 }
 
+let lastAccessCodesFetchError: string | null = null;
+
+export function getLastAccessCodesFetchError(): string | null {
+  return lastAccessCodesFetchError;
+}
+
+/**
+ * قراءة أكواد الاشتراك من السيرفر مع إعادة محاولة:
+ * أول طلب بعد الدخول ساعات بيخرج من غير توكن (لسه Supabase ما اتهيأش) ويرجع 401،
+ * وكان الفشل بيتبلع في صمت فالصفحة بتفضل فاضية. هنا بنعيد المحاولة ونسجّل سبب الفشل.
+ */
 export async function fetchAccessCodesFromServer(): Promise<CourseAccessCode[]> {
+  lastAccessCodesFetchError = null;
   try {
     const activeUser = getCurrentUser();
     const isPriv = activeUser?.role === 'admin' || activeUser?.role === 'teacher';
-    const headers = await getClientAuthHeaders();
-    const [serverRes, cloudData] = await Promise.all([
-      isPriv ? fetch('/api/access-codes', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
-      isPriv ? loadFromCloud('accessCodes', false).catch(() => null) : Promise.resolve(null),
-    ]);
+    if (!isPriv) return getSavedAccessCodes();
+
+    let serverRes: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const headers = await getClientAuthHeaders();
+      if (!headers.Authorization) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        continue;
+      }
+      const res = await fetch('/api/access-codes', { headers }).catch(() => null);
+      if (res && res.ok) {
+        serverRes = await res.json().catch(() => null);
+        break;
+      }
+      if (res && res.status === 403) {
+        lastAccessCodesFetchError = 'الحساب مش متسجل كمعلمة/إدارة على السيرفر، فمش قادر يقرأ الأكواد.';
+        break;
+      }
+      if (res && res.status === 401) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        continue;
+      }
+      if (res) {
+        lastAccessCodesFetchError = `تعذر تحميل الأكواد من السيرفر (كود ${res.status}).`;
+        break;
+      }
+    }
+
+    if (!serverRes && !lastAccessCodesFetchError) {
+      lastAccessCodesFetchError = 'تعذر تحميل الأكواد من السيرفر — جرّب إعادة تحميل الصفحة.';
+    }
+
+    const cloudData = await loadFromCloud('accessCodes', false).catch(() => null);
     const map = new Map<string, CourseAccessCode>();
     const local = getSavedAccessCodes();
     local.forEach((c) => {
@@ -1659,9 +1699,11 @@ export async function fetchAccessCodesFromServer(): Promise<CourseAccessCode[]> 
     const merged = Array.from(map.values());
     if (merged.length > 0) {
       setSecureCache(STORAGE_KEYS.ACCESS_CODES, merged);
+      if (lastAccessCodesFetchError) lastAccessCodesFetchError = null;
     }
     return merged;
   } catch {
+    lastAccessCodesFetchError = 'تعذر تحميل الأكواد من السيرفر.';
     return getSavedAccessCodes();
   }
 }
@@ -2344,7 +2386,7 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
     const fbAllPromise = withTimeout(
       Promise.all([
         loadFromCloud("courses", true, { knownHasToken, summaryOnly }),
-        isPrivilegedEarly ? Promise.resolve(null) : loadFromCloud("users", true, { knownHasToken }),
+        loadFromCloud("users", true, { knownHasToken }),
         includeHeavy ? loadFromCloud("competitions", true, { knownHasToken }) : Promise.resolve(null),
         loadFromCloud("settings", true, { knownHasToken }),
         includeHeavy ? loadFromCloud("accessCodes", true, { knownHasToken }) : Promise.resolve(null),
@@ -2484,7 +2526,7 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
   let finalUsers: User[] = [];
   try {
     const currentDeletedUserIds = getDeletedUserIds();
-    if (isPrivileged && sData && Array.isArray(sData.users)) {
+    if (isPrivileged && sData && Array.isArray(sData.users) && sData.users.length > 0) {
       finalUsers = serverUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));
     } else if (supabaseActive && Array.isArray(fbUsers)) {
       finalUsers = fbUsers.filter((u: any) => u && u.id && !isDemoOrDeletedUser(u) && !currentDeletedUserIds.includes(u.id));

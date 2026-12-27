@@ -3062,6 +3062,63 @@ export const onRequest = async (context) => {
     }
   }
 
+  // قائمة المستخدمين للمعلمين والإدارة (نسخة خفيفة من /api/platform-data بدون كورسات وامتحانات)
+  if (path === '/api/users' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher', 'assistant'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ success: false, error: 'غير مصرح.' }), { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+    }
+    try {
+      const [usersRes, subsRes] = await Promise.all([
+        serverSupabase.from('platform_users').select('*'),
+        serverSupabase.from('course_subscriptions').select('student_id, auth_uid, course_id, status').order('updated_at', { ascending: true }),
+      ]);
+      const deletedDoc = await readPlatformStoreDoc(serverSupabase, 'deleted_ids', {});
+      const deletedUserSet = new Set(
+        (Array.isArray(deletedDoc?.users) ? deletedDoc.users : [])
+          .map((v) => String(v || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const subsByKey = new Map();
+      if (!subsRes.error && Array.isArray(subsRes.data)) {
+        for (const s of subsRes.data) {
+          for (const k of [s.student_id, s.auth_uid].filter(Boolean).map(String)) {
+            if (!subsByKey.has(k)) subsByKey.set(k, []);
+            subsByKey.get(k).push(s);
+          }
+        }
+      }
+      const users = (Array.isArray(usersRes.data) ? usersRes.data : [])
+        .map(normalizePlatformUserRow)
+        .filter((u) => {
+          if (!u) return false;
+          const keys = [u.id, u.auth_uid, u.uid, u.email, normalizePhoneDigits(u.phone)]
+            .filter(Boolean)
+            .map((x) => String(x).toLowerCase());
+          return !keys.some((k) => deletedUserSet.has(k));
+        })
+        .map((u) => {
+          const set = new Set(Array.isArray(u.enrolledCourseIds) ? u.enrolledCourseIds.filter(Boolean) : []);
+          for (const k of [u.id, u.auth_uid, u.uid].filter(Boolean).map(String)) {
+            for (const s of (subsByKey.get(k) || [])) {
+              if (s.status === 'active') set.add(String(s.course_id));
+              else if (s.status === 'revoked') set.delete(String(s.course_id));
+            }
+          }
+          return { ...u, enrolledCourseIds: Array.from(set) };
+        });
+      return new Response(JSON.stringify({ success: true, count: users.length, users }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'تعذر تحميل قائمة المستخدمين.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
   // 3. Platform Data (Enforces RLS & Role Separation + Single-Device Session + Strips Exam Answer Keys for Students)
   if (path.includes('/api/platform-data') || path === '/api/platform-data') {
     try {

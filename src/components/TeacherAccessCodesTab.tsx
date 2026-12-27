@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   Copy,
@@ -19,6 +20,7 @@ import {
 import type { Course, CourseAccessCode } from '../types';
 import {
   fetchAccessCodesFromServer,
+  getLastAccessCodesFetchError,
   getSavedAccessCodes,
   saveAccessCodes,
 } from '../data/initialData';
@@ -36,6 +38,7 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
   onNotify,
 }) => {
   const [accessCodes, setAccessCodes] = useState<CourseAccessCode[]>(() => getSavedAccessCodes());
+  const [codesLoadError, setCodesLoadError] = useState<string | null>(null);
 
   const [codeSelectedCourse, setCodeSelectedCourse] = useState<string>(courses[0]?.id || 'general');
   const [codeCustomCourseTitle, setCodeCustomCourseTitle] = useState<string>('');
@@ -48,9 +51,15 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
   const [codeFilterStatus, setCodeFilterStatus] = useState<'all' | 'available' | 'used'>('all');
 
   useEffect(() => {
+    let alive = true;
     fetchAccessCodesFromServer().then((codes) => {
-      if (Array.isArray(codes) && codes.length > 0) setAccessCodes(codes);
+      if (!alive) return;
+      if (Array.isArray(codes)) setAccessCodes(codes);
+      setCodesLoadError(getLastAccessCodesFetchError());
     });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const notify = (text: string, type: 'success' | 'error' = 'success') => {
@@ -325,6 +334,13 @@ export const TeacherAccessCodesTab: React.FC<TeacherAccessCodesTabProps> = ({
           )}
         </div>
       </div>
+
+      {codesLoadError && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{codesLoadError}</span>
+        </div>
+      )}
 
       {filteredCodes.length === 0 ? (
         <div className="bg-white border border-dashed border-slate-300 rounded-[32px] p-12 text-center space-y-4">

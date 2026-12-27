@@ -55,6 +55,7 @@ import {
   getLastServerCoursesSyncError,
   deleteCourseFromServer,
   addDeletedCourseId,
+  mergeUsers,
 } from '../data/initialData';
 import { formatStudentDisplayName } from '../utils/nameUtils';
 import { getClientAuthHeaders } from '../utils/authToken';
@@ -73,7 +74,7 @@ interface Props {
   allCourses: Course[];
   allStudents: User[];
   onUpdateCourses?: (courses: Course[], skipPersist?: boolean) => void;
-  onUpdateStudents?: (students: User[]) => void;
+  onUpdateStudents?: (students: User[], skipPersist?: boolean) => void;
   onNavigate: (view: AppView) => void;
   onLogout: () => void;
   onRequireAuth?: () => void;
@@ -462,6 +463,30 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       ),
     [allStudents, currentTeacher]
   );
+
+  // تحميل احتياطي لبيانات الطلاب: لو القائمة وصلت فاضية (فشل تحميل صامت أو جلسة لسه بتتهيأ)
+  // بنجيبها من /api/users مرة واحدة ونمرّرها للتطبيق من غير ما نكتبها على السيرفر.
+  const studentsSelfHealRef = useRef(false);
+  useEffect(() => {
+    if (lockedAssistantMode || studentsSelfHealRef.current) return;
+    const hasAnyStudent = allStudents.some(
+      (u) => u.role !== 'teacher' && u.role !== 'admin' && u.role !== 'assistant' && !u.isAssistant
+    );
+    if (hasAnyStudent) return;
+    studentsSelfHealRef.current = true;
+    (async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        if (!headers.Authorization) return;
+        const res = await fetch('/api/users', { headers });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        const list = Array.isArray(data?.users) ? data.users : [];
+        if (list.length === 0) return;
+        onUpdateStudents?.(mergeUsers(allStudents, list), true);
+      } catch {}
+    })();
+  }, [allStudents, lockedAssistantMode, onUpdateStudents]);
 
   const loadLessonQA = async () => {
     setQaLoading(true);

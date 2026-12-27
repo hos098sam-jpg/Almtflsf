@@ -54,11 +54,12 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
   students,
   initialSubTab = 'orders',
 }) => {
-  // Navigation sub-tabs
-  const [activeSubTab, setActiveSubTab] = useState<'orders' | 'simulator' | 'config' | 'coupons' | 'logs'>(initialSubTab);
-
+  // Navigation sub-tabs — البوابة مبسطة: طلبات التحويل + أكواد الخصم بس
+  const [activeSubTab, setActiveSubTab] = useState<'orders' | 'simulator' | 'config' | 'coupons' | 'logs'>(
+    initialSubTab === 'coupons' ? 'coupons' : 'orders'
+  );
   useEffect(() => {
-    setActiveSubTab(initialSubTab);
+    setActiveSubTab(initialSubTab === 'coupons' ? 'coupons' : 'orders');
   }, [initialSubTab]);
 
   // Orders State
@@ -399,47 +400,34 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
         </div>
       )}
 
-      {/* Hero / Overview Header */}
-      <div className="rounded-[36px] bg-gradient-to-br from-slate-950 via-slate-900 to-[#151515] text-white p-6 sm:p-10 border border-slate-800 shadow-2xl space-y-6">
+      {/* رأس الصفحة — بنفس ستايل كروت المنصة */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="px-3.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-black border border-emerald-500/40 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>متصل ويعمل تلقائياً 24/7</span>
-              </span>
-              <span className="text-xs font-mono text-slate-400 bg-slate-800 px-3 py-1 rounded-full">
-                Custom Automated Wallet Gateway
-              </span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black">
-              بوابة الدفع المخصصة والرسائل (SMS Gateway)
+          <div className="space-y-1">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+              بوابة فودافون كاش
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              منظومة الاستقبال التلقائي الفوري لتحويلات فودافون كاش والمحافظ الإلكترونية عبر هاتف الأندرويد المخصص. يتم فك تشفير الرسائل ومطابقة أرقام العمليات وتفعيل الكورسات للطلاب في أقل من ثانية واحدة آلياً.
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">
+              طلبات تحويل الطلاب وأكواد الخصم — التحويلات بتتفعل بعد مراجعة رقم العملية.
             </p>
           </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              onClick={() => {
-                fetchGatewayData();
-                fetchCoupons();
-                setToast({ text: 'تم تحديث البيانات في الوقت الفعلي ✅', type: 'success' });
-              }}
-              className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-black transition-all flex items-center gap-2 cursor-pointer border border-slate-700 shadow-md"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingOrders ? 'animate-spin' : ''}`} />
-              <span>تحديث البيانات</span>
-            </button>
-          </div>
+          <button
+            onClick={() => {
+              fetchGatewayData();
+              fetchCoupons();
+              setToast({ text: 'تم تحديث البيانات في الوقت الفعلي ✅', type: 'success' });
+            }}
+            className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-colors flex items-center gap-2 cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`w-4 h-4 ${loadingOrders ? 'animate-spin' : ''}`} />
+            <span>تحديث البيانات</span>
+          </button>
         </div>
 
-        {/* Error Banner with Retry */}
         {loadError && (
-          <div className="p-3.5 rounded-2xl bg-[#E31B23]/20 border border-[#E31B23]/40 text-[#FFFFFF] flex items-center justify-between gap-3 text-xs font-bold">
+          <div className="p-3.5 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/30 text-[#B5121B] dark:text-white flex items-center justify-between gap-3 text-xs font-bold">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-[#E4E4E7]" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#E31B23]" />
               <span>{loadError}</span>
             </div>
             <button
@@ -455,59 +443,62 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
           </div>
         )}
 
-        {/* Quick Stats Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 pt-2">
-          <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-1.5">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-bold">إجمالي الطلبات</span>
-              <Users className="w-4 h-4 text-[#E31B23]" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+            <div className="w-12 h-12 rounded-xl bg-[#E31B23]/10 text-[#E31B23] flex items-center justify-center shrink-0">
+              <Users className="w-6 h-6" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-white">{totalOrdersCount}</div>
-            <span className="text-[10px] text-slate-500 font-bold block">طلب مسجل بالمنظومة</span>
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">إجمالي الطلبات</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white">{totalOrdersCount}</p>
+            </div>
           </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-amber-950/40 border border-amber-500/30 space-y-1.5">
-            <div className="flex items-center justify-between text-amber-300">
-              <span className="text-xs font-bold">قيد الانتظار</span>
-              <Clock className="w-4 h-4 text-amber-400" />
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+            <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Clock className="w-6 h-6" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-amber-400">{pendingOrdersCount}</div>
-            <span className="text-[10px] text-amber-300/70 font-bold block">في انتظار رسالة الـ SMS</span>
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">في الانتظار</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white">{pendingOrdersCount}</p>
+            </div>
           </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-emerald-950/40 border border-emerald-500/30 space-y-1.5">
-            <div className="flex items-center justify-between text-emerald-300">
-              <span className="text-xs font-bold">مكتمل ومفعل آلياً</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+            <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-6 h-6" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-emerald-400">{completedOrdersCount}</div>
-            <span className="text-[10px] text-emerald-300/70 font-bold block">تم التفعيل والتسليم الفوري</span>
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">مكتمل</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white">{completedOrdersCount}</p>
+            </div>
           </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#0D0D0F]/40 border border-[#E31B23]/30 space-y-1.5">
-            <div className="flex items-center justify-between text-[#E4E4E7]">
-              <span className="text-xs font-bold">إجمالي المتحصلات</span>
-              <DollarSign className="w-4 h-4 text-[#E31B23]" />
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex items-center gap-3 shadow-xs">
+            <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+              <DollarSign className="w-6 h-6" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-[#E4E4E7]">
-              {(Number(totalRevenue) || 0).toLocaleString()} <span className="text-sm font-bold">ج.م</span>
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">إجمالي المتحصلات</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white">
+                {(Number(totalRevenue) || 0).toLocaleString()} <span className="text-sm font-bold">ج.م</span>
+              </p>
             </div>
-            <span className="text-[10px] text-[#E4E4E7]/70 font-bold block">تحويلات فودافون كاش المعتمدة</span>
           </div>
         </div>
       </div>
 
       {/* Secondary Tabs Navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         <button
           onClick={() => setActiveSubTab('orders')}
           className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'orders'
-              ? 'bg-slate-900 text-white shadow-md'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              ? 'bg-[#E31B23] text-white shadow-md'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
           }`}
         >
-          <FileText className="w-4 h-4 text-[#E31B23]" />
+          <FileText className={`w-4 h-4 ${activeSubTab === 'orders' ? 'text-white' : 'text-[#E31B23]'}`} />
           <span>طلبات تحويل فودافون كاش ({orders.length})</span>
           {pendingOrdersCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
@@ -517,51 +508,15 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveSubTab('simulator')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
-            activeSubTab === 'simulator'
-              ? 'bg-amber-500 text-slate-950 shadow-md font-black'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Play className="w-4 h-4 text-amber-600" />
-          <span>محاكي رسائل SMS التجريبي 🧪</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSubTab('config')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
-            activeSubTab === 'config'
-              ? 'bg-slate-900 text-white shadow-md'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Smartphone className="w-4 h-4 text-emerald-500" />
-          <span>إعدادات الهاتف والـ Webhook ⚙️</span>
-        </button>
-
-        <button
           onClick={() => setActiveSubTab('coupons')}
           className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'coupons'
-              ? 'bg-slate-900 text-white shadow-md'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              ? 'bg-[#E31B23] text-white shadow-md'
+              : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
           }`}
         >
-          <Tag className="w-4 h-4 text-[#E31B23]" />
+          <Tag className={`w-4 h-4 ${activeSubTab === 'coupons' ? 'text-white' : 'text-[#E31B23]'}`} />
           <span>أكواد الخصم والكوبونات ({coupons.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveSubTab('logs')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
-            activeSubTab === 'logs'
-              ? 'bg-slate-900 text-white shadow-md'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Radio className="w-4 h-4 text-[#52525B]" />
-          <span>سجل الرسائل الواردة ({unmatchedCount})</span>
         </button>
       </div>
 
@@ -569,13 +524,13 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
       {/* 1. ORDERS MANAGEMENT TAB */}
       {/* ========================================================================= */}
       {activeSubTab === 'orders' && (
-        <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900">
+              <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
                 سجل طلبات تحويلات فودافون كاش اليدوية
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">
                 تتبع حالة عمليات تحويل الطلاب، مع إمكانية التحقق والتفعيل التلقائي أو اليدوي الفوري.
               </p>
             </div>
@@ -870,349 +825,16 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* 2. LIVE SMS SIMULATOR TAB */}
-      {/* ========================================================================= */}
-      {activeSubTab === 'simulator' && (
-        <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black bg-amber-100 text-amber-900 px-3 py-1 rounded-full border border-amber-200">
-                أداة اختبار وتطوير حية 🧪
-              </span>
-            </div>
-            <h3 className="text-xl font-black text-slate-900">
-              محاكي رسائل فودافون كاش (SMS Simulator)
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-3xl">
-              تتيح لك هذه الأداة محاكاة وصول رسالة SMS حقيقية من شركة فودافون إلى سيرفر المنصة مباشرة لاختبار مطابقة Regex واستخراج المبلغ ورقم العملية وتفعيل الكورس للطالب فوراً دون الحاجة لدفع أي رصيد حقيقي!
-            </p>
-          </div>
-
-          {/* Quick Preset Buttons */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-slate-600 block">نماذج رسائل جاهزة للتجربة السريعة:</span>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSimSender('VF-Cash');
-                  setSimMessage('تم استلام مبلغ 150.00 جنيها من رقم 01012345678 رقم العملية 987654321');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all text-right cursor-pointer"
-              >
-                نموذج فودافون كاش 1 (150 ج.م - رقم العملية 987654321)
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSimSender('Vodafone');
-                  setSimMessage('تم استقبال مبلغ 200 ج.م من رقم 01098765432 العملية: 11223344');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all text-right cursor-pointer"
-              >
-                نموذج فودافون كاش 2 (200 ج.م - العملية 11223344)
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSimSender('VF-Cash');
-                  setSimMessage('استقبلت مبلغ 300 جنيه من 01123456789 الرقم المرجعي للعملية: 55667788');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all text-right cursor-pointer"
-              >
-                نموذج 3 (أرقام عربية ومصطلحات مرجعية)
-              </button>
-            </div>
-          </div>
-
-          {/* Simulation Form */}
-          <div className="space-y-4 p-5 sm:p-6 rounded-2xl bg-slate-900 text-white border border-slate-800">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-300 block mb-1.5">اسم أو رقم الراسل (Sender):</label>
-                <input
-                  type="text"
-                  value={simSender}
-                  onChange={(e) => setSimSender(e.target.value)}
-                  placeholder="VF-Cash أو Vodafone"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-amber-400"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="text-xs font-bold text-slate-300 block mb-1.5">نص الرسالة الكامل (SMS Message Body):</label>
-                <input
-                  type="text"
-                  value={simMessage}
-                  onChange={(e) => setSimMessage(e.target.value)}
-                  placeholder="أدخل نص الرسالة النصية كما تصل على الهاتف بالضبط..."
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-amber-400"
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleRunSimulator}
-              disabled={simRunning || !simMessage.trim()}
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {simRunning ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>جاري إرسال الرسالة إلى الـ Webhook ومعالجتها...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4" />
-                  <span>محاكاة وصول الرسالة إلى الـ Webhook الآن 🚀</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Simulator Output Preview */}
-          {simResult && (
-            <div className="p-5 sm:p-6 rounded-2xl bg-slate-50 border-2 border-[#E31B23]/20 space-y-4 animate-fadeIn">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-[#151515] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>نتيجة التحليل والمعالجة بالسيرفر:</span>
-                </span>
-                <span className="font-mono text-[10px] text-slate-500">
-                  HTTP {simResult?.result?.status || 200}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 block">المبلغ المستخرج:</span>
-                  <span className="text-base font-black text-emerald-600 font-mono">
-                    {simResult?.result?.amount ? `${simResult.result.amount} ج.م` : 'تعذر الاستخراج'}
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 block">رقم فودافون كاش المحول منه:</span>
-                  <span className="text-base font-black text-slate-900 font-mono" dir="ltr">
-                    {simResult?.result?.senderPhone || 'غير متوفر'}
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 block">رقم العملية (Transaction ID):</span>
-                  <span className="text-base font-black text-[#E31B23] font-mono">
-                    {simResult?.result?.transactionId || 'غير متوفر'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1 text-xs">
-                <span className="font-bold text-slate-700 block">حالة التفعيل:</span>
-                <p className="text-slate-600 font-medium">
-                  {simResult?.result?.message || JSON.stringify(simResult?.result)}
-                </p>
-                {simResult?.result?.activated && (
-                  <div className="pt-2 text-emerald-700 font-bold flex items-center gap-1.5">
-                    <Check className="w-4 h-4" />
-                    <span>تم فتح وتفعيل الكورس للطالب بنجاح وتم تحديث قاعدة البيانات!</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 3. GATEWAY CONFIG & ANDROID WEBHOOK SETUP TAB */}
-      {/* ========================================================================= */}
-      {activeSubTab === 'config' && (
-        <div className="space-y-6">
-          {/* Settings Form */}
-          <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
-            <div>
-              <h3 className="text-xl font-black text-slate-900">
-                إعدادات البوابة وهاتف الاستقبال
-              </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                تعديل رقم فودافون كاش المعتمد للمنصة لاستلام التحويلات، ومفتاح الأمان السري الخاص بالـ Webhook.
-              </p>
-            </div>
-
-            <form onSubmit={handleSaveConfig} className="space-y-4 max-w-2xl">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <Smartphone className="w-4 h-4 text-emerald-600" />
-                  <span>رقم فودافون كاش المستلم (الرسمي للمنصة):</span>
-                </label>
-                <input
-                  type="text"
-                  value={walletInput}
-                  onChange={(e) => setWalletInput(e.target.value)}
-                  placeholder="01030102744"
-                  dir="ltr"
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] text-right bg-slate-50"
-                />
-                <span className="text-[10px] text-slate-400 block font-medium">
-                  هذا هو الرقم الذي يظهر لكافة الطلاب في واجهة الدفع لتحويل المبلغ إليه.
-                </span>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Lock className="w-4 h-4 text-[#E31B23]" />
-                    <span>مفتاح الأمان السري (Webhook Secret Token):</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowSecret(!showSecret)}
-                    className="text-[10px] font-bold text-[#E31B23] hover:underline"
-                  >
-                    {showSecret ? 'إخفاء' : 'إظهار'}
-                  </button>
-                </label>
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  value={secretInput}
-                  onChange={(e) => setSecretInput(e.target.value)}
-                  placeholder="أدخل مفتاح Webhook السري الجديد (اختياري)"
-                  dir="ltr"
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#E31B23]/20 focus:border-[#E31B23] text-right bg-slate-50"
-                />
-                <span className="text-[10px] text-slate-400 block font-medium">
-                  يتم إدراجه في إعدادات تطبيق الـ SMS على الهاتف لتوثيق أن الطلب قادم من هاتفك المخصص حصراً.
-                </span>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSavingConfig}
-                className="px-6 py-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {isSavingConfig ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Check className="w-4 h-4" />
-                )}
-                <span>حفظ التعديلات في السيرفر</span>
-              </button>
-            </form>
-          </div>
-
-          {/* Android Phone Step-by-Step Setup Guide */}
-          <div className="bg-gradient-to-br from-slate-900 to-[#151515] text-white border border-slate-800 rounded-[32px] p-6 sm:p-8 shadow-xl space-y-6">
-            <div className="space-y-1">
-              <span className="text-xs font-black bg-[#E31B23]/30 text-[#E4E4E7] px-3 py-1 rounded-full border border-[#E31B23]/40 inline-block">
-                دليل ربط هاتف الأندرويد المخصص 📱
-              </span>
-              <h3 className="text-xl font-black">
-                خطوات تثبيت وضبط تطبيق ترحيل الرسائل (SMS Forwarder / Tasker)
-              </h3>
-              <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                اتبع الخطوات البسيطة التالية على هاتف الأندرويد المخصص المتصل بالشاحن لربطه بالسيرفر بشكل دائم:
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              {/* Step 1: Webhook URL */}
-              <div className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-2">
-                <span className="text-xs font-black text-amber-400 block">
-                  الخطوة 1: رابط الـ Webhook المستهدف (Target URL)
-                </span>
-                <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="font-mono text-xs text-emerald-400 truncate select-all" dir="ltr">
-                    {config.webhookUrl || defaultWebhookUrl}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyToClipboard(config.webhookUrl || defaultWebhookUrl, 'webhook')
-                    }
-                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shrink-0 transition-all flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedKey === 'webhook' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedKey === 'webhook' ? 'تم النسخ' : 'نسخ الرابط'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Step 2: HTTP Request Settings */}
-              <div className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-2.5">
-                <span className="text-xs font-black text-amber-400 block">
-                  الخطوة 2: إعدادات طلب الإرسال (HTTP Request Settings)
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">نوع الطلب (Method):</span>
-                    <span className="font-mono font-bold text-white">POST</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">نوع المحتوى (Content-Type):</span>
-                    <span className="font-mono font-bold text-white">application/json</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Step 3: Payload JSON Template */}
-              <div className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-amber-400 block">
-                    الخطوة 3: قالب الرسالة في تطبيق Tasker أو SMS Forwarder:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyToClipboard(
-                        JSON.stringify(
-                          {
-                            sender: '%SMSRF',
-                            message: '%SMSRB',
-                            secret: secretInput.trim(),
-                          },
-                          null,
-                          2
-                        ),
-                        'payload'
-                      )
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedKey === 'payload' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>نسخ قالب الـ JSON</span>
-                  </button>
-                </div>
-
-                <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-400 text-xs font-mono overflow-x-auto border border-slate-800" dir="ltr">
-{`{
-  "sender": "%SMSRF",
-  "message": "%SMSRB",
-  "secret": "${secretInput.trim()}"
-}`}
-                </pre>
-                <span className="text-[10px] text-slate-400 block leading-relaxed">
-                  حيث <code>%SMSRF</code> تمثل رقم أو اسم الراسل (مثل VF-Cash)، و<code>%SMSRB</code> تمثل نص الرسالة الواردة.
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
       {/* 4. COUPONS / PROMO CODES TAB */}
       {/* ========================================================================= */}
       {activeSubTab === 'coupons' && (
-        <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900">
+              <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
                 إدارة أكواد الخصم والكوبونات (Promo Codes)
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-1">
                 أنشئ كوبونات خصم لطلابك بنسبة مئوية أو بمبلغ ثابت تُطبق فورياً في صفحة الدفع.
               </p>
             </div>
@@ -1369,58 +991,6 @@ export const WalletGatewayAdminTab: React.FC<WalletGatewayAdminTabProps> = ({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* 5. LIVE RECENT SMS LOGS TAB */}
-      {/* ========================================================================= */}
-      {activeSubTab === 'logs' && (
-        <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-8 shadow-sm space-y-6">
-          <div>
-            <h3 className="text-lg sm:text-xl font-black text-slate-900">
-              سجل الرسائل الواردة غير المطابقة بعد (Waiting SMS Buffer)
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              تعرض هذه القائمة رسائل فودافون كاش التي استلمها السيرفر من الهاتف المخصص ولكن لم يسجل الطالب طلبها بعد. بمجرد قيام الطالب بإدخال رقم تحويله في الموقع، سيتم تفعيل الكورس فوراً!
-            </p>
-          </div>
-
-          {unmatchedSms.length === 0 ? (
-            <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-              <Radio className="w-8 h-8 mx-auto text-slate-300" />
-              <p className="text-xs font-bold text-slate-600">لا توجد رسائل معلقة في الانتظار حالياً.</p>
-              <p className="text-[11px] text-slate-400">جميع رسائل فودافون كاش الواردة تمت مطابقتها وتفعيل كورساتها بنجاح 🎯</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {unmatchedSms.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-500" />
-                      <span>راسل الرسالة: {item.sender}</span>
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {new Date(item.receivedAt).toLocaleTimeString('ar-EG')}
-                    </span>
-                  </div>
-
-                  <p className="p-2.5 rounded-xl bg-white border border-slate-200 font-mono text-slate-700 select-all">
-                    {item.message}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] pt-1 text-slate-600 font-bold">
-                    <span>المبلغ: <b className="text-emerald-700">{item.amount} ج.م</b></span>
-                    <span>المحول: <b className="font-mono">{item.senderPhone}</b></span>
-                    <span>العملية: <b className="font-mono text-[#E31B23]">{item.transactionId}</b></span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
       <ConfirmDialog
         isOpen={Boolean(pendingDeleteCoupon)}
         title="حذف كود الخصم"
