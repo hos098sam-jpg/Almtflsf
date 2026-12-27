@@ -84,6 +84,23 @@ export function saveVideoProgress(
         })
       );
     }
+
+    // إشعار عام بإنجاز الفيديو — عشان مزامنة السيرفر متبقاش معلّقة على onEnded
+    if (completed && typeof window !== 'undefined') {
+      try {
+        const cleanUid = (userId || 'guest').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const cleanVid = String(videoId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const doneKey = `al_motafalsifa_video_done_notified_${cleanUid}_${cleanVid}`;
+        if (sessionStorage.getItem(doneKey) !== '1') {
+          sessionStorage.setItem(doneKey, '1');
+          window.dispatchEvent(
+            new CustomEvent('al_motafalsifa_video_completed', {
+              detail: { videoId: String(videoId), userId: userId ? String(userId) : undefined },
+            })
+          );
+        }
+      } catch {}
+    }
   } catch {}
 }
 

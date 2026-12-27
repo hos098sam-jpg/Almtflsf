@@ -1960,6 +1960,32 @@ export default function App() {
     }
   };
 
+  // مزامنة إنجاز الفيديوهات مع السيرفر — مستقلة عن onEnded
+  useEffect(() => {
+    const handleVideoCompleted = (event: Event) => {
+      const detail = (event as CustomEvent).detail || {};
+      const videoId = String(detail.videoId || '').trim();
+      if (!videoId || !currentUser) return;
+      if (currentUser.completedVideos && currentUser.completedVideos[videoId]) return;
+
+      const updatedUser: User = {
+        ...currentUser,
+        completedVideos: { ...(currentUser.completedVideos || {}), [videoId]: true },
+        updatedAt: new Date().toISOString(),
+      };
+
+      setCurrentUser(updatedUser);
+      saveCurrentUser(updatedUser);
+      const updatedStudents = students.map((s) => (s.id === updatedUser.id ? updatedUser : s));
+      setStudents(updatedStudents);
+      saveUsers(updatedStudents);
+      void saveSingleUserToServer(updatedUser).catch(() => {});
+    };
+
+    window.addEventListener('al_motafalsifa_video_completed', handleVideoCompleted);
+    return () => window.removeEventListener('al_motafalsifa_video_completed', handleVideoCompleted);
+  }, [currentUser, students]);
+
   const handleDeleteTeacherAndCourses = (teacher: User) => {
     const teacherId = teacher.id;
     const teacherNameTrimmed = (teacher.name || '').trim();
