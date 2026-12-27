@@ -2984,7 +2984,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               : {}),
                           }}
                           currentUser={currentUser}
-                          onEnded={() => handleMarkVideoCompleted(topVid.id)}
+                          onEnded={() => handleMarkVideoCompleted(topVid.id || topVid.url)}
                         />
                       </Suspense>
                     </div>
@@ -3411,7 +3411,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                 <div className="space-y-1.5">
                                   {lesson.videos.map((vid, vidIdx) => {
                                     const isVidUnlocked = isLessonVideoUnlocked(course, lesson, vidIdx, effectiveUserForLocks);
-                                    const isVidCompleted = isVideoCompleted(vid.id, currentUser);
+                                    const isVidCompleted = isVideoCompleted(vid.id || vid.url, currentUser);
                                     const isTopPlaying = activeTopMedia?.type === 'video' && activeTopMedia.video.id === vid.id;
                                     const isDueVideo = dueVideoInfo?.video.id === vid.id;
 

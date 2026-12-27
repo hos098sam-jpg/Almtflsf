@@ -2766,7 +2766,14 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     };
 
     const handlePlay = () => setIsPlaying(true);
-    const handlePause = () => setIsPlaying(false);
+    const handlePause = () => {
+      setIsPlaying(false);
+      const cur = videoEl.currentTime || 0;
+      const dur = videoEl.duration || duration || 0;
+      if (cur > 1 && dur > 0) {
+        saveVideoProgress(videoTrackingId, cur, dur, currentUser?.id, cur >= dur * 0.9);
+      }
+    };
     const handleEnded = () => {
       setIsPlaying(false);
       saveVideoProgress(videoTrackingId, videoEl.duration || currentTime, videoEl.duration || currentTime, currentUser?.id, true);
@@ -2898,6 +2905,15 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
     videoEl.addEventListener('pause', handlePause);
     videoEl.addEventListener('ended', handleEnded);
     videoEl.addEventListener('error', handleErr);
+    const handleFlushProgress = () => {
+      const cur = videoEl.currentTime || 0;
+      const dur = videoEl.duration || duration || 0;
+      if (cur > 1 && dur > 0) {
+        saveVideoProgress(videoTrackingId, cur, dur, currentUser?.id, cur >= dur * 0.9);
+      }
+    };
+    window.addEventListener('pagehide', handleFlushProgress);
+    document.addEventListener('visibilitychange', handleFlushProgress);
 
     cleanupVideoListeners = () => {
       videoEl.removeEventListener('loadedmetadata', handleLoadedMetadata);
@@ -2911,6 +2927,8 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
       videoEl.removeEventListener('pause', handlePause);
       videoEl.removeEventListener('ended', handleEnded);
       videoEl.removeEventListener('error', handleErr);
+      window.removeEventListener('pagehide', handleFlushProgress);
+      document.removeEventListener('visibilitychange', handleFlushProgress);
     };
     })();
 

@@ -1945,7 +1945,18 @@ export default function App() {
     if (!skipPersist) saveUsers(newStudents);
     if (currentUser) {
       const freshMe = newStudents.find((s) => s.id === currentUser.id || (s.phone && s.phone === currentUser.phone));
-      if (freshMe) { setCurrentUser(freshMe); saveCurrentUser(freshMe); }
+      if (freshMe) {
+        setCurrentUser(freshMe);
+        saveCurrentUser(freshMe);
+        // مزامنة إنجاز الفيديوهات مع السيرفر (كان بيتحفظ في المتصفح بس)
+        if (!skipPersist) {
+          const before = Object.keys(currentUser.completedVideos || {}).length;
+          const after = Object.keys(freshMe.completedVideos || {}).length;
+          if (after > before) {
+            void saveSingleUserToServer(freshMe).catch(() => {});
+          }
+        }
+      }
     }
   };
 

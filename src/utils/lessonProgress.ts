@@ -1,4 +1,5 @@
 import { Course, CourseLesson, LessonVideo, CourseExam, User } from '../types';
+import { getVideoProgress } from './videoProgress';
 
 const COMPLETED_VIDEOS_STORAGE_KEY_PREFIX = 'al_motafalsifa_completed_videos_';
 
@@ -28,7 +29,7 @@ export function getCompletedVideos(userId?: string): Record<string, boolean> {
  */
 export function isVideoCompleted(videoId: string, currentUser?: User | null): boolean {
   if (!videoId) return false;
-  
+
   // 1. Check user state if available
   if (currentUser?.completedVideos && currentUser.completedVideos[videoId]) {
     return true;
@@ -36,7 +37,10 @@ export function isVideoCompleted(videoId: string, currentUser?: User | null): bo
 
   // 2. Check local storage
   const stored = getCompletedVideos(currentUser?.id);
-  return Boolean(stored[videoId]);
+  if (stored[videoId]) return true;
+
+  // 3. احتياطي: سجل تقدم المشاهدة اللي المشغّل نفسه بيكتبه — لو وصل 100% يبقى الفيديو مكتمل
+  return Boolean(getVideoProgress(videoId, currentUser?.id).completed);
 }
 
 /**
@@ -163,8 +167,8 @@ export function isLessonVideoQuizUnlocked(
   // Live-only videos have no recorded watch-completion player, so unlock their quiz immediately
   if (isLiveOnlyVideo(video)) return true;
 
-  // Video MUST be marked as completed/watched
-  return isVideoCompleted(video.id, currentUser);
+  // Video MUST be marked as completed/watched (بنفس مفتاح المشغّل: id ثم الرابط)
+  return isVideoCompleted(video.id || video.url, currentUser);
 }
 
 /**
