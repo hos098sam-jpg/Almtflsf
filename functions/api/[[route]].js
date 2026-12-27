@@ -4185,7 +4185,7 @@ export const onRequest = async (context) => {
       const studentTail = last9(studentDigits);
       const { data: rows, error: rowsErr } = await serverSupabase
         .from('platform_users')
-        .select('id, auth_uid, name, phone, role, status, school_year, profile_data');
+        .select('id, auth_uid, name, phone, role, status, profile_data');
       if (rowsErr) throw rowsErr;
       const matched = (rows || []).find((u) => {
         const p = u.profile_data && typeof u.profile_data === 'object' ? u.profile_data : {};
@@ -4202,7 +4202,7 @@ export const onRequest = async (context) => {
         id: matched.id,
         name: matched.name || prof.name || '',
         phone: matched.phone || prof.phone || '',
-        schoolYear: matched.school_year || prof.schoolYear || '',
+        schoolYear: prof.schoolYear || '',
         governorate: prof.governorate || '',
         status: matched.status || prof.status || 'active',
         enrolledCourseIds: Array.isArray(prof.enrolledCourseIds) ? prof.enrolledCourseIds : [],
