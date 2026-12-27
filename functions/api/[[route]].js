@@ -5610,14 +5610,137 @@ export const onRequest = async (context) => {
     });
   }
 
-  // 11. Mobile Wallet / Vodafone Cash Gateway
+  // 10b. Notifications (Auth Required; Staff manages, Students read visible & mark own read/dismissed)
+  const notifDeleteMatch = path.match(/^\/api\/notifications\/([^/]+)$/);
+  if (path === '/api/notifications' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, normUser, staff } = authRes;
+    const deletedDoc = (await getStoreDoc('deleted_ids', {})) || {};
+    const deletedSet = new Set(
+      (Array.isArray(deletedDoc?.notifications) ? deletedDoc.notifications : []).map((x) => String(x || ''))
+    );
+    const allNotifs = (await getStoreDoc('notifications', [])) || [];
+    const list = Array.isArray(allNotifs) ? allNotifs.filter((n) => n && n.id && !deletedSet.has(String(n.id))) : [];
+    const callerIds = new Set([user?.id, normUser?.id, normUser?.uid].filter(Boolean).map(String));
+    const visible = list.filter((n) => {
+      if (staff.isStaff) return true;
+      if (Array.isArray(n.recipientUserIds) && n.recipientUserIds.length > 0) {
+        return n.recipientUserIds.some((rid) => callerIds.has(String(rid)));
+      }
+      return true;
+    });
+    return new Response(JSON.stringify({ success: true, notifications: visible }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/notifications' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const { user, normUser, staff } = authRes;
+    const body = await request.json().catch(() => ({}));
+    const list = Array.isArray(body?.notifications) ? body.notifications : null;
+    if (!list) {
+      return new Response(JSON.stringify({ success: false, error: 'notifications array required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const deletedDoc = (await getStoreDoc('deleted_ids', {})) || {};
+    const deletedSet = new Set(
+      (Array.isArray(deletedDoc?.notifications) ? deletedDoc.notifications : []).map((x) => String(x || ''))
+    );
+    if (staff.isStaff) {
+      const cleaned = list.filter((n) => n && n.id && !deletedSet.has(String(n.id))).slice(0, 500);
+      await setStoreDoc('notifications', cleaned);
+      return new Response(JSON.stringify({ success: true, count: cleaned.length }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    // Non-staff can only mark existing visible notifications as read/dismissed for themselves
+    const existingRaw = (await getStoreDoc('notifications', [])) || [];
+    const existing = Array.isArray(existingRaw) ? existingRaw : [];
+    const callerId = String(normUser?.id || user?.id || '').trim();
+    const incomingMap = new Map(list.filter((n) => n?.id).map((n) => [String(n.id), n]));
+    const updated = existing.map((n) => {
+      if (!n?.id || !callerId) return n;
+      const inc = incomingMap.get(String(n.id));
+      if (!inc) return n;
+      const nextRead = Array.isArray(inc.readByUserIds) && inc.readByUserIds.includes(callerId)
+        ? Array.from(new Set([...(Array.isArray(n.readByUserIds) ? n.readByUserIds : []), callerId]))
+        : (Array.isArray(n.readByUserIds) ? n.readByUserIds : []);
+      const nextDismissed = Array.isArray(inc.dismissedByUserIds) && inc.dismissedByUserIds.includes(callerId)
+        ? Array.from(new Set([...(Array.isArray(n.dismissedByUserIds) ? n.dismissedByUserIds : []), callerId]))
+        : (Array.isArray(n.dismissedByUserIds) ? n.dismissedByUserIds : []);
+      return { ...n, readByUserIds: nextRead, dismissedByUserIds: nextDismissed };
+    });
+    await setStoreDoc('notifications', updated);
+    return new Response(JSON.stringify({ success: true, count: updated.length }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (notifDeleteMatch && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const id = decodeURIComponent(notifDeleteMatch[1] || '').trim();
+    if (!id) {
+      return new Response(JSON.stringify({ success: false }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const deletedDoc = (await getStoreDoc('deleted_ids', {})) || {};
+    const nextDel = Array.from(new Set([...(Array.isArray(deletedDoc.notifications) ? deletedDoc.notifications : []), id]));
+    await setStoreDoc('deleted_ids', { ...deletedDoc, notifications: nextDel });
+    const existingRaw = (await getStoreDoc('notifications', [])) || [];
+    const nextList = Array.isArray(existingRaw) ? existingRaw.filter((n) => String(n?.id || '') !== id) : [];
+    await setStoreDoc('notifications', nextList);
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  if (path === '/api/notifications' && request.method === 'DELETE') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ error: 'غير مصرح.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const existingRaw = (await getStoreDoc('notifications', [])) || [];
+    const existing = Array.isArray(existingRaw) ? existingRaw : [];
+    const deletedDoc = (await getStoreDoc('deleted_ids', {})) || {};
+    const nextDel = Array.from(
+      new Set([...(Array.isArray(deletedDoc.notifications) ? deletedDoc.notifications : []), ...existing.map((n) => n?.id).filter(Boolean).map(String)])
+    );
+    await setStoreDoc('deleted_ids', { ...deletedDoc, notifications: nextDel });
+    await setStoreDoc('notifications', []);
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    });
+  }
+
+  // 11. Mobile Wallet / Vodafone Cash Gateway (Auth required; webhookUrl staff-only)
   if (path === '/api/gateway/config' && request.method === 'GET') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    const isAdminOrTeacher = authRes.staff.isStaff && ['admin', 'teacher'].includes(authRes.staff.role);
     const walletConfig = (await getStoreDoc('wallet_config', {})) || {};
     return new Response(JSON.stringify({
       receivingWalletNumber: walletConfig.receivingWalletNumber || env.VODAFONE_CASH_NUMBER || env.RECEIVING_WALLET_NUMBER || '01030102744',
       receivingWalletName: walletConfig.receivingWalletName || 'فودافون كاش - منصة المتفلسفة التعليمية',
-      webhookUrl: `${url.origin}/api/gateway/sms-webhook`,
-    }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
+      ...(isAdminOrTeacher ? { webhookUrl: `${url.origin}/api/gateway/sms-webhook` } : {}),
+    }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders } });
   }
 
   if (path === '/api/gateway/config' && request.method === 'POST') {

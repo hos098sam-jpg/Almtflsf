@@ -246,9 +246,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   const [showQrModal, setShowQrModal] = useState(false);
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     let active = true;
     const timeout = createAbortTimeout(DEFAULT_READ_TIMEOUT_MS);
-    fetch('/api/gateway/config', { signal: timeout.signal })
+    getClientAuthHeaders()
+      .then((headers) => fetch('/api/gateway/config', { headers, signal: timeout.signal }))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.receivingWalletNumber) {
@@ -261,7 +263,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       active = false;
       timeout.abort();
     };
-  }, []);
+  }, [currentUser?.id]);
 
   // Sync authoritative price & enrollment status from server database on mount
   useEffect(() => {

@@ -13474,15 +13474,21 @@ app.post("/api/gateway/simulate-sms", verifyCloudAuthToken, requireOwnerTeacherO
 });
 
 // 8. Gateway Configuration Endpoint
-app.get("/api/gateway/config", (req, res) => {
+app.get("/api/gateway/config", verifyCloudAuthToken, (req: AuthenticatedRequest, res) => {
+  const role = String(req.user?.role || "").toLowerCase();
+  const isAdminOrTeacher = role === "admin" || role === "teacher";
   return res.json({
     receivingWalletNumber: WALLET_CONFIG.receivingWalletNumber,
     receivingWalletName: WALLET_CONFIG.receivingWalletName,
-    webhookUrl: `${getAppBaseUrl(req)}/api/gateway/sms-webhook`,
-    taskerPayloadTemplate: JSON.stringify({
-      sender: "%SMSRF",
-      message: "%SMSRB",
-    }),
+    ...(isAdminOrTeacher
+      ? {
+          webhookUrl: `${getAppBaseUrl(req)}/api/gateway/sms-webhook`,
+          taskerPayloadTemplate: JSON.stringify({
+            sender: "%SMSRF",
+            message: "%SMSRB",
+          }),
+        }
+      : {}),
   });
 });
 
