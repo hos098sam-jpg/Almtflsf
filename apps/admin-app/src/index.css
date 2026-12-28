@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: system-ui, -apple-system, 'Cairo', 'Tajawal', sans-serif;
+    direction: rtl;
+  }
+}

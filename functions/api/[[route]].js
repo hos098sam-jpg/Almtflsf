@@ -5433,6 +5433,90 @@ export const onRequest = async (context) => {
     }
   };
 
+  // 8c. Server-side platform_store API
+  const STORE_PUBLIC_KEYS = ['settings', 'notifications', 'deleted_ids', 'competitions'];
+  const isSafeStoreKey = (key) => typeof key === 'string' && /^[A-Za-z0-9_:-]{1,80}$/.test(key);
+
+  if (path === '/api/store' && request.method === 'GET') {
+    const key = String(url.searchParams.get('key') || '').trim();
+    if (!isSafeStoreKey(key)) {
+      return new Response(JSON.stringify({ success: false, error: 'مفتاح المستند غير صالح.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    if (!STORE_PUBLIC_KEYS.includes(key)) {
+      const auth = await verifyAuthUser(request, publicSupabase);
+      if (auth.error || !auth.user) {
+        return new Response(JSON.stringify({ success: false, error: auth.error || 'غير مصرح.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+      const staff = await isUserStaff(serverSupabase, auth.user.id, auth.user.email);
+      if (!staff.isStaff) {
+        return new Response(JSON.stringify({ success: false, error: 'غير مصرح بقراءة هذا المستند.' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+    }
+    try {
+      const { data, error } = await serverSupabase
+        .from('platform_store')
+        .select('data')
+        .eq('key', key)
+        .maybeSingle();
+      if (error) throw error;
+      return new Response(JSON.stringify({ success: true, key, data: data ? data.data : null }), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          ...corsHeaders,
+        },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'تعذر قراءة المستند من السيرفر.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
+  if (path === '/api/store' && request.method === 'POST') {
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff || !['admin', 'teacher'].includes(authRes.staff.role)) {
+      return new Response(JSON.stringify({ success: false, error: 'غير مصرح: صلاحية المعلمة أو الإدارة مطلوبة للحفظ.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const body = await request.json().catch(() => null);
+    const key = String(body?.key || '').trim();
+    if (!isSafeStoreKey(key) || body?.data === undefined) {
+      return new Response(JSON.stringify({ success: false, error: 'بيانات الطلب غير صالحة.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    try {
+      const updatedAt = new Date().toISOString();
+      const { error } = await serverSupabase
+        .from('platform_store')
+        .upsert({ key, data: body.data, updated_at: updatedAt }, { onConflict: 'key' });
+      if (error) throw error;
+      return new Response(JSON.stringify({ success: true, key, updatedAt }), {
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ success: false, error: err?.message || 'تعذر حفظ المستند على السيرفر.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+  }
+
   // 9. Settings Save & Deleted IDs
   if (path === '/api/settings/save' && request.method === 'POST') {
     const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);

@@ -1853,52 +1853,62 @@ export async function deleteUserFromSupabase(userId: string): Promise<boolean> {
   }
 }
 
-export async function loadStoreKeyFromSupabase<T = any>(key: string): Promise<T | null> {
-  const client = getSupabaseClient();
-  if (!client) return null;
+const STORE_API_PATH = '/api/store';
+
+async function buildStoreApiHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
   try {
-    const res = await withTimeout(
-      client
-        .from('platform_store')
-        .select('data')
-        .eq('key', key)
-        .maybeSingle(),
+    return await getClientAuthHeaders(extra);
+  } catch {
+    return { ...extra };
+  }
+}
+
+export async function loadStoreKeyFromSupabase<T = any>(key: string): Promise<T | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const headers = await buildStoreApiHeaders();
+    const res = await withTimeout<Response | null>(
+      fetch(`${STORE_API_PATH}?key=${encodeURIComponent(key)}`, { headers, cache: 'no-store' }),
       DEFAULT_READ_TIMEOUT_MS,
       null
     );
     if (!res) return null;
-    const { data, error } = res;
-    if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, `تعذر قراءة ${key} من Supabase`));
+    if (res.status === 401 || res.status === 403) return null;
+    const payload: any = await res.json().catch(() => null);
+    if (!res.ok || !payload || payload.success !== true) {
+      setLastSupabaseError(
+        formatSupabaseSyncError(null, `تعذر قراءة ${key} من السيرفر (${res.status})`)
+      );
       return null;
     }
-    if (!data) return null;
-    return data.data as T;
+    if (payload.data === undefined || payload.data === null) return null;
+    return payload.data as T;
   } catch {
     return null;
   }
 }
 
 export async function saveStoreKeyToSupabase(key: string, data: any): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client) return false;
+  if (!isSupabaseConfigured()) return false;
   try {
-    const { error } = await client.from('platform_store').upsert(
-      {
-        key,
-        data,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'key' }
-    );
-    if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, `تعذر حفظ ${key} في Supabase`));
+    const headers = await buildStoreApiHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch(STORE_API_PATH, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ key, data }),
+    });
+    const payload: any = await res.json().catch(() => null);
+    if (!res.ok || !payload || payload.success !== true) {
+      const serverError = payload && payload.error ? String(payload.error) : '';
+      setLastSupabaseError(
+        formatSupabaseSyncError(null, serverError || `تعذر حفظ ${key} على السيرفر (${res.status})`)
+      );
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, `تعذر حفظ ${key} في Supabase`));
+    setLastSupabaseError(formatSupabaseSyncError(err, `تعذر حفظ ${key} على السيرفر`));
     return false;
   }
 }

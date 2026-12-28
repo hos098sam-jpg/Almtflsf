@@ -1,0 +1,7 @@
+name = "souzan-admin"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+[vars]
+VITE_SUPABASE_URL = "https://prckorehkbcaxqaabbfx.supabase.co"
+VITE_SUPABASE_ANON_KEY = "sb_publishable_JGoJnfBh6sk9BZW9sPqszg_9ffXZ2HL"
