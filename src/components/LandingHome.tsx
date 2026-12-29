@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sparkles,
   Award,
@@ -222,11 +223,16 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
   useEffect(() => {
     if (!isQuestionBankOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setIsQuestionBankOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isQuestionBankOpen]);
   const [customPrimaryColor, setCustomPrimaryColor] = useState(() => localStorage.getItem('sozan_primary_color') || '#E31B23');
   const [customBgColor, setCustomBgColor] = useState(() => localStorage.getItem('sozan_bg_color') || '#0D0D0F');
@@ -2450,37 +2456,43 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
         </div>
       )}
 
-      {isQuestionBankOpen && canAccessQuestionBank && safeQuestionBankUrl && (
-        <div
-          className="fixed inset-0 z-[120] flex flex-col bg-black/85 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="بنك الأسئلة التفاعلي"
-        >
-          <div className="flex items-center justify-between gap-3 border-b border-white/15 bg-[#151515] px-4 py-3 text-white">
-            <h3 className="text-sm sm:text-base font-black truncate">
-              بنك الأسئلة التفاعلي — فلسفة ومنطق
-            </h3>
-            <button
-              type="button"
-              onClick={() => setIsQuestionBankOpen(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E31B23] px-3.5 py-2 text-xs font-black text-white transition-colors hover:bg-[#B5121B] cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-              <span>إغلاق</span>
-            </button>
-          </div>
-          <div className="flex-1 w-full bg-white">
-            <iframe
-              src={safeQuestionBankUrl}
-              title="بنك الأسئلة التفاعلي — فلسفة ومنطق"
-              sandbox="allow-scripts"
-              referrerPolicy="no-referrer"
-              className="h-full w-full border-0 bg-white"
-            />
-          </div>
-        </div>
-      )}
+      {isQuestionBankOpen &&
+        canAccessQuestionBank &&
+        safeQuestionBankUrl &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[99999] flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#0D0D0F]"
+            dir="rtl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="بنك الأسئلة التفاعلي"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/15 bg-[#151515] px-4 py-3 text-white shadow-md">
+              <h3 className="truncate text-sm font-black sm:text-base">
+                بنك الأسئلة التفاعلي — فلسفة ومنطق
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsQuestionBankOpen(false)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#E31B23] px-4 py-2 text-xs font-black text-white transition-colors hover:bg-[#B5121B]"
+              >
+                <X className="h-4 w-4" />
+                <span>إغلاق</span>
+              </button>
+            </div>
+            <div className="relative min-h-0 flex-1 w-full bg-white">
+              <iframe
+                src={safeQuestionBankUrl}
+                title="بنك الأسئلة التفاعلي — فلسفة ومنطق"
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                className="block h-full w-full border-0 bg-white"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
