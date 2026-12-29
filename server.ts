@@ -41,6 +41,28 @@ async function startServer() {
       });
     });
 
+    // Return 404 for missing static paths under /assets/ instead of serving SPA index.html
+    const publicAssetsDir = path.resolve(process.cwd(), "public", "assets");
+    app.use("/assets", (req, res, next) => {
+      let decodedPath = "";
+      try {
+        decodedPath = decodeURIComponent(req.path || "/");
+      } catch {
+        return res.status(400).end();
+      }
+      const relativePart = decodedPath.replace(/^\/+/, "");
+      const candidate = path.resolve(publicAssetsDir, relativePart);
+      if (
+        !relativePart ||
+        !candidate.startsWith(publicAssetsDir + path.sep) ||
+        !fs.existsSync(candidate) ||
+        !fs.statSync(candidate).isFile()
+      ) {
+        return res.status(404).type("text/plain").send("Not Found");
+      }
+      return next();
+    });
+
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true, allowedHosts: true },
@@ -55,6 +77,10 @@ async function startServer() {
           success: false,
           error: `المسار البرمجي غير موجود: ${req.originalUrl || req.url}`,
         });
+      }
+
+      if (req.path === "/assets" || req.path.startsWith("/assets/")) {
+        return res.status(404).type("text/plain").send("Not Found");
       }
 
       res.setHeader("Content-Type", "text/html; charset=utf-8");
