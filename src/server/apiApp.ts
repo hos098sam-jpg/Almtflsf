@@ -4865,11 +4865,16 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
               ? l.videos.map((v: any) => {
                   const prev = v?.id ? existingVideoById.get(v.id) : null;
                   if (!prev) return v;
-                  const muxPlaybackId = v.muxPlaybackId || prev.muxPlaybackId;
-                  const muxAssetId = v.muxAssetId || prev.muxAssetId;
+                  const explicitExternal =
+                    Boolean(v.url) &&
+                    Boolean(v.sourceType) &&
+                    v.sourceType !== "mux" &&
+                    !String(v.url).includes("stream.mux.com");
+                  const muxPlaybackId = explicitExternal ? undefined : (v.muxPlaybackId || (!v.url ? prev.muxPlaybackId : undefined));
+                  const muxAssetId = explicitExternal ? undefined : (v.muxAssetId || (!v.url ? prev.muxAssetId : undefined));
                   const url = v.url || prev.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : "");
                   const sourceType =
-                    v.sourceType && v.sourceType !== "url"
+                    v.sourceType && (v.sourceType !== "url" || explicitExternal)
                       ? v.sourceType
                       : muxPlaybackId
                       ? "mux"
@@ -4879,8 +4884,8 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
                     ...v,
                     url,
                     ...(sourceType ? { sourceType } : {}),
-                    ...(muxPlaybackId ? { muxPlaybackId } : {}),
-                    ...(muxAssetId ? { muxAssetId } : {}),
+                    ...(muxPlaybackId ? { muxPlaybackId } : { muxPlaybackId: undefined }),
+                    ...(muxAssetId ? { muxAssetId } : { muxAssetId: undefined }),
                   };
                 })
               : l?.videos,

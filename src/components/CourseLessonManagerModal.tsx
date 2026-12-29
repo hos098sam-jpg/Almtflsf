@@ -80,6 +80,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       role: 'teacher',
     } as User);
   const [lessons, setLessons] = useState<CourseLesson[]>(course.lessons || []);
+  const [globalExams, setGlobalExams] = useState<CourseExam[]>(course.exams || []);
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
     course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null
   );
@@ -90,12 +91,23 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [newLessonTitle, setNewLessonTitle] = useState('');
   const [newLessonDesc, setNewLessonDesc] = useState('');
 
-  // Edit Lesson Title state
+  // Edit Lesson state
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [editLessonTitle, setEditLessonTitle] = useState('');
+  const [editLessonDesc, setEditLessonDesc] = useState('');
 
-  // Add Video state
+  // Add / Edit Video state
   const [addingVideoLessonId, setAddingVideoLessonId] = useState<string | null>(null);
+  const [editingVideoTarget, setEditingVideoTarget] = useState<{ lessonId: string; videoId: string; videoIndex: number } | null>(null);
+  const [editVideoTitle, setEditVideoTitle] = useState('');
+  const [editVideoDuration, setEditVideoDuration] = useState('');
+  const [editVideoDesc, setEditVideoDesc] = useState('');
+  const [editVideoUrl, setEditVideoUrl] = useState('');
+  const [editVideoSourceMode, setEditVideoSourceMode] = useState<'keep_mux' | 'agora' | 'url'>('url');
+  const [editVideoAgoraChannel, setEditVideoAgoraChannel] = useState('');
+  const [editVideoLiveScheduledAt, setEditVideoLiveScheduledAt] = useState('');
+  const [editVideoIsLive, setEditVideoIsLive] = useState(false);
+  const [editVideoError, setEditVideoError] = useState<string | null>(null);
   const [videoTitle, setVideoTitle] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [videoDuration, setVideoDuration] = useState('');
@@ -491,6 +503,33 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [courseSaveError, setCourseSaveError] = useState<string | null>(null);
   const latestCourseSyncPromiseRef = useRef<Promise<boolean> | null>(null);
   const latestRevisionRef = useRef<number>(Number((course as any).revision || 1));
+  const prevCourseIdRef = useRef<string>(course.id);
+  const lessonsRef = useRef<CourseLesson[]>(lessons);
+  lessonsRef.current = lessons;
+  const globalExamsRef = useRef<CourseExam[]>(globalExams);
+  globalExamsRef.current = globalExams;
+
+  useEffect(() => {
+    const incomingRev = Number((course as any).revision || 0);
+    if (course.id !== prevCourseIdRef.current) {
+      prevCourseIdRef.current = course.id;
+      latestRevisionRef.current = Math.max(1, incomingRev || 1);
+      const nextLessons = course.lessons || [];
+      setLessons(nextLessons);
+      setGlobalExams(course.exams || []);
+      setExpandedLessonId(nextLessons[0]?.id || null);
+      setEditingLessonId(null);
+      setEditingVideoTarget(null);
+      setEditingExamTarget(null);
+      setAddingExamLessonId(null);
+      return;
+    }
+    if (incomingRev > latestRevisionRef.current) {
+      latestRevisionRef.current = incomingRev;
+      setLessons(course.lessons || []);
+      setGlobalExams(course.exams || []);
+    }
+  }, [course]);
 
   const handleCancelMuxUpload = () => {
     if (muxAbortRef.current) {
@@ -919,8 +958,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [pdfUploadError, setPdfUploadError] = useState<string | null>(null);
 
-  // Add Exam state
+  // Add / Edit Exam state
   const [addingExamLessonId, setAddingExamLessonId] = useState<string | null>(null);
+  const [editingExamTarget, setEditingExamTarget] = useState<{ lessonId: string; examId: string; examIndex: number } | null>(null);
   const [examTitle, setExamTitle] = useState('');
   const [examDuration, setExamDuration] = useState<number>(30);
   const [examPassingGrade, setExamPassingGrade] = useState<number>(60);
@@ -997,8 +1037,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   if (!isOpen) return null;
 
   // Persist updated lessons
-  const commitLessons = (updated: CourseLesson[], updatedGlobalExams: CourseExam[] = course.exams || []) => {
+  const commitLessons = (updated: CourseLesson[], updatedGlobalExams: CourseExam[] = globalExamsRef.current) => {
+    lessonsRef.current = updated;
+    globalExamsRef.current = updatedGlobalExams;
     setLessons(updated);
+    setGlobalExams(updatedGlobalExams);
     setCourseSaveError(null);
     const nextRevision = Math.max(latestRevisionRef.current, Number((course as any).revision || 1)) + 1;
     latestRevisionRef.current = nextRevision;
@@ -1029,9 +1072,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         ? allSaved.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
         : [updatedCourse, ...allSaved];
       saveCourses(nextSaved, { immediate: true, skipServerSync: true });
-      const persisted = getSavedCourses();
-      const syncTarget = persisted.some((c) => c.id === updatedCourse.id) ? persisted : nextSaved;
-      const syncPromise = syncCoursesToServer(syncTarget, { immediate: true })
+      const syncPromise = syncCoursesToServer(nextSaved, { immediate: true })
         .then((ok) => {
           if (!ok) {
             const errMsg = getLastServerCoursesSyncError() || 'خطأ غير متوقع';
@@ -1108,7 +1149,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     const { id: lessonId } = pendingDeleteLesson;
     setPendingDeleteLesson(null);
     const targetLesson = lessons.find((l) => l.id === lessonId);
+    const deletedExamIds = new Set<string>();
+    for (const ex of targetLesson?.exams || []) {
+      if (ex?.id) deletedExamIds.add(ex.id);
+    }
     for (const vid of targetLesson?.videos || []) {
+      const qId = vid.quiz?.id || vid.quizId;
+      if (qId) deletedExamIds.add(qId);
       const isMux =
         vid.sourceType === 'mux' ||
         Boolean(vid.muxAssetId) ||
@@ -1130,19 +1177,40 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           }
         });
       }
-      addDeletedVideoId(vid.id);
+      if (vid.id) addDeletedVideoId(vid.id);
     }
-    const updated = lessons.filter((l) => l.id !== lessonId);
-    commitLessons(updated);
+    deletedExamIds.forEach((eid) => {
+      deleteExamFromStore(eid, course.id, { skipCourseSave: true }).catch(() => {});
+    });
+    if (editingLessonId === lessonId) setEditingLessonId(null);
+    if (editingVideoTarget?.lessonId === lessonId) setEditingVideoTarget(null);
+    if (editingExamTarget?.lessonId === lessonId) setEditingExamTarget(null);
+    if (addingExamLessonId === lessonId) setAddingExamLessonId(null);
+    const nextGlobalExams = globalExamsRef.current.filter((e) => !deletedExamIds.has(e.id));
+    const updated = lessons
+      .filter((l) => l.id !== lessonId)
+      .map((l, idx) => ({ ...l, order: idx + 1 }));
+    commitLessons(updated, nextGlobalExams);
     if (expandedLessonId === lessonId) {
       setExpandedLessonId(updated[0]?.id || null);
     }
   };
 
-  // Save edited lesson title
+  // Save edited lesson title & description
   const handleSaveLessonTitle = (lessonId: string) => {
     if (!editLessonTitle.trim()) return;
-    const updated = lessons.map((l) => (l.id === lessonId ? { ...l, title: editLessonTitle.trim() } : l));
+    const trimmedTitle = editLessonTitle.trim();
+    const trimmedDesc = editLessonDesc.trim();
+    const updated = lessons.map((l) =>
+      l.id === lessonId
+        ? {
+            ...l,
+            title: trimmedTitle,
+            description: trimmedDesc,
+            exams: (l.exams || []).map((ex) => ({ ...ex, lessonTitle: trimmedTitle })),
+          }
+        : l
+    );
     commitLessons(updated);
     setEditingLessonId(null);
   };
@@ -1499,7 +1567,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     const targetVideo = (targetLesson?.videos || []).find((v) => v.id === videoId);
     const removedQuizId = targetVideo?.quiz?.id || targetVideo?.quizId;
     if (removedQuizId) {
-      deleteExamFromStore(removedQuizId, course.id).catch(() => {});
+      deleteExamFromStore(removedQuizId, course.id, { skipCourseSave: true }).catch(() => {});
     }
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
@@ -1517,16 +1585,168 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     });
 
     const updatedGlobalExams = removedQuizId
-      ? (course.exams || []).filter((exam) => exam.id !== removedQuizId)
-      : course.exams;
+      ? globalExamsRef.current.filter((exam) => exam.id !== removedQuizId)
+      : globalExamsRef.current;
     commitLessons(updated, updatedGlobalExams);
   };
 
+  // Start Editing Video
+  const handleStartEditVideo = (lessonId: string, vid: LessonVideo, vidIdx: number) => {
+    const safeUrl = typeof vid.url === 'string' ? vid.url : String((vid.url as any)?.url || '');
+    const isMux = vid.sourceType === 'mux' || Boolean(vid.muxPlaybackId) || safeUrl.includes('stream.mux.com');
+    const isAgora = vid.sourceType === 'agora' || safeUrl.startsWith('agora://');
+    const keyId = vid.id || String(vidIdx);
+
+    setEditingVideoTarget({ lessonId, videoId: keyId, videoIndex: vidIdx });
+    setEditVideoTitle(vid.title || '');
+    setEditVideoDuration(vid.duration || '');
+    setEditVideoDesc(vid.description || '');
+    setEditVideoUrl(isAgora ? '' : safeUrl);
+    setEditVideoSourceMode(isMux ? 'keep_mux' : isAgora ? 'agora' : 'url');
+    setEditVideoAgoraChannel(vid.agoraChannel || (isAgora ? safeUrl.replace(/^agora:\/\//, '') : ''));
+    if (vid.liveScheduledAt) {
+      const d = new Date(vid.liveScheduledAt);
+      if (!Number.isNaN(d.getTime())) {
+        const pad = (n: number) => String(n).padStart(2, '0');
+        setEditVideoLiveScheduledAt(
+          `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+        );
+      } else {
+        setEditVideoLiveScheduledAt('');
+      }
+    } else {
+      setEditVideoLiveScheduledAt('');
+    }
+    setEditVideoIsLive(Boolean(vid.isLive));
+    setEditVideoError(null);
+  };
+
+  // Save Edited Video
+  const handleSaveEditVideo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingVideoTarget) return;
+    const trimmedTitle = editVideoTitle.trim();
+    if (!trimmedTitle) {
+      setEditVideoError('يرجى إدخال عنوان الفيديو.');
+      return;
+    }
+
+    const { lessonId, videoId, videoIndex } = editingVideoTarget;
+    if (editVideoSourceMode === 'url' && !editVideoUrl.trim()) {
+      setEditVideoError('يرجى إدخال رابط الفيديو.');
+      return;
+    }
+
+    const updated = lessons.map((l) => {
+      if (l.id !== lessonId) return l;
+      return {
+        ...l,
+        videos: (l.videos || []).map((v, idx) => {
+          const matches = v.id ? v.id === videoId : idx === videoIndex;
+          if (!matches) return v;
+
+          if (editVideoSourceMode === 'keep_mux') {
+            return {
+              ...v,
+              title: trimmedTitle,
+              duration: editVideoDuration.trim() || v.duration || '30 دقيقة',
+              description: editVideoDesc.trim(),
+            };
+          }
+
+          if (editVideoSourceMode === 'agora') {
+            const cleanChannel = (
+              editVideoAgoraChannel.trim() ||
+              v.agoraChannel ||
+              `live_${course.id}_${lessonId}_${Date.now()}`
+            )
+              .replace(/[^a-zA-Z0-9_-]/g, '_')
+              .slice(0, 60);
+            const parsedDate = editVideoLiveScheduledAt ? new Date(editVideoLiveScheduledAt) : null;
+            const liveIso =
+              parsedDate && !Number.isNaN(parsedDate.getTime())
+                ? parsedDate.toISOString()
+                : v.liveScheduledAt;
+            return {
+              ...v,
+              title: trimmedTitle,
+              duration: editVideoDuration.trim() || v.duration || '60 دقيقة',
+              description: editVideoDesc.trim(),
+              sourceType: 'agora' as const,
+              url: `agora://${cleanChannel}`,
+              agoraChannel: cleanChannel,
+              isLive: editVideoIsLive,
+              liveScheduledAt: liveIso,
+              muxPlaybackId: undefined,
+              muxAssetId: undefined,
+              vcdnVideoId: undefined,
+              vcdnHlsUrl: undefined,
+            };
+          }
+
+          const rawUrl = editVideoUrl.trim();
+          const isOneDrive = isOneDriveUrl(rawUrl);
+          const finalUrl = isOneDrive ? normalizeOneDriveUrl(rawUrl).url : rawUrl;
+          const isAvcap = rawUrl.includes('avcaption');
+          const isStape = /streamtape|strtape|strcloud|stape|shavetape/i.test(rawUrl);
+          const isPixeldrain = /pixeldrain\.com/i.test(rawUrl);
+          const muxMatch = rawUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
+          const vcdnMatch = rawUrl.match(/(?:\/api\/vcdn\/stream\/|vcdn:|embed\.vcdn\.me\/embed\/)([a-zA-Z0-9_-]{8,})/i);
+          const nextSourceType = muxMatch?.[1]
+            ? 'mux'
+            : vcdnMatch?.[1]
+            ? 'vcdn'
+            : isOneDrive
+            ? 'onedrive'
+            : isStape
+            ? 'streamtape'
+            : isPixeldrain
+            ? 'pixeldrain'
+            : isAvcap
+            ? 'avcaption'
+            : 'url';
+          return {
+            ...v,
+            title: trimmedTitle,
+            duration: editVideoDuration.trim() || v.duration || '30 دقيقة',
+            description: editVideoDesc.trim(),
+            url: finalUrl,
+            originalUrl: finalUrl,
+            sourceType: nextSourceType as LessonVideo['sourceType'],
+            muxPlaybackId: muxMatch?.[1] ? muxMatch[1] : undefined,
+            muxAssetId: muxMatch?.[1] ? v.muxAssetId : undefined,
+            vcdnVideoId: vcdnMatch?.[1] ? decodeURIComponent(vcdnMatch[1]) : undefined,
+            vcdnHlsUrl: vcdnMatch?.[1] ? `/api/vcdn/stream/${encodeURIComponent(decodeURIComponent(vcdnMatch[1]))}` : undefined,
+            agoraChannel: undefined,
+            isLive: undefined,
+          };
+        }),
+      };
+    });
+
+    commitLessons(updated);
+    if (previewingVideo && (previewingVideo.id === videoId || !previewingVideo.id)) {
+      const updatedVid = updated
+        .find((l) => l.id === lessonId)
+        ?.videos.find((v, idx) => (v.id ? v.id === videoId : idx === videoIndex));
+      if (updatedVid) setPreviewingVideo(updatedVid);
+    }
+    setEditingVideoTarget(null);
+    setEditVideoError(null);
+  };
+
   // Delete Video
-  const handleDeleteVideo = (lessonId: string, videoId: string) => {
+  const handleDeleteVideo = (lessonId: string, videoId: string, videoIndex?: number) => {
     const targetLesson = lessons.find((l) => l.id === lessonId);
-    const targetVideo = (targetLesson?.videos || []).find((v) => v.id === videoId);
+    const targetVideo = (targetLesson?.videos || []).find((v, idx) =>
+      videoId ? v.id === videoId : idx === videoIndex
+    );
+    let removedQuizId: string | undefined;
     if (targetVideo) {
+      removedQuizId = targetVideo.quiz?.id || targetVideo.quizId;
+      if (removedQuizId) {
+        deleteExamFromStore(removedQuizId, course.id, { skipCourseSave: true }).catch(() => {});
+      }
       const isMux =
         targetVideo.sourceType === 'mux' ||
         Boolean(targetVideo.muxAssetId) ||
@@ -1549,20 +1769,31 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         });
       }
     }
-    if (previewingVideo?.id === videoId) {
+    if (previewingVideo && (videoId ? previewingVideo.id === videoId : false)) {
       setPreviewingVideo(null);
     }
-    addDeletedVideoId(videoId);
+    if (editingVideoTarget?.lessonId === lessonId && (videoId ? editingVideoTarget.videoId === videoId : editingVideoTarget.videoIndex === videoIndex)) {
+      setEditingVideoTarget(null);
+    }
+    if (videoId) addDeletedVideoId(videoId);
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
         return {
           ...l,
-          videos: (l.videos || []).filter((v) => v.id !== videoId),
+          videos: (l.videos || [])
+            .filter((v, idx) => (videoId ? v.id !== videoId : idx !== videoIndex))
+            .map((v, idx) => ({ ...v, order: idx + 1 })),
+          exams: removedQuizId
+            ? (l.exams || []).filter((e) => e.id !== removedQuizId)
+            : l.exams,
         };
       }
       return l;
     });
-    commitLessons(updated);
+    const nextGlobalExams = removedQuizId
+      ? globalExamsRef.current.filter((e) => e.id !== removedQuizId)
+      : globalExamsRef.current;
+    commitLessons(updated, nextGlobalExams);
   };
 
   // Add PDF to Lesson
@@ -1663,7 +1894,32 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     }
   };
 
-  // Add Exam to Lesson
+  // Start Editing Lesson Exam
+  const handleStartEditExam = (lessonId: string, exam: CourseExam, examIdx: number) => {
+    setAddingExamLessonId(null);
+    setEditingExamTarget({ lessonId, examId: exam.id || '', examIndex: examIdx });
+    setExamTitle(exam.title || '');
+    setExamDuration(Number(exam.durationMinutes) || 30);
+    setExamPassingGrade(Number(exam.passingPercentage) || 60);
+    setExamMaxAttempts(Math.max(1, Number(exam.maxAttempts) || 1));
+    const normalizedQuestions: ExamQuestion[] = (exam.questions || []).map((q, qIdx) => ({
+      ...q,
+      id: q.id || `q_${Date.now()}_${qIdx}`,
+      type: q.type || 'mcq',
+      questionText: q.questionText || '',
+      questionImage: q.questionImage || '',
+      marks: Math.max(1, Number(q.marks) || 5),
+      options: q.type === 'essay' ? undefined : [0, 1, 2, 3].map((i) => q.options?.[i] || ''),
+      optionImages: q.type === 'essay' ? undefined : [0, 1, 2, 3].map((i) => q.optionImages?.[i] || ''),
+      correctOptionIndex: q.type === 'essay' ? undefined : (typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0),
+      modelAnswer: q.modelAnswer || '',
+      modelAnswerImage: q.modelAnswerImage || '',
+    }));
+    setManualQuestions(normalizedQuestions.length > 0 ? normalizedQuestions : [createManualQuestion('mcq')]);
+    setExamFormError('');
+  };
+
+  // Add or Update Exam in Lesson (or Course-level Exams when lessonId === '__course__')
   const handleAddExam = (lessonId: string, e: React.FormEvent) => {
     e.preventDefault();
     setExamFormError('');
@@ -1672,8 +1928,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       return;
     }
 
-    const targetLesson = lessons.find((l) => l.id === lessonId);
-    const lessonTitle = targetLesson?.title || 'الدرس';
+    const isCourseLevel = lessonId === '__course__';
+    const targetLesson = isCourseLevel ? undefined : lessons.find((l) => l.id === lessonId);
+    const lessonTitle = isCourseLevel ? 'امتحان شامل على الكورس' : (targetLesson?.title || 'الدرس');
 
     if (manualQuestions.length === 0) {
       setExamFormError('يرجى إضافة سؤال واحد على الأقل في الامتحان.');
@@ -1696,55 +1953,107 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       return;
     }
 
-    const questions = manualQuestions;
+    const isEditing = Boolean(editingExamTarget && editingExamTarget.lessonId === lessonId);
+    const existingExam = isEditing
+      ? isCourseLevel
+        ? globalExamsRef.current.find((ex, idx) =>
+            editingExamTarget!.examId ? ex.id === editingExamTarget!.examId : idx === editingExamTarget!.examIndex
+          )
+        : (targetLesson?.exams || []).find((ex, idx) =>
+            editingExamTarget!.examId ? ex.id === editingExamTarget!.examId : idx === editingExamTarget!.examIndex
+          )
+      : undefined;
 
-    const newExam: CourseExam = {
-      id: 'exam_' + Date.now(),
+    const savedExam: CourseExam = {
+      id: existingExam?.id || 'exam_' + Date.now(),
       courseId: course.id,
       title: examTitle.trim(),
-      lessonTitle: lessonTitle,
-      order: (targetLesson?.exams?.length || 0) + 1,
-      durationMinutes: examDuration,
-      passingPercentage: examPassingGrade,
-      maxAttempts: Math.max(1, examMaxAttempts),
+      lessonTitle: existingExam?.lessonTitle || lessonTitle,
+      order: existingExam?.order || (isCourseLevel ? globalExamsRef.current.length + 1 : (targetLesson?.exams?.length || 0) + 1),
+      durationMinutes: Math.max(5, Number(examDuration) || 30),
+      passingPercentage: Math.max(10, Math.min(100, Number(examPassingGrade) || 60)),
+      maxAttempts: Math.max(1, Number(examMaxAttempts) || 1),
       isPublished: true,
-      questions: questions,
+      questions: manualQuestions,
       isManual: true,
-      createdAt: new Date().toISOString(),
+      createdAt: existingExam?.createdAt || new Date().toISOString(),
     };
 
-    const updated = lessons.map((l) => {
-      if (l.id === lessonId) {
-        return {
-          ...l,
-          exams: [...(l.exams || []), newExam],
-        };
-      }
-      return l;
-    });
+    const updated = isCourseLevel
+      ? lessons
+      : lessons.map((l) => {
+          if (l.id !== lessonId) return l;
+          const list = [...(l.exams || [])];
+          if (isEditing && editingExamTarget) {
+            const matchIdx = list.findIndex((ex, idx) =>
+              editingExamTarget.examId ? ex.id === editingExamTarget.examId : idx === editingExamTarget.examIndex
+            );
+            if (matchIdx !== -1) {
+              list[matchIdx] = savedExam;
+            } else {
+              list.push(savedExam);
+            }
+          } else {
+            list.push(savedExam);
+          }
+          return { ...l, exams: list };
+        });
 
-    // Also update course.exams so it syncs with global course exams list (filtering out duplicates)
-    const existingGlobal = (course.exams || []).filter((e) => e.id !== newExam.id);
-    const updatedGlobalExams = [...existingGlobal, newExam];
-    saveExamToStore(newExam, course.id);
+    let updatedGlobalExams: CourseExam[];
+    if (isEditing && editingExamTarget) {
+      const idxInGlobal = globalExamsRef.current.findIndex((item, idx) =>
+        editingExamTarget.examId ? item.id === editingExamTarget.examId : idx === editingExamTarget.examIndex
+      );
+      if (idxInGlobal !== -1) {
+        updatedGlobalExams = globalExamsRef.current.map((item, idx) =>
+          idx === idxInGlobal ? savedExam : item
+        );
+      } else {
+        updatedGlobalExams = [...globalExamsRef.current.filter((item) => item.id !== savedExam.id), savedExam];
+      }
+    } else {
+      updatedGlobalExams = [...globalExamsRef.current.filter((item) => item.id !== savedExam.id), savedExam];
+    }
+
+    saveExamToStore(savedExam, course.id);
     commitLessons(updated, updatedGlobalExams);
 
     setAddingExamLessonId(null);
+    setEditingExamTarget(null);
     setExamTitle('');
     setManualQuestions([]);
     setExamFormError('');
   };
 
-  // Delete Exam from lesson (and detach any matching video quiz reference)
-  const handleDeleteExam = (lessonId: string, examId: string) => {
-    deleteExamFromStore(examId, course.id).catch(() => {});
+  // Delete Exam from lesson or course-level exams (and detach any matching video quiz reference)
+  const handleDeleteExam = (lessonId: string, examId: string, examIdx?: number) => {
+    if (examId) {
+      deleteExamFromStore(examId, course.id, { skipCourseSave: true }).catch(() => {});
+    }
+    if (
+      editingExamTarget?.lessonId === lessonId &&
+      (examId ? editingExamTarget.examId === examId : editingExamTarget.examIndex === examIdx)
+    ) {
+      setEditingExamTarget(null);
+      setExamTitle('');
+      setManualQuestions([]);
+    }
+    if (lessonId === '__course__') {
+      const nextGlobalExams = globalExamsRef.current
+        .filter((exam, idx) => (examId ? exam.id !== examId : idx !== examIdx))
+        .map((exam, idx) => ({ ...exam, order: idx + 1 }));
+      commitLessons(lessons, nextGlobalExams);
+      return;
+    }
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
         return {
           ...l,
-          exams: (l.exams || []).filter((e) => e.id !== examId),
+          exams: (l.exams || [])
+            .filter((e, idx) => (examId ? e.id !== examId : idx !== examIdx))
+            .map((e, idx) => ({ ...e, order: idx + 1 })),
           videos: (l.videos || []).map((v) =>
-            v.quiz?.id === examId || v.quizId === examId
+            examId && (v.quiz?.id === examId || v.quizId === examId)
               ? { ...v, quiz: undefined, quizId: undefined }
               : v
           ),
@@ -1752,7 +2061,10 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       }
       return l;
     });
-    commitLessons(updated, (course.exams || []).filter((exam) => exam.id !== examId));
+    const nextGlobalExams = examId
+      ? globalExamsRef.current.filter((exam) => exam.id !== examId)
+      : globalExamsRef.current;
+    commitLessons(updated, nextGlobalExams);
   };
 
   return (
@@ -1827,6 +2139,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             </div>
 
             <button
+              type="button"
               onClick={() => setIsAddingLesson(true)}
               className="px-4 py-2.5 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black text-xs transition-all shadow-md shadow-[#E31B23]/20 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
             >
@@ -1846,7 +2159,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                 <button
                   type="button"
                   onClick={() => setIsAddingLesson(false)}
-                  className="text-slate-400 hover:text-slate-600"
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   ✕
                 </button>
@@ -1879,13 +2192,13 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                 <button
                   type="button"
                   onClick={() => setIsAddingLesson(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black shadow-xs"
+                  className="px-5 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white font-black shadow-xs cursor-pointer"
                 >
                   حفظ وإضافة الدرس ✅
                 </button>
@@ -1904,8 +2217,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                 ابدأ بإضافة أول درس الآن، ثم أضف بداخله الفيديوهات وملفات الـ PDF والامتحانات.
               </p>
               <button
+                type="button"
                 onClick={() => setIsAddingLesson(true)}
-                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black hover:bg-[#B5121B] transition-all shadow-sm"
+                className="px-5 py-2.5 rounded-xl bg-[#E31B23] text-white font-black hover:bg-[#B5121B] transition-all shadow-sm cursor-pointer"
               >
                 إضافة أول درس الآن
               </button>
@@ -1931,39 +2245,59 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                         </span>
 
                         {editingLessonId === lesson.id ? (
-                          <div className="flex items-center gap-2 flex-1">
+                          <div className="flex flex-col gap-2 flex-1 max-w-xl">
+                            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                              <input
+                                type="text"
+                                value={editLessonTitle ?? ''}
+                                onChange={(e) => setEditLessonTitle(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveLessonTitle(lesson.id);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingLessonId(null);
+                                  }
+                                }}
+                                placeholder="عنوان الدرس..."
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-900 w-full bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveLessonTitle(lesson.id)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer shrink-0"
+                              >
+                                حفظ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLessonId(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
                             <input
                               type="text"
-                              value={editLessonTitle ?? ''}
-                              onChange={(e) => setEditLessonTitle(e.target.value)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-900 w-full max-w-md bg-white"
+                              value={editLessonDesc ?? ''}
+                              onChange={(e) => setEditLessonDesc(e.target.value)}
+                              placeholder="وصف الدرس (اختياري)..."
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] text-slate-700 w-full bg-white"
                             />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveLessonTitle(lesson.id)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-xs"
-                            >
-                              حفظ
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingLessonId(null)}
-                              className="px-2 py-1 text-slate-500"
-                            >
-                              إلغاء
-                            </button>
                           </div>
                         ) : (
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <h3 className="font-black text-slate-900 text-sm truncate">{lesson.title}</h3>
                               <button
+                                type="button"
                                 onClick={() => {
                                   setEditingLessonId(lesson.id);
                                   setEditLessonTitle(lesson.title || '');
+                                  setEditLessonDesc(lesson.description || '');
                                 }}
-                                className="text-slate-400 hover:text-[#B5121B] p-1"
-                                title="تعديل عنوان الدرس"
+                                className="text-slate-400 hover:text-[#B5121B] p-1 cursor-pointer"
+                                title="تعديل عنوان ووصف الدرس"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
@@ -1993,16 +2327,18 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                         </span>
 
                         <button
+                          type="button"
                           onClick={() => setExpandedLessonId(isExpanded ? null : lesson.id)}
-                          className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                          className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                           title={isExpanded ? 'طي الدرس' : 'فتح محتويات الدرس'}
                         >
                           {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
-                          className="p-1.5 rounded-xl text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15"
+                          className="p-1.5 rounded-xl text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15 cursor-pointer"
                           title="حذف الدرس كاملاً"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -2735,14 +3071,175 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                           </a>
                                         )}
                                         <button
-                                          onClick={() => handleDeleteVideo(lesson.id, vid.id)}
-                                          className="p-1.5 text-slate-400 hover:text-[#B5121B] cursor-pointer"
+                                          type="button"
+                                          onClick={() => handleStartEditVideo(lesson.id, vid, vidIdx)}
+                                          className="p-1.5 text-slate-400 hover:text-[#151515] hover:bg-slate-200/70 rounded-lg cursor-pointer"
+                                          title="تعديل بيانات الفيديو"
+                                        >
+                                          <Edit2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteVideo(lesson.id, vid.id || '', vidIdx)}
+                                          className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
                                           title="حذف الفيديو"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
                                         </button>
                                       </div>
                                     </div>
+
+                                    {/* Inline Edit Video Form */}
+                                    {editingVideoTarget?.lessonId === lesson.id &&
+                                      (vid.id
+                                        ? editingVideoTarget.videoId === vid.id
+                                        : editingVideoTarget.videoIndex === vidIdx) && (
+                                        <form
+                                          onSubmit={handleSaveEditVideo}
+                                          className="p-3 rounded-xl bg-white border border-[#E31B23]/30 space-y-2.5 animate-fadeIn"
+                                        >
+                                          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                                            <span className="font-black text-slate-900 text-[11px]">
+                                              تعديل بيانات الفيديو
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setEditingVideoTarget(null);
+                                                setEditVideoError(null);
+                                              }}
+                                              className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                                            >
+                                              ✕
+                                            </button>
+                                          </div>
+
+                                          {editVideoError && (
+                                            <p className="text-[11px] font-bold text-[#E31B23]">{editVideoError}</p>
+                                          )}
+
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <input
+                                              type="text"
+                                              required
+                                              value={editVideoTitle}
+                                              onChange={(e) => setEditVideoTitle(e.target.value)}
+                                              placeholder="عنوان الفيديو *"
+                                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+                                            />
+                                            <input
+                                              type="text"
+                                              value={editVideoDuration}
+                                              onChange={(e) => setEditVideoDuration(e.target.value)}
+                                              placeholder="المدة (مثال: 45 دقيقة)"
+                                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white"
+                                            />
+                                          </div>
+
+                                          <input
+                                            type="text"
+                                            value={editVideoDesc}
+                                            onChange={(e) => setEditVideoDesc(e.target.value)}
+                                            placeholder="وصف مختصر للفيديو (اختياري)"
+                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white"
+                                          />
+
+                                          <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                                            {(vid.sourceType === 'mux' || Boolean(vid.muxPlaybackId) || safeVidUrl.includes('stream.mux.com')) && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setEditVideoSourceMode('keep_mux')}
+                                                className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                                                  editVideoSourceMode === 'keep_mux'
+                                                    ? 'bg-[#151515] text-white border-[#151515]'
+                                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                                }`}
+                                              >
+                                                إبقاء الفيديو المرفوع الحالي
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditVideoSourceMode('url')}
+                                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                                                editVideoSourceMode === 'url'
+                                                  ? 'bg-[#E31B23] text-white border-[#E31B23]'
+                                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                                              }`}
+                                            >
+                                              رابط فيديو
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditVideoSourceMode('agora')}
+                                              className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                                                editVideoSourceMode === 'agora'
+                                                  ? 'bg-[#E31B23] text-white border-[#E31B23]'
+                                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                                              }`}
+                                            >
+                                              بث مباشر
+                                            </button>
+                                          </div>
+
+                                          {editVideoSourceMode === 'url' && (
+                                            <input
+                                              type="text"
+                                              dir="ltr"
+                                              value={editVideoUrl}
+                                              onChange={(e) => setEditVideoUrl(e.target.value)}
+                                              placeholder="https://..."
+                                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white font-mono"
+                                            />
+                                          )}
+
+                                          {editVideoSourceMode === 'agora' && (
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                              <input
+                                                type="text"
+                                                dir="ltr"
+                                                value={editVideoAgoraChannel}
+                                                onChange={(e) => setEditVideoAgoraChannel(e.target.value)}
+                                                placeholder="اسم قناة البث"
+                                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white font-mono"
+                                              />
+                                              <input
+                                                type="datetime-local"
+                                                value={editVideoLiveScheduledAt}
+                                                onChange={(e) => setEditVideoLiveScheduledAt(e.target.value)}
+                                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white"
+                                              />
+                                              <label className="sm:col-span-2 flex items-center gap-2 text-[11px] font-bold text-slate-700 cursor-pointer">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={editVideoIsLive}
+                                                  onChange={(e) => setEditVideoIsLive(e.target.checked)}
+                                                />
+                                                <span>البث شغال الآن (مباشر)</span>
+                                              </label>
+                                            </div>
+                                          )}
+
+                                          <div className="flex items-center justify-end gap-2 pt-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setEditingVideoTarget(null);
+                                                setEditVideoError(null);
+                                              }}
+                                              className="px-3 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px] cursor-pointer"
+                                            >
+                                              إلغاء
+                                            </button>
+                                            <button
+                                              type="submit"
+                                              className="px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] cursor-pointer"
+                                            >
+                                              حفظ التعديل ✅
+                                            </button>
+                                          </div>
+                                        </form>
+                                      )}
 
                                     {/* Inline Video Player Preview inside Lesson Manager */}
                                     {previewingVideo?.id === vid.id && (
@@ -3281,8 +3778,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       <ExternalLink className="w-3.5 h-3.5" />
                                     </a>
                                     <button
+                                      type="button"
                                       onClick={() => handleDeletePdf(lesson.id, pdf.id)}
-                                      className="p-1.5 text-slate-400 hover:text-[#B5121B]"
+                                      className="p-1.5 text-slate-400 hover:text-[#B5121B] cursor-pointer"
                                       title="حذف الملف"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -3305,10 +3803,18 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                             </h4>
 
                             <button
+                              type="button"
                               onClick={() => {
                                 const opening = addingExamLessonId !== lesson.id;
+                                setEditingExamTarget(null);
                                 setAddingExamLessonId(opening ? lesson.id : null);
-                                if (opening && manualQuestions.length === 0) setManualQuestions([createManualQuestion('mcq')]);
+                                if (opening) {
+                                  setExamTitle('');
+                                  setExamDuration(30);
+                                  setExamPassingGrade(60);
+                                  setExamMaxAttempts(1);
+                                  setManualQuestions([createManualQuestion('mcq')]);
+                                }
                                 setExamFormError('');
                               }}
                               className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] flex items-center gap-1 border border-emerald-200 cursor-pointer"
@@ -3318,13 +3824,30 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                             </button>
                           </div>
 
-                          {/* Add Exam Form */}
-                          {addingExamLessonId === lesson.id && (
+                          {/* Add / Edit Exam Form */}
+                          {(addingExamLessonId === lesson.id || editingExamTarget?.lessonId === lesson.id) && (
                             <form
                               onSubmit={(e) => handleAddExam(lesson.id, e)}
                               className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3 animate-fadeIn"
                             >
-                              <span className="font-black text-emerald-950 block">إنشاء امتحان تقييمي جديد مرتبط بالدرس:</span>
+                              <div className="flex items-center justify-between">
+                                <span className="font-black text-emerald-950 block">
+                                  {editingExamTarget?.lessonId === lesson.id
+                                    ? 'تعديل الامتحان والأسئلة:'
+                                    : 'إنشاء امتحان تقييمي جديد مرتبط بالدرس:'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAddingExamLessonId(null);
+                                    setEditingExamTarget(null);
+                                    setExamFormError('');
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              </div>
 
                               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                                 <div className="space-y-1 sm:col-span-1">
@@ -3566,16 +4089,22 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 {examFormError && <p className="ml-auto text-[11px] font-bold text-[#E31B23]">{examFormError}</p>}
                                 <button
                                   type="button"
-                                  onClick={() => setAddingExamLessonId(null)}
-                                  className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold"
+                                  onClick={() => {
+                                    setAddingExamLessonId(null);
+                                    setEditingExamTarget(null);
+                                    setExamFormError('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
                                 >
                                   إلغاء
                                 </button>
                                 <button
                                   type="submit"
-                                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black"
+                                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black cursor-pointer"
                                 >
-                                  حفظ الامتحان بالأسئلة ✅
+                                  {editingExamTarget?.lessonId === lesson.id
+                                    ? 'حفظ تعديلات الامتحان ✅'
+                                    : 'حفظ الامتحان بالأسئلة ✅'}
                                 </button>
                               </div>
                             </form>
@@ -3606,13 +4135,24 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     </div>
                                   </div>
 
-                                  <button
-                                    onClick={() => handleDeleteExam(lesson.id, exam.id)}
-                                    className="p-1.5 text-slate-400 hover:text-[#B5121B]"
-                                    title="حذف الامتحان"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditExam(lesson.id, exam, exIdx)}
+                                      className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                                      title="تعديل الامتحان والأسئلة"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteExam(lesson.id, exam.id || '', exIdx)}
+                                      className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
+                                      title="حذف الامتحان"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -3627,6 +4167,285 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
               })}
             </div>
           )}
+
+          {/* Course-Level Exams Section */}
+          {(() => {
+            const lessonExamIds = new Set<string>();
+            lessons.forEach((l) => {
+              (l.exams || []).forEach((le) => {
+                if (le?.id) lessonExamIds.add(le.id);
+              });
+            });
+            const standaloneCourseExams = globalExams.filter((g) => !g?.id || !lessonExamIds.has(g.id));
+            return (
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                      <HelpCircle className="w-4 h-4 text-emerald-600" />
+                      <span>الامتحانات الشاملة المرتبطة بالكورس ({standaloneCourseExams.length})</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      الامتحانات العامة والتسلسلية على مستوى الكورس (يمكنك تعديلها أو حذفها من هنا)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const opening = addingExamLessonId !== '__course__';
+                      setEditingExamTarget(null);
+                      setAddingExamLessonId(opening ? '__course__' : null);
+                      if (opening) {
+                        setExamTitle('');
+                        setExamDuration(30);
+                        setExamPassingGrade(60);
+                        setExamMaxAttempts(1);
+                        setManualQuestions([createManualQuestion('mcq')]);
+                      }
+                      setExamFormError('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black text-xs flex items-center gap-1.5 border border-emerald-200 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>إضافة امتحان شامل للكورس 📝</span>
+                  </button>
+                </div>
+
+                {(addingExamLessonId === '__course__' || editingExamTarget?.lessonId === '__course__') && (
+                  <form
+                    onSubmit={(e) => handleAddExam('__course__', e)}
+                    className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3 animate-fadeIn"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-emerald-950 block">
+                        {editingExamTarget?.lessonId === '__course__'
+                          ? 'تعديل الامتحان الشامل والأسئلة:'
+                          : 'إنشاء امتحان شامل جديد للكورس:'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingExamLessonId(null);
+                          setEditingExamTarget(null);
+                          setExamFormError('');
+                        }}
+                        className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="space-y-1 sm:col-span-1">
+                        <label className="font-bold text-slate-700 block">عنوان الامتحان *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="مثال: امتحان شامل على الوحدة"
+                          value={examTitle}
+                          onChange={(e) => setExamTitle(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-bold text-slate-700 block">المدة (بالدقائق)</label>
+                        <input
+                          type="number"
+                          min="5"
+                          value={examDuration}
+                          onChange={(e) => setExamDuration(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-bold text-slate-700 block">نسبة النجاح %</label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="100"
+                          value={examPassingGrade}
+                          onChange={(e) => setExamPassingGrade(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-bold text-slate-700 block">عدد المحاولات المسموحة</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="10"
+                          value={examMaxAttempts}
+                          onChange={(e) => setExamMaxAttempts(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-900 bg-white font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-[#E31B23]/20 bg-white p-3 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-[#151515] text-sm">
+                          أسئلة الامتحان ({manualQuestions.length})
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setManualQuestions((current) => [...current, createManualQuestion('mcq')])}
+                            className="rounded-lg bg-[#E31B23]/10 px-2.5 py-1 text-[11px] font-black text-[#151515] hover:bg-[#E31B23]/25 cursor-pointer"
+                          >
+                            + سؤال اختيار من متعدد
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setManualQuestions((current) => [...current, createManualQuestion('essay')])}
+                            className="rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-black text-amber-800 hover:bg-amber-200 cursor-pointer"
+                          >
+                            + سؤال مقالي
+                          </button>
+                        </div>
+                      </div>
+
+                      {manualQuestions.map((question, questionIndex) => (
+                        <div key={question.id} className="rounded-xl border border-slate-200 p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <b className="text-xs text-slate-800">
+                              السؤال {questionIndex + 1} ({question.type === 'mcq' ? 'اختيار من متعدد' : 'سؤال مقالي'})
+                            </b>
+                            <button
+                              type="button"
+                              onClick={() => setManualQuestions((current) => current.filter((_, index) => index !== questionIndex))}
+                              className="text-[10px] font-bold text-[#E31B23] hover:underline cursor-pointer"
+                            >
+                              حذف السؤال
+                            </button>
+                          </div>
+                          <textarea
+                            value={question.questionText ?? ''}
+                            onChange={(event) => updateManualQuestion(questionIndex, { questionText: event.target.value })}
+                            rows={2}
+                            placeholder="نص السؤال..."
+                            className="w-full rounded-lg border border-slate-200 p-2 text-xs"
+                          />
+                          <div className="flex items-center gap-3">
+                            <label className="block text-[10px] font-bold text-slate-700">
+                              الدرجة:
+                              <input
+                                type="number"
+                                min="1"
+                                value={question.marks ?? 1}
+                                onChange={(event) => updateManualQuestion(questionIndex, { marks: Math.max(1, Number(event.target.value) || 1) })}
+                                className="mr-1 w-20 rounded-lg border border-slate-200 p-1.5 text-xs text-center"
+                              />
+                            </label>
+                          </div>
+                          {question.type === 'mcq' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {(question.options || []).map((option, optionIndex) => (
+                                <div key={optionIndex} className="rounded-lg border border-slate-200 p-1.5 bg-slate-50 flex items-center gap-1.5">
+                                  <input
+                                    type="radio"
+                                    name={`course-correct-${question.id}`}
+                                    checked={question.correctOptionIndex === optionIndex}
+                                    onChange={() => updateManualQuestion(questionIndex, { correctOptionIndex: optionIndex })}
+                                  />
+                                  <input
+                                    value={option ?? ''}
+                                    onChange={(event) =>
+                                      updateManualQuestion(questionIndex, {
+                                        options: (question.options || []).map((item, index) =>
+                                          index === optionIndex ? event.target.value : item
+                                        ),
+                                      })
+                                    }
+                                    placeholder={`الخيار ${optionIndex + 1}`}
+                                    className="min-w-0 flex-1 text-xs outline-none bg-transparent"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      {examFormError && <p className="ml-auto text-[11px] font-bold text-[#E31B23]">{examFormError}</p>}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingExamLessonId(null);
+                          setEditingExamTarget(null);
+                          setExamFormError('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black cursor-pointer"
+                      >
+                        {editingExamTarget?.lessonId === '__course__'
+                          ? 'حفظ تعديلات الامتحان ✅'
+                          : 'حفظ الامتحان بالأسئلة ✅'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {standaloneCourseExams.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {standaloneCourseExams.map((exam, exIdx) => {
+                      const globalIdx = globalExams.findIndex((g) => (exam.id ? g.id === exam.id : g === exam));
+                      return (
+                        <div
+                          key={`${exam.id || 'course-exam'}-${exIdx}`}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2 hover:bg-slate-50"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <HelpCircle className="w-3.5 h-3.5" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 text-xs truncate">
+                                {exIdx + 1}. {exam.title}
+                              </div>
+                              <div className="text-[10px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                <span>{exam.durationMinutes} دقيقة</span>
+                                <span>• {(exam.questions || []).length} أسئلة</span>
+                                <span>• نجاح {exam.passingPercentage}%</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditExam('__course__', exam, globalIdx >= 0 ? globalIdx : exIdx)}
+                              className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                              title="تعديل الامتحان والأسئلة"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteExam('__course__', exam.id || '', globalIdx >= 0 ? globalIdx : exIdx)}
+                              className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
+                              title="حذف الامتحان"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 italic">لا توجد امتحانات شاملة مستقلة على الكورس حالياً.</p>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Full Page Footer */}
@@ -3635,6 +4454,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
             💡 يتم حفظ كافة الدروس والمحتويات تلقائياً في بيانات الكورس والمنصة.
           </span>
           <button
+            type="button"
             onClick={handleSafeClose}
             className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs cursor-pointer shadow-xs"
           >

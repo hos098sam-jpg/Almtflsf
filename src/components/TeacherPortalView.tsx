@@ -44,6 +44,7 @@ import type {
 } from '../types';
 import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 import { computeTeacherStats, reorderList, computeDiscountPercentage, generateCourseAccessCodes } from '../../apps/teacher-app/src/utils/teacherHelpers';
+import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 
 interface TeacherPortalViewProps {
   currentUser: User;
@@ -208,19 +209,28 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
 
   // Save courses array to server helper
   const persistCourses = async (nextCourses: Course[], msg = 'تم حفظ التعديلات بنجاح.') => {
+    const bumpedCourses = nextCourses.map((c) =>
+      c._isCatalogSummary
+        ? c
+        : {
+            ...c,
+            updatedAt: new Date().toISOString(),
+            revision: Number((c as any).revision || 1) + 1,
+          }
+    );
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/courses/save', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ courses: nextCourses }),
+        body: JSON.stringify({ courses: bumpedCourses }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         notify(data?.error || 'تعذر حفظ الكورسات على السيرفر.', true);
         return false;
       }
-      onUpdateCourses(nextCourses, false);
+      onUpdateCourses(bumpedCourses, false);
       notify(msg);
       return true;
     } catch {
@@ -498,72 +508,20 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
 
       {/* Active Content: Studio or Tabs */}
       {studioCourseId && activeStudioCourse ? (
-        <div className="space-y-5 bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-5 sm:p-6 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-4">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setStudioCourseId(null)}
-                className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-slate-200 dark:bg-[#0D0D0F] dark:hover:bg-neutral-800 text-xs font-bold cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4 rotate-180" />
-              </button>
-              <div>
-                <h2 className="text-base font-black text-[#151515] dark:text-white">
-                  استوديو محتوى: {activeStudioCourse.title}
-                </h2>
-                <p className="text-xs text-[#52525B] dark:text-neutral-400">
-                  {(activeStudioCourse.lessons || []).length} درس · {(activeStudioCourse.exams || []).length} امتحان شامل
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setQuickCourseId(activeStudioCourse.id);
-                setActiveTab('upload_lesson');
-                setStudioCourseId(null);
-              }}
-              className="px-4 py-2 rounded-xl bg-[#E31B23] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>+ رفع درس جديد في هذا الكورس</span>
-            </button>
-          </div>
-
-          {/* Lessons List in Studio */}
-          <div className="space-y-3">
-            {(activeStudioCourse.lessons || []).map((l, i) => (
-              <div
-                key={l.id}
-                className="p-4 rounded-2xl bg-[#F3F4F6]/70 dark:bg-[#0D0D0F] border border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div>
-                  <h3 className="text-sm font-black text-[#151515] dark:text-white">
-                    {i + 1}. {l.title}
-                  </h3>
-                  <p className="text-xs text-[#52525B] dark:text-neutral-400 mt-0.5">
-                    {l.videos?.length || 0} فيديو · {l.pdfs?.length || 0} ملزمة PDF · {l.exams?.length || 0} امتحان
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const nextLessons = (activeStudioCourse.lessons || []).filter((item) => item.id !== l.id);
-                      const updated: Course = { ...activeStudioCourse, lessons: nextLessons, updatedAt: new Date().toISOString() };
-                      const updatedList = courses.map((c) => (c.id === updated.id ? updated : c));
-                      await persistCourses(updatedList, 'تم حذف الدرس.');
-                    }}
-                    className="p-2 rounded-xl hover:bg-[#E31B23]/10 text-neutral-400 hover:text-[#E31B23] cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <CourseLessonManagerModal
+          course={activeStudioCourse}
+          currentUser={currentUser}
+          isOpen={true}
+          standalonePage={false}
+          onClose={() => setStudioCourseId(null)}
+          onSaveCourse={(updatedCourse) => {
+            const exists = courses.some((c) => c.id === updatedCourse.id);
+            const nextList = exists
+              ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+              : [updatedCourse, ...courses];
+            onUpdateCourses(nextList, true);
+          }}
+        />
       ) : (
         <>
           {/* TAB 1: OVERVIEW */}
@@ -833,15 +791,24 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
                     <span>امتحان الدرس (اختياري)</span>
                   </span>
                   {quickStagedExam ? (
-                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-[#16161A] border border-emerald-200 text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                      <span>{quickStagedExam.title} ({quickStagedExam.questions.length} سؤال)</span>
-                      <button
-                        type="button"
-                        onClick={() => setQuickStagedExam(null)}
-                        className="text-[#E31B23] text-xs hover:underline cursor-pointer"
-                      >
-                        إزالة
-                      </button>
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-[#16161A] border border-emerald-200 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                      <span className="truncate">{quickStagedExam.title} ({quickStagedExam.questions.length} سؤال)</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setIsExamModalOpen(true)}
+                          className="text-sky-600 text-xs hover:underline cursor-pointer"
+                        >
+                          تعديل
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickStagedExam(null)}
+                          className="text-[#E31B23] text-xs hover:underline cursor-pointer"
+                        >
+                          إزالة
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <button

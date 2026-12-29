@@ -766,50 +766,115 @@ export async function syncExamToServer(exam: CourseExam): Promise<boolean> {
   }
 }
 
-function mergeLessonsList(baseLessons: CourseLesson[] = [], incLessons: CourseLesson[] = []): CourseLesson[] {
+function mergeLessonsList(
+  olderLessons: CourseLesson[] = [],
+  newerLessons: CourseLesson[] = [],
+  options?: { authoritativeNewer?: boolean }
+): CourseLesson[] {
+  const authoritativeNewer = Boolean(options?.authoritativeNewer);
+  const olderById = new Map<string, CourseLesson>();
+  (olderLessons || []).forEach((l) => {
+    if (l?.id) olderById.set(l.id, l);
+  });
+
+  const mergeVideoRecord = (prev: LessonVideo | undefined, next: LessonVideo): LessonVideo => {
+    if (!prev) return next;
+    const nextUrl = typeof next.url === 'string' ? next.url : '';
+    const nextIsExplicitExternal =
+      Boolean(nextUrl) &&
+      Boolean(next.sourceType) &&
+      next.sourceType !== 'mux' &&
+      !nextUrl.includes('stream.mux.com');
+    const resolvedMuxPlaybackId = nextIsExplicitExternal
+      ? undefined
+      : next.muxPlaybackId || (!nextUrl ? prev.muxPlaybackId : undefined);
+    const resolvedMuxAssetId = nextIsExplicitExternal
+      ? undefined
+      : next.muxAssetId || (!nextUrl ? prev.muxAssetId : undefined);
+    const resolvedUrl =
+      nextUrl ||
+      prev.url ||
+      (resolvedMuxPlaybackId ? `https://stream.mux.com/${resolvedMuxPlaybackId}.m3u8` : '');
+    const resolvedSourceType =
+      next.sourceType && (next.sourceType !== 'url' || nextIsExplicitExternal)
+        ? next.sourceType
+        : resolvedMuxPlaybackId
+        ? 'mux'
+        : prev.sourceType || next.sourceType;
+    return {
+      ...prev,
+      ...next,
+      url: resolvedUrl,
+      ...(!nextIsExplicitExternal && ((next as any).originalUrl || (prev as any).originalUrl)
+        ? { originalUrl: (next as any).originalUrl || (prev as any).originalUrl }
+        : {}),
+      ...(resolvedSourceType ? { sourceType: resolvedSourceType } : {}),
+      ...(resolvedMuxPlaybackId ? { muxPlaybackId: resolvedMuxPlaybackId } : { muxPlaybackId: undefined }),
+      ...(resolvedMuxAssetId ? { muxAssetId: resolvedMuxAssetId } : { muxAssetId: undefined }),
+      ...(next.vcdnVideoId || (!nextUrl && prev.vcdnVideoId)
+        ? { vcdnVideoId: next.vcdnVideoId || prev.vcdnVideoId }
+        : {}),
+      ...(next.vcdnHlsUrl || (!nextUrl && prev.vcdnHlsUrl)
+        ? { vcdnHlsUrl: next.vcdnHlsUrl || prev.vcdnHlsUrl }
+        : {}),
+    };
+  };
+
+  if (authoritativeNewer) {
+    return (newerLessons || [])
+      .filter((l) => l && l.id)
+      .map((n, idx) => {
+        const prevLesson = olderById.get(n.id);
+        if (!prevLesson) return n;
+
+        const prevVideoById = new Map<string, LessonVideo>();
+        (prevLesson.videos || []).forEach((v) => {
+          if (v?.id) prevVideoById.set(v.id, v);
+        });
+        const nextVideos = (n.videos || [])
+          .filter(Boolean)
+          .map((v) => (v?.id ? mergeVideoRecord(prevVideoById.get(v.id), v) : v))
+          .sort((x, y) => (x.order || 0) - (y.order || 0));
+
+        const prevPdfById = new Map<string, LessonPdf>();
+        (prevLesson.pdfs || []).forEach((p) => {
+          if (p?.id) prevPdfById.set(p.id, p);
+        });
+        const nextPdfs = (n.pdfs || []).map((p) => {
+          if (!p?.id) return p;
+          const prevPdf = prevPdfById.get(p.id);
+          return prevPdf && !p.fileUrl ? { ...p, fileUrl: prevPdf.fileUrl } : p;
+        });
+
+        return {
+          ...prevLesson,
+          ...n,
+          order: n.order ?? idx + 1,
+          videos: nextVideos,
+          pdfs: nextPdfs,
+          exams: Array.isArray(n.exams) ? n.exams : [],
+        };
+      })
+      .sort((x, y) => (x.order || 0) - (y.order || 0));
+  }
+
   const lessonMap = new Map<string, CourseLesson>();
-  (incLessons || []).forEach((l) => { if (l?.id) lessonMap.set(l.id, l); });
-  (baseLessons || []).forEach((b) => {
+  (olderLessons || []).forEach((l) => { if (l?.id) lessonMap.set(l.id, l); });
+  (newerLessons || []).forEach((b) => {
     if (!b?.id) return;
     const existing = lessonMap.get(b.id);
     if (!existing) {
       lessonMap.set(b.id, b);
     } else {
-      // Merge videos so newly added videos and existing URLs/Mux IDs are never lost
-      const mergeVideoRecord = (prev: LessonVideo | undefined, next: LessonVideo): LessonVideo => {
-        if (!prev) return next;
-        const resolvedMuxPlaybackId = next.muxPlaybackId || prev.muxPlaybackId;
-        const resolvedMuxAssetId = next.muxAssetId || prev.muxAssetId;
-        const resolvedUrl = next.url || prev.url || (resolvedMuxPlaybackId ? `https://stream.mux.com/${resolvedMuxPlaybackId}.m3u8` : '');
-        const resolvedSourceType =
-          (next.sourceType && next.sourceType !== 'url')
-            ? next.sourceType
-            : resolvedMuxPlaybackId
-            ? 'mux'
-            : (prev.sourceType || next.sourceType);
-        return {
-          ...prev,
-          ...next,
-          url: resolvedUrl,
-          ...((next as any).originalUrl || (prev as any).originalUrl ? { originalUrl: (next as any).originalUrl || (prev as any).originalUrl } : {}),
-          ...(resolvedSourceType ? { sourceType: resolvedSourceType } : {}),
-          ...(resolvedMuxPlaybackId ? { muxPlaybackId: resolvedMuxPlaybackId } : {}),
-          ...(resolvedMuxAssetId ? { muxAssetId: resolvedMuxAssetId } : {}),
-          ...(next.vcdnVideoId || prev.vcdnVideoId ? { vcdnVideoId: next.vcdnVideoId || prev.vcdnVideoId } : {}),
-          ...(next.vcdnHlsUrl || prev.vcdnHlsUrl ? { vcdnHlsUrl: next.vcdnHlsUrl || prev.vcdnHlsUrl } : {}),
-        };
-      };
       const videoMap = new Map<string, LessonVideo>();
       (existing.videos || []).forEach((v) => { if (v?.id) videoMap.set(v.id, v); });
       (b.videos || []).forEach((v) => { if (v?.id) videoMap.set(v.id, mergeVideoRecord(videoMap.get(v.id), v)); });
       const mergedVideos = Array.from(videoMap.values()).sort((x, y) => (x.order || 0) - (y.order || 0));
 
-      // Merge PDFs
       const pdfMap = new Map<string, LessonPdf>();
       (existing.pdfs || []).forEach((p) => { if (p?.id) pdfMap.set(p.id, p); });
       (b.pdfs || []).forEach((p) => { if (p?.id) pdfMap.set(p.id, p); });
 
-      // Merge exams
       const examMap = new Map<string, CourseExam>();
       (existing.exams || []).forEach((e) => { if (e?.id) examMap.set(e.id, e); });
       (b.exams || []).forEach((e) => { if (e?.id) examMap.set(e.id, e); });
@@ -917,9 +982,13 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
 
       const isIncomingNewer =
         incRev > baseRev || (incRev === baseRev && incTime > baseTime && incTime > 0);
+      const isBaseNewer =
+        baseRev > incRev || (baseRev === incRev && baseTime > incTime && baseTime > 0);
 
       if (isIncomingNewer) {
-        const mergedLessons = mergeLessonsList(base.lessons || [], inc.lessons || []).map((l) => ({
+        const mergedLessons = mergeLessonsList(base.lessons || [], inc.lessons || [], {
+          authoritativeNewer: true,
+        }).map((l) => ({
           ...l,
           videos: cleanLessonVideos(l.videos),
         }));
@@ -927,10 +996,13 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
           ...base,
           ...inc,
           lessons: mergedLessons,
+          exams: Array.isArray(inc.exams) ? inc.exams : [],
           _isCatalogSummary: false,
         });
       } else {
-        const mergedLessons = mergeLessonsList(inc.lessons || [], base.lessons || []).map((l) => ({
+        const mergedLessons = mergeLessonsList(inc.lessons || [], base.lessons || [], {
+          authoritativeNewer: isBaseNewer,
+        }).map((l) => ({
           ...l,
           videos: cleanLessonVideos(l.videos),
         }));
@@ -938,6 +1010,7 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
           ...inc,
           ...base,
           lessons: mergedLessons,
+          exams: Array.isArray(base.exams) ? base.exams : inc.exams || [],
           _isCatalogSummary: false,
         });
       }
@@ -1245,7 +1318,11 @@ export function saveExamToStore(exam: CourseExam, targetCourseId?: string): { su
   }
 }
 
-export async function deleteExamFromStore(examId: string, courseId?: string): Promise<{ success: boolean; allExams: CourseExam[] }> {
+export async function deleteExamFromStore(
+  examId: string,
+  courseId?: string,
+  options?: { skipCourseSave?: boolean }
+): Promise<{ success: boolean; allExams: CourseExam[] }> {
   try {
     if (!examId) return { success: false, allExams: [] };
     addDeletedExamId(examId);
@@ -1254,27 +1331,29 @@ export async function deleteExamFromStore(examId: string, courseId?: string): Pr
     const currentExams = getSavedExams().filter((e) => e && e.id !== examId);
     setSecureCache(STORAGE_KEYS.EXAMS_STORE, currentExams);
 
-    // 2. Remove from courses in local storage
-    const currentCourses = getSavedCourses();
-    const updatedCourses = currentCourses.map((c) => {
-      const cExams = (c.exams || []).filter((e) => e && e.id !== examId);
-      const cLessons = (c.lessons || []).map((l) => ({
-        ...l,
-        exams: (l.exams || []).filter((e) => e && e.id !== examId),
-        videos: (l.videos || []).map((v) =>
-          v && (v.quiz?.id === examId || v.quizId === examId)
-            ? { ...v, quiz: undefined, quizId: undefined }
-            : v
-        ),
-      }));
-      return {
-        ...c,
-        exams: cExams,
-        lessons: cLessons,
-        updatedAt: new Date().toISOString(),
-      };
-    });
-    saveCourses(updatedCourses);
+    // 2. Remove from courses in local storage (skip when caller commits full course immediately)
+    if (!options?.skipCourseSave) {
+      const currentCourses = getSavedCourses();
+      const updatedCourses = currentCourses.map((c) => {
+        const cExams = (c.exams || []).filter((e) => e && e.id !== examId);
+        const cLessons = (c.lessons || []).map((l) => ({
+          ...l,
+          exams: (l.exams || []).filter((e) => e && e.id !== examId),
+          videos: (l.videos || []).map((v) =>
+            v && (v.quiz?.id === examId || v.quizId === examId)
+              ? { ...v, quiz: undefined, quizId: undefined }
+              : v
+          ),
+        }));
+        return {
+          ...c,
+          exams: cExams,
+          lessons: cLessons,
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      saveCourses(updatedCourses);
+    }
 
     // 3. Delete from Server
     const headers = await getClientAuthHeaders();

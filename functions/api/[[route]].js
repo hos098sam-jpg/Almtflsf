@@ -5131,22 +5131,44 @@ export const onRequest = async (context) => {
           videos: (l.videos || []).map((v) => {
             const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
             const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
-            const muxPlaybackId = v?.muxPlaybackId || muxMatch?.[1] || nextMedia.videos[v?.id]?.muxPlaybackId || '';
-            const isAgora = v?.sourceType === 'agora' || Boolean(v?.agoraChannel || nextMedia.videos[v?.id]?.agoraChannel) || candidateUrl.startsWith('agora://');
-            const effectiveSourceType = muxPlaybackId ? 'mux' : isAgora ? 'agora' : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
+            const isExplicitNonMuxUrl =
+              Boolean(candidateUrl) &&
+              Boolean(v?.sourceType) &&
+              v.sourceType !== 'mux' &&
+              !candidateUrl.includes('stream.mux.com');
+            const muxPlaybackId = isExplicitNonMuxUrl
+              ? ''
+              : (v?.muxPlaybackId || muxMatch?.[1] || (!candidateUrl ? nextMedia.videos[v?.id]?.muxPlaybackId : '') || '');
+            const isAgora =
+              v?.sourceType === 'agora' ||
+              Boolean(v?.agoraChannel || (!isExplicitNonMuxUrl && !candidateUrl && nextMedia.videos[v?.id]?.agoraChannel)) ||
+              candidateUrl.startsWith('agora://');
+            const effectiveSourceType = muxPlaybackId
+              ? 'mux'
+              : isAgora
+              ? 'agora'
+              : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
             if (v?.id) {
               nextMedia.videos[v.id] = {
                 id: v.id,
                 title: v.title || '',
-                url: v.url || nextMedia.videos[v.id]?.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
-                originalUrl: v.originalUrl || nextMedia.videos[v.id]?.originalUrl || undefined,
+                url:
+                  v.url ||
+                  (!isExplicitNonMuxUrl ? nextMedia.videos[v.id]?.url : '') ||
+                  (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                originalUrl:
+                  v.originalUrl || (!isExplicitNonMuxUrl ? nextMedia.videos[v.id]?.originalUrl : undefined) || undefined,
                 sourceType: effectiveSourceType || 'mux',
-                ...(v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel ? { agoraChannel: v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel } : {}),
+                ...(isAgora && (v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel)
+                  ? { agoraChannel: v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel }
+                  : {}),
                 muxPlaybackId,
-                muxAssetId: v.muxAssetId || nextMedia.videos[v.id]?.muxAssetId || '',
-                vcdnHlsUrl: v.vcdnHlsUrl || nextMedia.videos[v.id]?.vcdnHlsUrl || '',
-                vcdnEmbedUrl: v.vcdnEmbedUrl || nextMedia.videos[v.id]?.vcdnEmbedUrl || '',
-                vcdnVideoId: v.vcdnVideoId || nextMedia.videos[v.id]?.vcdnVideoId || '',
+                muxAssetId: isExplicitNonMuxUrl
+                  ? ''
+                  : (v.muxAssetId || (!candidateUrl ? nextMedia.videos[v.id]?.muxAssetId : '') || ''),
+                vcdnHlsUrl: v.vcdnHlsUrl || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnHlsUrl : '') || '',
+                vcdnEmbedUrl: v.vcdnEmbedUrl || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnEmbedUrl : '') || '',
+                vcdnVideoId: v.vcdnVideoId || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnVideoId : '') || '',
               };
             }
             return {
