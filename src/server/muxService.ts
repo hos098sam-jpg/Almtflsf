@@ -81,12 +81,12 @@ function resolveAccountCredentials(idx: 1 | 2): { tokenId: string; tokenSecret: 
       process.env.MUX_TOKEN_SECRET_1?.trim() ||
       process.env.MUX_TOKEN_SECRET?.trim() ||
       '';
-    return { tokenId, tokenSecret, label: rt1?.label?.trim() || 'حساب Mux الأساسي' };
+    return { tokenId, tokenSecret, label: rt1?.label?.trim() || 'حساب الفيديو الأساسي' };
   }
   const rt2 = runtimeMuxConfig.account2;
   const tokenId = rt2?.tokenId?.trim() || process.env.MUX_TOKEN_ID_2?.trim() || '';
   const tokenSecret = rt2?.tokenSecret?.trim() || process.env.MUX_TOKEN_SECRET_2?.trim() || '';
-  return { tokenId, tokenSecret, label: rt2?.label?.trim() || 'حساب Mux الاحتياطي' };
+  return { tokenId, tokenSecret, label: rt2?.label?.trim() || 'حساب الفيديو الاحتياطي' };
 }
 
 function getEffectiveSigningKeys(): { kid: string; privateKey: string } {
@@ -154,7 +154,7 @@ function getMuxAuthHeader(preferredIndex?: 1 | 2): string {
 
   const chosen = primary.tokenId && primary.tokenSecret ? primary : secondary;
   if (!chosen.tokenId || !chosen.tokenSecret) {
-    throw new Error('إعدادات Mux غير مكتملة: أضف MUX_TOKEN_ID و MUX_TOKEN_SECRET في أسرار الخادم أو من لوحة الإعدادات.');
+    throw new Error('إعدادات خدمة الفيديو غير مكتملة: أضف مفاتيح خدمة الفيديو في أسرار الخادم أو من لوحة الإعدادات.');
   }
   const auth = Buffer.from(`${chosen.tokenId}:${chosen.tokenSecret}`).toString('base64');
   return `Basic ${auth}`;
@@ -207,7 +207,7 @@ export async function createMuxDirectUpload(title?: string): Promise<MuxDirectUp
 
     const data = response.data?.data;
     if (!data || !data.id || !data.url) {
-      throw new Error('فشل إنشاء جلسة الرفع على Mux.');
+      throw new Error('فشل إنشاء جلسة الرفع على سيرفر الفيديو.');
     }
 
     return {
@@ -253,7 +253,7 @@ export async function createMuxSigningKey(): Promise<{ success: boolean; signing
     );
     const data = res.data?.data;
     if (!data?.id || !data?.private_key) {
-      return { success: false, error: 'لم يرجع Mux بيانات مفتاح التوقيع بشكل صحيح.' };
+      return { success: false, error: 'لم يرجع الفيديو بيانات مفتاح التوقيع بشكل صحيح.' };
     }
     runtimeMuxConfig.signingKeyId = String(data.id).trim();
     runtimeMuxConfig.signingPrivateKey = String(data.private_key).trim();
@@ -263,7 +263,7 @@ export async function createMuxSigningKey(): Promise<{ success: boolean; signing
   } catch (err: any) {
     return {
       success: false,
-      error: err?.response?.data?.error?.messages?.[0] || err?.response?.data?.error?.message || err?.message || 'فشل إنشاء مفتاح التوقيع على Mux.',
+      error: err?.response?.data?.error?.messages?.[0] || err?.response?.data?.error?.message || err?.message || 'فشل إنشاء مفتاح التوقيع على سيرفر الفيديو.',
     };
   }
 }
@@ -330,7 +330,7 @@ export async function getMuxAsset(assetId: string): Promise<MuxAssetInfo> {
 
   const asset = res.data?.data;
   if (!asset) {
-    throw new Error('لم يتم العثور على الفيديو في Mux.');
+    throw new Error('لم يتم العثور على الفيديو في سيرفر الفيديو.');
   }
 
   const matchedPlayback =
@@ -407,7 +407,7 @@ export async function uploadLocalFileToMux(filePath: string, title?: string): Pr
   }
 
   if (!playbackUrl) {
-    throw new Error('تم رفع الفيديو إلى Mux بنجاح، جاري استخراج رابط التشغيل...');
+    throw new Error('تم رفع الفيديو إلى سيرفر الفيديو بنجاح، جاري استخراج رابط التشغيل...');
   }
 
   return {
@@ -605,7 +605,7 @@ export async function deleteMuxAsset(params: { assetId?: string; playbackId?: st
   if (authHeaders.length === 0) {
     return {
       success: false,
-      error: 'إعدادات Mux (MUX_TOKEN_ID و MUX_TOKEN_SECRET) غير مضافة على الخادم.',
+      error: 'إعدادات خدمة الفيديو (مفاتيح خدمة الفيديو) غير مضافة على الخادم.',
     };
   }
 
@@ -630,7 +630,7 @@ export async function deleteMuxAsset(params: { assetId?: string; playbackId?: st
           err?.response?.data?.error?.messages?.[0] ||
           err?.response?.data?.error?.message ||
           err?.message ||
-          'فشل حذف الفيديو من Mux.';
+          'فشل حذف الفيديو من سيرفر الفيديو.';
         if (httpStatus === 401 || httpStatus === 403) {
           continue;
         }

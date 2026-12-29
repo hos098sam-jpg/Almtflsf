@@ -521,7 +521,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setAgoraConfig(data);
-        showToast(data.message || `تم التبديل إلى حساب Agora #${target}`, 'success');
+        showToast(data.message || `تم التبديل إلى حساب البث المباشر #${target}`, 'success');
       }
     } catch {}
   };
@@ -572,7 +572,7 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {isStaff && agoraConfig && (
             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold">
-              <span className="px-2 text-slate-600 dark:text-slate-300">حساب Agora:</span>
+              <span className="px-2 text-slate-600 dark:text-slate-300">حساب البث المباشر:</span>
               <button
                 type="button"
                 onClick={() => handleSwitchAgoraAccount(1)}
@@ -625,9 +625,9 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         <div className="p-4 rounded-2xl bg-[#E31B23]/10 border border-[#E31B23]/30 text-[#151515] dark:text-white text-xs font-bold flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 shrink-0 text-[#E31B23] mt-0.5" />
           <div className="space-y-1">
-            <p className="font-black text-[#E31B23]">حساب البث المباشر (Agora) غير مربوط بعد على هذا الخادم</p>
+            <p className="font-black text-[#E31B23]">حساب البث المباشر غير مربوط بعد على هذا الخادم</p>
             <p className="text-[11px] text-slate-700 dark:text-neutral-300 leading-relaxed">
-              لن يعمل بث الصوت ومشاركة الشاشة إلا بعد إضافة متغير البيئة <span className="font-mono font-black">AGORA_APP_ID_1</span> (و <span className="font-mono font-black">AGORA_APP_CERTIFICATE_1</span>) في إعدادات الخادم أو Cloudflare Pages.
+              لن يعمل بث الصوت ومشاركة الشاشة إلا بعد إضافة متغير البيئة <span className="font-mono font-black">إعدادات البث المباشر</span> (و <span className="font-mono font-black"></span>) في إعدادات الخادم أو Cloudflare Pages.
             </p>
           </div>
         </div>

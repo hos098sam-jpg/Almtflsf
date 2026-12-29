@@ -325,7 +325,7 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
       });
       const initData = await initRes.json().catch(() => ({}));
       if (!initRes.ok || !initData?.uploadUrl) {
-        notify(initData?.error || 'تعذر بدء الرفع على Mux.', true);
+        notify(initData?.error || 'تعذر بدء الرفع على سيرفر الفيديو.', true);
         return;
       }
 
@@ -341,7 +341,7 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
           if (xhr.status >= 200 && xhr.status < 300) resolve();
           else reject(new Error(`فشل رفع الفيديو (${xhr.status})`));
         };
-        xhr.onerror = () => reject(new Error('تعذر الاتصال بـ Mux'));
+        xhr.onerror = () => reject(new Error('تعذر الاتصال بخدمة الفيديو'));
         xhr.send(file);
       });
 
@@ -358,7 +358,7 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
             url: stData.playbackUrl || `https://stream.mux.com/${stData.playbackId}.m3u8`,
             fileName: file.name,
           });
-          notify('تم رفع ومعالجة الفيديو على Mux بنجاح!');
+          notify('تم رفع ومعالجة الفيديو على سيرفر الفيديو بنجاح!');
           return;
         }
       }
@@ -740,7 +740,7 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
                         quickVideoMode === 'mux' ? 'bg-[#E31B23] text-white' : 'text-[#52525B] dark:text-neutral-400'
                       }`}
                     >
-                      رفع على Mux
+                      رفع على سيرفر الفيديو
                     </button>
                     <button
                       type="button"
@@ -764,7 +764,7 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
                           <CheckCircle2 className="w-4 h-4" /> تم رفع الفيديو جاهزاً على Mux
                         </span>
                       ) : (
-                        <span>اختاري ملف الفيديو للرفع المباشر على سيرفر Mux</span>
+                        <span>اختاري ملف الفيديو للرفع المباشر على سيرفر الفيديو</span>
                       )}
                     </div>
                     <label className="px-4 py-2 rounded-xl bg-[#151515] hover:bg-[#27272A] dark:bg-neutral-800 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer">
@@ -791,8 +791,8 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
                       className="px-3 py-2 rounded-xl bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 text-xs text-[#151515] dark:text-white"
                     >
                       <option value="url">رابط مباشر / يوتيوب</option>
-                      <option value="mux">رابط Mux HLS (.m3u8)</option>
-                      <option value="agora">قناة Agora بث مباشر</option>
+                      <option value="mux">رابط فيديو مباشر (.m3u8)</option>
+                      <option value="agora">قناة بث مباشر</option>
                     </select>
                     <input
                       value={quickVideoUrl}

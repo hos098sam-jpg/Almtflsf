@@ -14,13 +14,13 @@ function getResolvedAccount(idx: 1 | 2): AgoraAccount {
     return {
       appId: (process.env.AGORA_APP_ID_1 || process.env.AGORA_APP_ID || '').trim(),
       appCertificate: (process.env.AGORA_APP_CERTIFICATE_1 || process.env.AGORA_APP_CERTIFICATE || '').trim(),
-      label: 'حساب Agora الأساسي (10,000 دقيقة مجانية)',
+      label: 'حساب البث المباشر الأساسي (10,000 دقيقة مجانية)',
     };
   }
   return {
     appId: (process.env.AGORA_APP_ID_2 || '').trim(),
     appCertificate: (process.env.AGORA_APP_CERTIFICATE_2 || '').trim(),
-    label: 'حساب Agora الاحتياطي (10,000 دقيقة إضافية)',
+    label: 'حساب البث المباشر الاحتياطي (10,000 دقيقة إضافية)',
   };
 }
 

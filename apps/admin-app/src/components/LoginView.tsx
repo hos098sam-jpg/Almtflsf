@@ -20,7 +20,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticated }) => {
     setError(null);
     const sb = getSupabase();
     if (!sb) {
-      setError('إعدادات Supabase غير مكتملة في متغيرات البيئة (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      setError('إعدادات الخادم غير مكتملة في متغيرات البيئة (إعدادات الاتصال).');
       return;
     }
 
@@ -106,7 +106,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticated }) => {
           </div>
           <div>
             <h1 className="text-lg font-black text-white">لوحة الأدمن المستقلة</h1>
-            <p className="text-xs text-neutral-400">محمية بـ Cloudflare Access و Edge Functions</p>
+            <p className="text-xs text-neutral-400">محمية بنظام أمان متقدم</p>
           </div>
         </div>
 

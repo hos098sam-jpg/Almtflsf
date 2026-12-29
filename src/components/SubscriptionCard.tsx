@@ -8,7 +8,7 @@ interface SubscriptionCardProps {
   showActions?: boolean;
 }
 
-const CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0006_a37697d6.webp';
+const CARD_TEMPLATE_URL = '/assets/media/subscription-card-template.webp';
 const TEMPLATE_WIDTH = 2048;
 const TEMPLATE_HEIGHT = 1152;
 

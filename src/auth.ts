@@ -68,7 +68,7 @@ export async function resetPassword(email: string) {
   }
   const client = getSupabaseClient();
   if (!client) {
-    throw new Error('سحابة Supabase غير مفعلة حالياً.');
+    throw new Error('قاعدة البيانات غير مفعلة حالياً.');
   }
   const { error } = await client.auth.resetPasswordForEmail(cleanEmail);
   if (error) throw new Error(error.message);

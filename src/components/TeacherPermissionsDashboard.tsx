@@ -370,9 +370,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.success) {
         setMuxStatus(data);
-        showToast(data.message || `تم تفعيل حساب Mux رقم ${target} بنجاح ✅`);
+        showToast(data.message || `تم تفعيل حساب الفيديو رقم ${target} بنجاح ✅`);
       } else {
-        showToast(data?.error || 'تعذر تبديل حساب Mux.', 'error');
+        showToast(data?.error || 'تعذر تبديل حساب الفيديو.', 'error');
       }
     } catch {
       showToast('تعذر الاتصال بالخادم.', 'error');
@@ -392,7 +392,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.success) {
         await loadTeacherMediaInfra();
-        showToast(data.message || 'تم التحقق من مفتاح توقيع Mux وتفعيله بنجاح 🔒');
+        showToast(data.message || 'تم التحقق من مفتاح توقيع الفيديو وتفعيله بنجاح 🔒');
       } else {
         showToast(data?.error || 'تعذر تفعيل مفتاح التوقيع.', 'error');
       }
@@ -415,9 +415,9 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.success) {
         setAgoraStatus(data);
-        showToast(data.message || `تم تفعيل حساب Agora رقم ${target} بنجاح ✅`);
+        showToast(data.message || `تم تفعيل حساب البث المباشر رقم ${target} بنجاح ✅`);
       } else {
-        showToast(data?.error || 'تعذر تبديل حساب Agora.', 'error');
+        showToast(data?.error || 'تعذر تبديل حساب البث المباشر.', 'error');
       }
     } catch {
       showToast('تعذر الاتصال بالخادم.', 'error');
@@ -2100,7 +2100,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
               <div>
                 <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                  <span>صلاحيات وإعدادات رفع الفيديوهات (Mux) والبث المباشر (Agora)</span>
+                  <span>صلاحيات وإعدادات رفع الفيديوهات والبث المباشر</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   التبديل بين الحسابات الاحتياطية لرفع الفيديوهات وبث الحصص المباشرة والتحقق من جاهزية التشفير.
@@ -2135,7 +2135,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <Video className="w-4 h-4" />
                     </span>
                     <div>
-                      <h3 className="text-xs sm:text-sm font-black text-slate-900">رفع الفيديوهات المسجلة (Mux)</h3>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">رفع الفيديوهات المسجلة</h3>
                       <p className="text-[11px] text-slate-500 font-bold">
                         الحساب النشط حالياً: #{muxStatus?.activeAccount || 1}
                       </p>
@@ -2191,7 +2191,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                       <Radio className="w-4 h-4" />
                     </span>
                     <div>
-                      <h3 className="text-xs sm:text-sm font-black text-slate-900">البث المباشر التفاعلي (Agora)</h3>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900">البث المباشر التفاعلي</h3>
                       <p className="text-[11px] text-slate-500 font-bold">
                         الحساب النشط حالياً: #{agoraStatus?.activeAccount || 1}
                       </p>
@@ -2531,7 +2531,7 @@ export const TeacherPermissionsDashboard: React.FC<Props> = ({
                     className="w-full p-3 rounded-2xl border border-slate-200 text-xs bg-white font-bold"
                   >
                     <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                    <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
+                    <option value="live">كورس مباشر — حصص وبث مباشر داخل دروس الكورس</option>
                   </select>
                 </div>
 

@@ -202,9 +202,9 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
         : { muxActiveAccount: target, account1Configured: true, account2Configured: true };
       setMuxStatus(next);
       onMuxStatusChange?.(next);
-      onNotify(res.data?.message || `تم التبديل إلى حساب Mux #${target}.`);
+      onNotify(res.data?.message || `تم التبديل إلى حساب الفيديو #${target}.`);
     } else {
-      onNotify(res.data?.error || 'تعذر تبديل حساب Mux.', true);
+      onNotify(res.data?.error || 'تعذر تبديل حساب الفيديو.', true);
     }
   };
 
@@ -228,7 +228,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
         },
       });
       if (!result.ok || !result.playbackId) {
-        onNotify(result.error || 'فشل رفع الفيديو على Mux.', true);
+        onNotify(result.error || 'فشل رفع الفيديو على سيرفر الفيديو.', true);
         return;
       }
 
@@ -439,7 +439,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           {muxStatus && (
             <div className="flex items-center gap-1.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] border border-[#E4E4E7] dark:border-neutral-800 rounded-xl px-3 py-1.5 text-[11px]">
-              <span className="text-[#52525B] dark:text-neutral-400">Mux النشط:</span>
+              <span className="text-[#52525B] dark:text-neutral-400">حساب الفيديو النشط:</span>
               <span className="font-black text-[#151515] dark:text-white">حساب #{muxStatus.muxActiveAccount}</span>
               <button
                 type="button"
@@ -658,7 +658,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
             <div className="bg-white dark:bg-[#16161A] border border-slate-200 dark:border-neutral-800 rounded-[28px] p-10 text-center space-y-2 shadow-xs">
               <p className="text-sm font-bold text-[#151515] dark:text-neutral-300">أضيفي درساً من القائمة الجانبية للبدء</p>
               <p className="text-xs text-[#52525B] dark:text-neutral-500">
-                يمكنك بعدها رفع فيديوهات Mux، إرفاق مذكرات PDF، وإضافة امتحانات أو كويزات لكل درس.
+                يمكنك بعدها رفع الفيديوهات، إرفاق مذكرات PDF، وإضافة امتحانات أو كويزات لكل درس.
               </p>
             </div>
           ) : (
@@ -678,7 +678,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
                         videoMode === 'mux' ? 'bg-[#E31B23] text-white' : 'text-[#52525B] dark:text-neutral-400'
                       }`}
                     >
-                      رفع على Mux
+                      رفع على سيرفر الفيديو
                     </button>
                     <button
                       type="button"
@@ -714,7 +714,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
                         <div className="space-y-1">
                           <span className="font-bold text-[#151515] dark:text-white">
                             {uploadStage === 'processing'
-                              ? 'جارٍ معالجة الفيديو وتجهيز البث الآمن على Mux...'
+                              ? 'جارٍ معالجة الفيديو وتجهيز البث الآمن على سيرفر الفيديو...'
                               : `جارٍ رفع الفيديو... ${uploadingVideoPct}%`}
                           </span>
                           <div className="w-64 h-2 bg-slate-200 dark:bg-neutral-800 rounded-full overflow-hidden">
@@ -725,7 +725,7 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <span>اختاري ملف الفيديو (MP4 / MOV / MKV) للرفع المباشر على سيرفر Mux</span>
+                        <span>اختاري ملف الفيديو (MP4 / MOV / MKV) للرفع المباشر على سيرفر الفيديو</span>
                       )}
                     </div>
                     <label className="px-4 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer">
@@ -752,8 +752,8 @@ export const CourseContentStudio: React.FC<CourseContentStudioProps> = ({
                       className="px-3 py-2 rounded-xl bg-[#F3F4F6] dark:bg-[#0D0D0F] border border-[#E4E4E7] dark:border-neutral-800 text-xs text-[#151515] dark:text-white"
                     >
                       <option value="url">رابط مباشر / يوتيوب / درايف</option>
-                      <option value="mux">رابط Mux HLS (.m3u8)</option>
-                      <option value="agora">قناة بث مباشر Agora</option>
+                      <option value="mux">رابط فيديو مباشر (.m3u8)</option>
+                      <option value="agora">قناة بث مباشر</option>
                     </select>
                     <input
                       required

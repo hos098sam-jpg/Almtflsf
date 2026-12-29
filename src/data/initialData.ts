@@ -214,14 +214,14 @@ export async function saveToCloud(
           } else {
             notifyCloudStatus(
               'error',
-              getLastSupabaseError() || 'تعذر الحفظ في Supabase — تأكد من تشغيل schema.sql وتسجيل الدخول بحساب الإدارة.'
+              getLastSupabaseError() || 'تعذر الحفظ في قاعدة البيانات — تأكد من تشغيل schema.sql وتسجيل الدخول بحساب الإدارة.'
             );
           }
         } catch (err: any) {
-          notifyCloudStatus('error', err?.message || getLastSupabaseError() || 'خطأ في الحفظ على Supabase');
+          notifyCloudStatus('error', err?.message || getLastSupabaseError() || 'خطأ في الحفظ على الخادم');
         }
       } else {
-        notifyCloudStatus('offline', 'سحابة Supabase غير مربوطة بعد.');
+        notifyCloudStatus('offline', 'قاعدة البيانات غير مربوطة بعد.');
       }
 
       if (collectionName === "users" && Array.isArray(sanitized)) {
@@ -266,7 +266,7 @@ export async function loadFromCloud(
       activeEmail === 'ho1029ssam@gmail.com');
 
   if (!isSupabaseConfigured()) {
-    notifyCloudStatus('offline', 'يرجى ربط سحابة Supabase من إعدادات لوحة التحكم لتفعيل المزامنة الدائمة.');
+    notifyCloudStatus('offline', 'يرجى ربط قاعدة البيانات من إعدادات لوحة التحكم لتفعيل المزامنة الدائمة.');
     return null;
   }
 
@@ -307,7 +307,7 @@ export async function loadFromCloud(
     }
     return null;
   } catch (err: any) {
-    notifyCloudStatus('error', err?.message || getLastSupabaseError() || 'تعذر التحميل من Supabase');
+    notifyCloudStatus('error', err?.message || getLastSupabaseError() || 'تعذر التحميل من قاعدة البيانات');
     return null;
   }
 }
@@ -2226,7 +2226,7 @@ export async function forcePushAllToCloud() {
   const currentSubmissions = getSavedSubmissions();
   const currentNotifications = getSavedNotifications();
 
-  console.log("🚀 جاري رفع كافة البيانات المحدثة إلى سحابة Supabase...");
+  console.log("🚀 جاري رفع كافة البيانات المحدثة إلى قاعدة البيانات...");
   notifyCloudStatus('connecting');
 
   const results = await Promise.all([
@@ -2242,7 +2242,7 @@ export async function forcePushAllToCloud() {
   const allSuccess = results.every(Boolean);
   if (allSuccess) {
     notifyCloudStatus('connected', null);
-    console.log("✅ تم رفع وحفظ كل البيانات بنجاح في سحابة Supabase!");
+    console.log("✅ تم رفع وحفظ كل البيانات بنجاح في قاعدة البيانات!");
   }
   return allSuccess;
 }

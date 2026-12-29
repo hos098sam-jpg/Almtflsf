@@ -43,7 +43,7 @@ export async function uploadVideoDirectlyToMux(
     uploadedMB: '0.0',
     totalMB,
     speedMBps: '0.0',
-    statusText: `جاري الاتصال بسحابة Mux (${totalMB} MB)...`,
+    statusText: `جاري الاتصال بسيرفر الفيديو (${totalMB} MB)...`,
   });
 
   // 1. Request presigned upload URL from server
@@ -84,7 +84,7 @@ export async function uploadVideoDirectlyToMux(
 
   const initData = await initRes.json().catch(() => ({}));
   if (!initRes.ok || !initData?.success || !initData?.uploadUrl) {
-    throw new Error(initData?.error || 'فشل الاتصال بسيرفر Mux.');
+    throw new Error(initData?.error || 'فشل الاتصال بسيرفر الفيديو.');
   }
 
   const uploadUrl: string = initData.uploadUrl;
@@ -114,7 +114,7 @@ export async function uploadVideoDirectlyToMux(
           uploadedMB: (uploadedBytes / (1024 * 1024)).toFixed(1),
           totalMB,
           speedMBps: speed,
-          statusText: `جاري الرفع إلى سحابة Mux (${(uploadedBytes / (1024 * 1024)).toFixed(1)} / ${totalMB} MB)...`,
+          statusText: `جاري الرفع إلى سيرفر الفيديو (${(uploadedBytes / (1024 * 1024)).toFixed(1)} / ${totalMB} MB)...`,
         });
       }
     };
@@ -123,7 +123,7 @@ export async function uploadVideoDirectlyToMux(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(new Error(`فشل رفع الفيديو إلى Mux (HTTP ${xhr.status})`));
+        reject(new Error(`فشل رفع الفيديو إلى سيرفر الفيديو (HTTP ${xhr.status})`));
       }
     };
 
@@ -139,7 +139,7 @@ export async function uploadVideoDirectlyToMux(
     uploadedMB: totalMB,
     totalMB,
     speedMBps: '0.0',
-    statusText: 'تم رفع الفيديو بالكامل! جاري تجهيز رابط البث HLS من Mux...',
+    statusText: 'تم رفع الفيديو بالكامل! جاري تجهيز رابط البث HLS من سيرفر الفيديو...',
   });
 
   let playbackUrl = '';
@@ -209,7 +209,7 @@ export async function uploadVideoDirectlyToMux(
   }
 
   if (!playbackUrl) {
-    throw new Error('تم رفع الفيديو إلى سحابة Mux بنجاح، جاري إنهاء المعالجة في الخلفية. يمكنك حفظ الدرس الآن.');
+    throw new Error('تم رفع الفيديو إلى سيرفر الفيديو بنجاح، جاري إنهاء المعالجة في الخلفية. يمكنك حفظ الدرس الآن.');
   }
 
   // Never let an Asset ID masquerade as a Playback ID. Older API responses
@@ -218,7 +218,7 @@ export async function uploadVideoDirectlyToMux(
   const playbackIdFromUrl = playbackUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)\.m3u8/i)?.[1] || '';
   playbackId = playbackId || playbackIdFromUrl;
   if (!playbackId || (assetId && playbackId === assetId)) {
-    throw new Error('تم رفع الفيديو إلى Mux، لكن لم يتم إنشاء Playback ID صالح بعد. يرجى الانتظار حتى تكتمل معالجة الفيديو ثم المحاولة مرة أخرى.');
+    throw new Error('تم رفع الفيديو إلى سيرفر الفيديو، لكن لم يتم إنشاء Playback ID صالح بعد. يرجى الانتظار حتى تكتمل معالجة الفيديو ثم المحاولة مرة أخرى.');
   }
 
   const elapsedSec = Math.max(0.5, (Date.now() - startTime) / 1000);
@@ -231,7 +231,7 @@ export async function uploadVideoDirectlyToMux(
     uploadedMB: totalMB,
     totalMB,
     speedMBps: avgSpeed,
-    statusText: 'تم رفع وتشفير الفيديو على Mux بنجاح! جاهز للبث المباشر ✅',
+    statusText: 'تم رفع وتشفير الفيديو على سيرفر الفيديو بنجاح! جاهز للبث المباشر ✅',
   });
 
   return {
@@ -281,10 +281,10 @@ export async function deleteMuxVideoFromServer(params: {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data?.success === false) {
-      return { success: false, error: data?.error || 'تعذر حذف الفيديو من Mux.' };
+      return { success: false, error: data?.error || 'تعذر حذف الفيديو من سيرفر الفيديو.' };
     }
     return { success: true, alreadyDeleted: Boolean(data?.alreadyDeleted) };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'تعذر الاتصال بالخادم لحذف الفيديو من Mux.' };
+    return { success: false, error: err?.message || 'تعذر الاتصال بالخادم لحذف الفيديو من سيرفر الفيديو.' };
   }
 }

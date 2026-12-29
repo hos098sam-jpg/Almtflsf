@@ -276,7 +276,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const cleanUrl = normalizeSupabaseUrl(supabaseUrlInput);
     const cleanKey = normalizeSupabaseKey(supabaseKeyInput);
     if (!cleanUrl || !cleanKey) {
-      showFeedback('يرجى إدخال رابط مشروع Supabase والمفتاح العام أولاً.', 'error');
+      showFeedback('يرجى إدخال رابط قاعدة البيانات والمفتاح العام أولاً.', 'error');
       return;
     }
     setIsCheckingSupabase(true);
@@ -296,8 +296,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (health.connected) {
         showFeedback(
           health.signedInEmail
-            ? 'تم الاتصال وتوثيق جلسة الكتابة مع Supabase بنجاح! 🟢'
-            : 'تم الاتصال بسحابة Supabase! يمكنك الآن ربط جلسة الإدارة أدناه لتفعيل الحفظ.',
+            ? 'تم الاتصال وتوثيق جلسة الكتابة مع قاعدة البيانات بنجاح! 🟢'
+            : 'تم الاتصال بقاعدة البيانات! يمكنك الآن ربط جلسة الإدارة أدناه لتفعيل الحفظ.',
           'success'
         );
         const data = await loadAllFromCloud();
@@ -305,10 +305,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (data.users) onUpdateStudents(data.users, true);
         if (data.settings) onUpdateSettings(data.settings, true);
       } else {
-        showFeedback(health.error || 'تعذر الاتصال بـ Supabase، يرجى التأكد من تنفيذ schema.sql', 'error');
+        showFeedback(health.error || 'تعذر الاتصال بقاعدة البيانات، يرجى التأكد من تنفيذ schema.sql', 'error');
       }
     } catch (err: any) {
-      showFeedback('خطأ في الاتصال: ' + (err?.message || 'تعذر الوصول لخادم Supabase'), 'error');
+      showFeedback('خطأ في الاتصال: ' + (err?.message || 'تعذر الوصول لالخادم'), 'error');
     } finally {
       setIsCheckingSupabase(false);
     }
@@ -316,7 +316,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleConnectSupabaseAuthSession = async (mode: 'signin' | 'signup') => {
     if (!sbAuthEmail.trim() || !sbAuthPassword.trim()) {
-      showFeedback('يرجى إدخال البريد الإداري وكلمة المرور لربط جلسة Supabase Auth.', 'error');
+      showFeedback('يرجى إدخال البريد الإداري وكلمة المرور لربط جلسة نظام الحسابات.', 'error');
       return;
     }
     setIsConnectingSbAuth(true);
@@ -328,10 +328,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setSbAuthPassword('');
         showFeedback(`تم تفعيل جلسة الكتابة السحابية بنجاح (${res.signedInEmail})! 🟢`, 'success');
       } else {
-        showFeedback(res.error || 'تعذر توثيق جلسة الإدارة في Supabase Auth.', 'error');
+        showFeedback(res.error || 'تعذر توثيق جلسة الإدارة في نظام الحسابات.', 'error');
       }
     } catch (err: any) {
-      showFeedback(err?.message || 'حدث خطأ أثناء الاتصال بـ Supabase Auth.', 'error');
+      showFeedback(err?.message || 'حدث خطأ أثناء الاتصال بـ نظام الحسابات.', 'error');
     } finally {
       setIsConnectingSbAuth(false);
     }
@@ -344,14 +344,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const response = await fetch('/api/mux/signing-key/create', { method: 'POST', headers });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.success) {
-        showFeedback(data.error || 'تعذر إعداد مفتاح توقيع Mux. تأكد من ربط حساب Mux أولاً.', 'error');
+        showFeedback(data.error || 'تعذر إعداد مفتاح توقيع الفيديو. تأكد من ربط حساب الفيديو أولاً.', 'error');
       } else {
         setMuxSigningKeyResult({ signingKeyId: data.signingKeyId || 'configured', signingPrivateKey: '' });
         fetchMediaInfraStatus();
-        showFeedback(data.message || 'تم إنشاء وتفعيل مفتاح توقيع Mux السري بنجاح!', 'success');
+        showFeedback(data.message || 'تم إنشاء وتفعيل مفتاح توقيع الفيديو السري بنجاح!', 'success');
       }
     } catch (error: any) {
-      showFeedback(error?.message || 'حدث خطأ أثناء إعداد مفتاح توقيع Mux.', 'error');
+      showFeedback(error?.message || 'حدث خطأ أثناء إعداد مفتاح توقيع الفيديو.', 'error');
     } finally {
       setIsCreatingMuxSigningKey(false);
     }
@@ -369,12 +369,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setMuxInfraStatus(data);
-        showFeedback(data.message || `تم التحويل إلى حساب Mux رقم ${target}`, 'success');
+        showFeedback(data.message || `تم التحويل إلى حساب الفيديو رقم ${target}`, 'success');
       } else {
-        showFeedback(data.error || 'تعذر تبديل حساب Mux.', 'error');
+        showFeedback(data.error || 'تعذر تبديل حساب الفيديو.', 'error');
       }
     } catch {
-      showFeedback('تعذر الاتصال بالخادم لتبديل حساب Mux.', 'error');
+      showFeedback('تعذر الاتصال بالخادم لتبديل حساب الفيديو.', 'error');
     } finally {
       setIsSavingMediaInfra(false);
     }
@@ -392,12 +392,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setAgoraInfraStatus(data);
-        showFeedback(data.message || `تم التحويل إلى حساب Agora رقم ${target}`, 'success');
+        showFeedback(data.message || `تم التحويل إلى حساب البث المباشر رقم ${target}`, 'success');
       } else {
-        showFeedback(data.error || 'تعذر تبديل حساب Agora.', 'error');
+        showFeedback(data.error || 'تعذر تبديل حساب البث المباشر.', 'error');
       }
     } catch {
-      showFeedback('تعذر الاتصال بالخادم لتبديل حساب Agora.', 'error');
+      showFeedback('تعذر الاتصال بالخادم لتبديل حساب البث المباشر.', 'error');
     } finally {
       setIsSavingMediaInfra(false);
     }
@@ -439,7 +439,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         notifTarget
       );
       setSavedNotifsList(getSavedNotifications());
-      showFeedback('تم بث الإشعار بنجاح وحفظه في سحابة Supabase لكافة الطلاب! 🚀☁️', 'success');
+      showFeedback('تم بث الإشعار بنجاح وحفظه في قاعدة البيانات لكافة الطلاب! 🚀☁️', 'success');
       setNotifTitle('');
       setNotifMessage('');
     } catch (err) {
@@ -884,7 +884,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteStudent = (studentId: string, studentName: string) => {
     setConfirmDialog({
       title: 'حذف حساب الطالب نهائياً',
-      message: `هل أنت متأكد من حذف حساب الطالب "${studentName}" نهائياً من المنصة وسحابة Supabase؟\n\nتنبيه: سيتم مسح الحساب وبياناته بالكامل ولا يمكن استرجاعه.`,
+      message: `هل أنت متأكد من حذف حساب الطالب "${studentName}" نهائياً من المنصة ونظام الحسابات؟\n\nتنبيه: سيتم مسح الحساب وبياناته بالكامل ولا يمكن استرجاعه.`,
       confirmLabel: 'حذف الحساب نهائياً',
       onConfirm: async () => {
         setConfirmDialog(null);
@@ -898,7 +898,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }).catch(() => false);
           if (!ok) {
             showFeedback(
-              getLastDeleteUserError() || 'تعذر حذف الحساب نهائياً من Supabase Authentication وقاعدة البيانات.',
+              getLastDeleteUserError() || 'تعذر حذف الحساب نهائياً من نظام الحسابات وقاعدة البيانات.',
               'error'
             );
             return;
@@ -927,7 +927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const data = await loadAllFromCloud();
       if (Array.isArray(data.users)) {
         onUpdateStudents(data.users);
-        showFeedback(`تم تجميع وتحديث بيانات ${data.users.length} حساب من سحابة Supabase بنجاح 🔄`, 'success');
+        showFeedback(`تم تجميع وتحديث بيانات ${data.users.length} حساب من قاعدة البيانات بنجاح 🔄`, 'success');
       } else {
         showFeedback('تم فحص السحابة بنجاح', 'success');
       }
@@ -1489,10 +1489,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onClick={handleManualRefreshStudents}
                 disabled={isRefreshingStudents}
                 className="px-3.5 py-2.5 rounded-2xl bg-[#E31B23]/10 hover:bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/20 text-xs font-black transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                title="تحديث وسحب قائمة الطلاب فورياً من قاعدة بيانات Supabase"
+                title="تحديث وسحب قائمة الطلاب فورياً من قاعدة بيانات قاعدة البيانات"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingStudents ? 'animate-spin' : ''}`} />
-                <span>{isRefreshingStudents ? 'جاري التجميع...' : 'تحديث من Supabase 🔄'}</span>
+                <span>{isRefreshingStudents ? 'جاري التجميع...' : 'تحديث من قاعدة البيانات 🔄'}</span>
               </button>
 
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-2xl shrink-0 overflow-x-auto">
@@ -2651,7 +2651,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#F3F4F6] text-[#151515] border border-[#E4E4E7]">
-                            {course.deliveryMode === 'live' ? 'كورس مباشر (Agora)' : 'كورس مسجل'}
+                            {course.deliveryMode === 'live' ? 'كورس مباشر' : 'كورس مسجل'}
                           </span>
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-[#E31B23]/10 text-[#E31B23]">
                             {course.lessons?.length || 0} دروس
@@ -3300,7 +3300,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                      <span>إدارة قاعدة البيانات السحابية الدائمة (Supabase PostgreSQL)</span>
+                      <span>إدارة قاعدة البيانات السحابية الدائمة</span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                         PostgreSQL RLS
                       </span>
@@ -3326,12 +3326,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ) : supabaseHealth && !supabaseHealth.tablesReady ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800 border border-amber-200">
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                      🟡 يلزم تشغيل supabase/schema.sql
+                      🟡 يلزم تشغيل ملف قاعدة البيانات
                     </span>
                   ) : !isSupabaseConfigured() ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-[#E31B23]/10 text-[#B5121B] dark:text-[#FFFFFF] border border-[#E31B23]/20">
                       <span className="w-2 h-2 rounded-full bg-[#E31B23]" />
-                      🔴 بانتظار إدخال بيانات Supabase
+                      🔴 بانتظار إدخال بيانات قاعدة البيانات
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-slate-100 text-slate-800 border border-slate-200">
@@ -3366,7 +3366,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         ? 'text-amber-900'
                         : 'text-slate-900'
                     }`}>
-                      حالة المزامنة مع سحابة Supabase:
+                      حالة المزامنة مع قاعدة البيانات:
                     </p>
                     <p className={`leading-relaxed ${
                       supabaseHealth?.connected && supabaseHealth?.signedInEmail
@@ -3376,11 +3376,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         : 'text-slate-700'
                     }`}>
                       {supabaseHealth?.connected && supabaseHealth?.signedInEmail
-                        ? 'قاعدة بيانات Supabase PostgreSQL متصلة وموثقة وتعمل بكفاءة عالية. جميع التعديلات تُحفظ فورياً وتتزامن بين كافة الأجهزة.'
+                        ? 'قاعدة البيانات متصلة وموثقة وتعمل بكفاءة عالية. جميع التعديلات تُحفظ فورياً وتتزامن بين كافة الأجهزة.'
                         : supabaseHealth?.connected
-                        ? 'الجداول جاهزة والقراءة من السحابة تعمل! ولكي تسمح سياسات الحماية (RLS) برفع الكورسات والبيانات من لوحة الإدارة، سجّل دخول المشرف إلى Supabase Auth من النموذج بالأسفل.'
+                        ? 'الجداول جاهزة والقراءة من السحابة تعمل! ولكي تسمح سياسات الحماية (RLS) برفع الكورسات والبيانات من لوحة الإدارة، سجّل دخول المشرف إلى نظام الحسابات من النموذج بالأسفل.'
                         : supabaseHealth?.error ||
-                          'يرجى التأكد من إدخال رابط مشروع Supabase (URL) والمفتاح العام (Anon Key) وتشغيل ملف supabase/schema.sql في Supabase SQL Editor.'}
+                          'يرجى التأكد من إدخال رابط قاعدة البيانات وتشغيل ملف ملف قاعدة البيانات في لوحة قاعدة البيانات.'}
                     </p>
                   </div>
                 </div>
@@ -3391,7 +3391,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h5 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <Key className="w-4 h-4 text-emerald-600" />
-                    <span>إعدادات الاتصال بمشروع Supabase (URL & Anon Key)</span>
+                    <span>إعدادات الاتصال بقاعدة البيانات</span>
                   </h5>
                   <span className="text-[11px] text-slate-400">تُحفظ على الخادم وتتزامن فوراً لجميع الأجهزة</span>
                 </div>
@@ -3428,7 +3428,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <p className="text-[11px] text-slate-500">
-                    💡 يمكنك الحصول عليها من: Supabase Dashboard ➜ Project Settings ➜ API
+                    💡 يمكنك الحصول عليها من: قاعدة البيانات Dashboard ➜ Project Settings ➜ API
                   </p>
                   <div className="flex items-center gap-2">
                     {isSupabaseConfigured() && (
@@ -3473,11 +3473,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <h6 className="text-xs font-black text-amber-900 flex items-center gap-1.5">
                         <Lock className="w-4 h-4 text-amber-600" />
-                        <span>تفعيل جلسة الإدارة في Supabase Auth (مطلوب للحفظ والكتابة)</span>
+                        <span>تفعيل جلسة الإدارة في نظام الحسابات (مطلوب للحفظ والكتابة)</span>
                       </h6>
                     </div>
                     <p className="text-[11px] text-amber-800 leading-relaxed">
-                      بريدك الإداري مُعدّ بصلاحية المشرف تلقائياً في قاعدة البيانات. سجّل الدخول هنا أو أنشئ حساب المشرف في Supabase Auth مرة واحدة لتفعيل الرفع والحفظ السحابي فوراً.
+                      بريدك الإداري مُعدّ بصلاحية المشرف تلقائياً في قاعدة البيانات. سجّل الدخول هنا أو أنشئ حساب المشرف في نظام الحسابات مرة واحدة لتفعيل الرفع والحفظ السحابي فوراً.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <input
@@ -3492,7 +3492,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="password"
                         value={sbAuthPassword}
                         onChange={(e) => setSbAuthPassword(e.target.value)}
-                        placeholder="كلمة مرور حساب Supabase Auth"
+                        placeholder="كلمة مرور حساب نظام الحسابات"
                         className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs text-slate-800"
                       />
                     </div>
@@ -3503,7 +3503,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleConnectSupabaseAuthSession('signin')}
                         className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black transition-all cursor-pointer disabled:opacity-50"
                       >
-                        {isConnectingSbAuth ? 'جارٍ التوثيق...' : 'تسجيل دخول جلسة Supabase'}
+                        {isConnectingSbAuth ? 'جارٍ التوثيق...' : 'تسجيل دخول جلسة الإدارة'}
                       </button>
                       <button
                         type="button"
@@ -3511,7 +3511,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => handleConnectSupabaseAuthSession('signup')}
                         className="px-4 py-2 rounded-xl border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-black transition-all cursor-pointer disabled:opacity-50"
                       >
-                        إنشاء حساب المشرف لأول مرة في Supabase
+                        إنشاء حساب المشرف لأول مرة في قاعدة البيانات
                       </button>
                     </div>
                   </div>
@@ -3525,13 +3525,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   disabled={isSyncingCloud}
                   onClick={async () => {
                     setIsSyncingCloud(true);
-                    showFeedback('جاري رفع وتثبيت كافة بيانات المنصة إلى سحابة Supabase...');
+                    showFeedback('جاري رفع وتثبيت كافة بيانات المنصة إلى قاعدة البيانات...');
                     try {
                       const success = await forcePushAllToCloud();
                       if (success) {
-                        showFeedback('تم رفع وتثبيت كافة بيانات المنصة بنجاح في سحابة Supabase! ☁️✨', 'success');
+                        showFeedback('تم رفع وتثبيت كافة بيانات المنصة بنجاح في قاعدة البيانات! ☁️✨', 'success');
                       } else {
-                        showFeedback('تعذر الرفع — تأكد من تشغيل schema.sql وتفعيل جلسة الإدارة في Supabase أعلاه.', 'error');
+                        showFeedback('تعذر الرفع — تأكد من تشغيل schema.sql وتفعيل جلسة الإدارة في قاعدة البيانات أعلاه.', 'error');
                       }
                     } catch (e: any) {
                       showFeedback(e?.message || 'حدث خطأ أثناء المزامنة بالسحابة', 'error');
@@ -3542,7 +3542,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="p-3.5 rounded-2xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md shadow-[#E31B23]/20 disabled:opacity-50 cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
-                  <span>رفع وتثبيت البيانات بسحابة Supabase الآن</span>
+                  <span>رفع وتثبيت البيانات بقاعدة البيانات الآن</span>
                 </button>
 
                 <button
@@ -3550,13 +3550,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   disabled={isSyncingCloud}
                   onClick={async () => {
                     setIsSyncingCloud(true);
-                    showFeedback('جاري جلب أحدث البيانات من سحابة Supabase...');
+                    showFeedback('جاري جلب أحدث البيانات من قاعدة البيانات...');
                     try {
                       const data = await loadAllFromCloud();
                       if (data.courses) onUpdateCourses(data.courses, true);
                       if (data.users) onUpdateStudents(data.users, true);
                       if (data.settings) onUpdateSettings(data.settings, true);
-                      showFeedback('تم استيراد وتحديث البيانات من سحابة Supabase بنجاح! 🔄', 'success');
+                      showFeedback('تم استيراد وتحديث البيانات من قاعدة البيانات بنجاح! 🔄', 'success');
                     } catch (e: any) {
                       showFeedback('فشل استيراد البيانات من السحابة', 'error');
                     } finally {
@@ -3566,7 +3566,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="p-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md shadow-emerald-100 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-                  <span>جلب وتحديث البيانات من سحابة Supabase</span>
+                  <span>جلب وتحديث البيانات من قاعدة البيانات</span>
                 </button>
 
                 <button
@@ -3578,7 +3578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                     setPendingDangerConfirm(null);
                     clearLocalCache();
-                    showFeedback('تم مسح الكاش المحلي بنجاح، ستعتمد المنصة الآن على سحابة Supabase.');
+                    showFeedback('تم مسح الكاش المحلي بنجاح، ستعتمد المنصة الآن على قاعدة البيانات.');
                     setTimeout(() => window.location.reload(), 1000);
                   }}
                   className="p-3.5 rounded-2xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer"
@@ -3605,7 +3605,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-center">
                   <span className="text-slate-400 text-[11px] block">سحابة PostgreSQL</span>
                   <span className="text-xs font-mono font-black text-emerald-600 block mt-1 truncate" dir="ltr">
-                    {supabaseUrlInput ? supabaseUrlInput.replace(/^https?:\/\//, '') : 'Supabase (غير مربوط)'}
+                    {supabaseUrlInput ? supabaseUrlInput.replace(/^https?:\/\//, '') : 'غير متصل'}
                   </span>
                 </div>
               </div>
@@ -3617,10 +3617,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="space-y-1">
                   <h4 className="font-black text-slate-900 text-base flex items-center gap-2">
                     <Video className="w-5 h-5 text-[#E31B23]" />
-                    <span>تخزين الحصص المسجلة (Mux) والبث المباشر (Agora Dual Accounts)</span>
+                    <span>تخزين الحصص المسجلة والبث المباشر</span>
                   </h4>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    جميع المفاتيح تُقرأ حصرياً من متغيرات وأسرار <b className="text-slate-800">Cloudflare Pages (Pages.dev → Settings → Variables and Secrets)</b> ولا تُحفظ نهائياً داخل ملفات المنصة.
+                    جميع المفاتيح تُقرأ حصرياً من متغيرات وأسرار <b className="text-slate-800">إعدادات الخادم</b> ولا تُحفظ نهائياً داخل ملفات المنصة.
                   </p>
                 </div>
                 <button
@@ -3639,10 +3639,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black text-xs">
-                        MUX
+                        HD
                       </span>
                       <div>
-                        <h5 className="font-black text-slate-900 text-sm">حسابات Mux للحصص المسجلة</h5>
+                        <h5 className="font-black text-slate-900 text-sm">حسابات الفيديو للحصص المسجلة</h5>
                         <span className="text-[11px] text-slate-500 font-bold">
                           تنقل تلقائي للحساب الاحتياطي عند امتلاء الحد
                         </span>
@@ -3684,11 +3684,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           حساب Mux رقم 1 {muxInfraStatus?.account1TokenPreview ? `(${muxInfraStatus.account1TokenPreview})` : ''}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
-                          MUX_TOKEN_ID_1 • MUX_TOKEN_SECRET_1
+                          الحساب الأساسي
                         </div>
                       </div>
                       <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${muxInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
-                        {muxInfraStatus?.account1Configured ? 'مفعل من Pages.dev ✅' : 'أضفه في Pages.dev'}
+                        {muxInfraStatus?.account1Configured ? 'مفعل ✅' : 'غير مضاف'}
                       </span>
                     </div>
 
@@ -3698,11 +3698,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           حساب Mux رقم 2 {muxInfraStatus?.account2TokenPreview ? `(${muxInfraStatus.account2TokenPreview})` : ''}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
-                          MUX_TOKEN_ID_2 • MUX_TOKEN_SECRET_2
+                          الحساب الاحتياطي
                         </div>
                       </div>
                       <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${muxInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                        {muxInfraStatus?.account2Configured ? 'مفعل من Pages.dev ✅' : 'احتياطي (اختياري)'}
+                        {muxInfraStatus?.account2Configured ? 'مفعل ✅' : 'احتياطي (اختياري)'}
                       </span>
                     </div>
                   </div>
@@ -3717,7 +3717,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </b>
                       </div>
                       <div className="text-[10px] font-mono text-[#E31B23]" dir="ltr">
-                        MUX_SIGNING_KEY_ID • MUX_SIGNING_PRIVATE_KEY
+                        توقيع الروابط السرية
                       </div>
                     </div>
                     <button
@@ -3739,7 +3739,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <Radio className="w-4 h-4" />
                       </span>
                       <div>
-                        <h5 className="font-black text-slate-900 text-sm">حسابات Agora للبث المباشر التفاعلي</h5>
+                        <h5 className="font-black text-slate-900 text-sm">حسابات البث المباشر للبث المباشر التفاعلي</h5>
                         <span className="text-[11px] text-slate-500 font-bold">
                           10,000 دقيقة مجانية/شهرياً لكل حساب (إجمالي 20,000 دقيقة)
                         </span>
@@ -3781,7 +3781,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           حساب Agora رقم 1 {agoraInfraStatus?.account1AppId ? `(${agoraInfraStatus.account1AppId})` : ''}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
-                          AGORA_APP_ID_1 • AGORA_APP_CERTIFICATE_1
+                          الحساب الأساسي
                         </div>
                       </div>
                       <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${agoraInfraStatus?.account1Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
@@ -3789,7 +3789,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           ? agoraInfraStatus?.account1HasCertificate
                             ? 'مفعل بتوكن مشفر 🔒'
                             : 'مفعل (Testing Mode) ✅'
-                          : 'أضفه في Pages.dev'}
+                          : 'غير مضاف'}
                       </span>
                     </div>
 
@@ -3799,7 +3799,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           حساب Agora رقم 2 {agoraInfraStatus?.account2AppId ? `(${agoraInfraStatus.account2AppId})` : ''}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500 mt-0.5" dir="ltr">
-                          AGORA_APP_ID_2 • AGORA_APP_CERTIFICATE_2
+                          الحساب الاحتياطي
                         </div>
                       </div>
                       <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${agoraInfraStatus?.account2Configured ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
@@ -3813,8 +3813,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-950 leading-relaxed">
-                    <b>مسار الإضافة على Cloudflare Pages:</b><br />
-                    Dashboard → Workers &amp; Pages → مشروعك → Settings → Variables and Secrets → Production → Add variable/secret ثم أعد النشر (Retry deployment).
+                    <b>مسار إعدادات الخادم:</b><br />
+                    لوحة إدارة الخادم → إعدادات المتغيرات السرية ثم أعد النشر.
                   </div>
                 </div>
               </div>

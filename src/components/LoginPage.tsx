@@ -170,7 +170,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       // Load the public Supabase runtime config before attempting authentication.
       await initSupabaseConfigFromServer();
       if (!isSupabaseConfigured()) {
-        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات Supabase على الخادم.');
+        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات الخادم على الخادم.');
         return;
       }
       const localUsers = getSavedUsers();

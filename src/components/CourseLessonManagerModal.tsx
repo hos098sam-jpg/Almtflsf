@@ -276,7 +276,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     if (!file) return;
     const isVideoTarget = () => targetType === 'video';
     if (isVideoTarget()) {
-      setOneDriveError('رفع فيديوهات الكورسات يتم عبر Mux فقط. استخدم زر رفع الفيديو داخل الدرس.');
+      setOneDriveError('رفع فيديوهات الكورسات يتم عبر الفيديو فقط. استخدم زر رفع الفيديو داخل الدرس.');
       return;
     }
     setOneDriveError(null);
@@ -882,7 +882,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   const handleSaveVcdnSettings = async () => {
     setIsSyncingVcdn(true);
-    setVcdnConfigSavedMsg('جارٍ الاتصال بموقع VCDN ومزامنة الفيديوهات...');
+    setVcdnConfigSavedMsg('جارٍ الاتصال بسيرفر الفيديو ومزامنة الفيديوهات...');
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/vcdn/config', {
@@ -901,7 +901,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           isConfigured: Boolean(data.isConfigured),
           baseUrl: vcdnBaseUrlInput.trim(),
         }));
-        setVcdnConfigSavedMsg(data.message || 'تم حفظ وربط بيانات حساب VCDN بنجاح ✅');
+        setVcdnConfigSavedMsg(data.message || 'تم حفظ وربط بيانات حساب الفيديو بنجاح ✅');
       }
     } catch {
       setVcdnConfigSavedMsg('تم حفظ الإعدادات محلياً ✅');
@@ -1125,7 +1125,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         }).then((res) => {
           if (!res.success) {
             setCourseSaveError(
-              `تم حذف الفيديو "${vid.title}" من المنصة، لكن تعذر حذفه من حساب Mux (${res.error || 'خطأ غير متوقع'}).`
+              `تم حذف الفيديو "${vid.title}" من المنصة، لكن تعذر حذفه من سيرفر الفيديو (${res.error || 'خطأ غير متوقع'}).`
             );
           }
         });
@@ -1233,7 +1233,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       if (controller.signal.aborted) {
         setVcdnUploadError('تم إلغاء عملية الرفع.');
       } else {
-        setVcdnUploadError(err.message || 'حدث خطأ أثناء الرفع إلى VCDN.');
+        setVcdnUploadError(err.message || 'حدث خطأ أثناء الرفع إلى سيرفر الفيديو.');
       }
       setIsUploadingVcdn(false);
       return null;
@@ -1262,7 +1262,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       rawTargetUrl = `agora://${generatedAgoraChannel}`;
     } else if (!rawTargetUrl) {
       if (videoSourceMode === 'mux') {
-        setVcdnUploadError('يرجى رفع ملف الفيديو إلى Mux أولاً أو اختيار تبويب (رابط خارجي) أو (بث مباشر Agora).');
+        setVcdnUploadError('يرجى رفع ملف الفيديو إلى سيرفر الفيديو أولاً أو اختيار تبويب (رابط خارجي) أو (بث مباشر).');
       } else {
         setVcdnUploadError('يرجى إدخال رابط الفيديو (يوتيوب، درايف، OneDrive، Streamtape، أو رابط مباشر) قبل الحفظ.');
       }
@@ -1543,7 +1543,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         }).then((res) => {
           if (!res.success) {
             setCourseSaveError(
-              `تم حذف الفيديو "${targetVideo.title}" من المنصة، لكن تعذر حذفه من حساب Mux (${res.error || 'خطأ غير متوقع'}).`
+              `تم حذف الفيديو "${targetVideo.title}" من المنصة، لكن تعذر حذفه من سيرفر الفيديو (${res.error || 'خطأ غير متوقع'}).`
             );
           }
         });
@@ -2073,7 +2073,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   }`}
                                 >
                                   <CloudUpload className="w-4 h-4" />
-                                  <span>رفع مسجل على Mux</span>
+                                  <span>رفع مسجل على سيرفر الفيديو</span>
                                 </button>
                                 <button
                                   type="button"
@@ -2091,7 +2091,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   }`}
                                 >
                                   <Radio className="w-4 h-4" />
-                                  <span>بث مباشر (Agora Live)</span>
+                                  <span>بث مباشر</span>
                                 </button>
                                 <button
                                   type="button"
@@ -2114,7 +2114,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                 <div className="space-y-3 p-3.5 bg-white/95 rounded-xl border border-slate-200 animate-fadeIn">
                                   <div className="flex items-center gap-2 text-xs font-black text-[#151515]">
                                     <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                                    <span>رفع الحصص المسجلة على سحابة Mux (تعمل بحماية وتبديل تلقائي بين الحسابين)</span>
+                                    <span>رفع الحصص المسجلة على سيرفر الفيديو (تعمل بحماية وتبديل تلقائي بين الحسابين)</span>
                                   </div>
                                   <input
                                     ref={ghHlsFileInputRef}
@@ -2134,7 +2134,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#E31B23] to-[#151515] hover:from-[#B5121B] hover:to-[#27272A] disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all"
                                   >
                                     <CloudUpload className="w-4 h-4" />
-                                    <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى Mux...' : '📤 اختر ملف الفيديو من الجهاز للرفع على Mux'}</span>
+                                    <span>{isUploadingGhHls ? 'جاري رفع الفيديو إلى سيرفر الفيديو...' : '📤 اختر ملف الفيديو من الجهاز للرفع على سيرفر الفيديو'}</span>
                                   </button>
                                   {ghHlsProgress && (
                                     <div className="p-3 rounded-xl bg-[#F3F4F6]/70 border border-[#E4E4E7] space-y-1.5">
@@ -2160,7 +2160,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   {ghHlsSuccessMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-black">{ghHlsSuccessMsg}</div>}
                                   {videoUrl && videoUrl.includes('stream.mux.com') && !isUploadingGhHls && (
                                     <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-bold">
-                                      تم رفع الفيديو إلى Mux بنجاح. راجع العنوان ثم اضغط حفظ لإضافته إلى الدرس.
+                                      تم رفع الفيديو إلى سيرفر الفيديو بنجاح. راجع العنوان ثم اضغط حفظ لإضافته إلى الدرس.
                                     </div>
                                   )}
                                 </div>
@@ -2171,7 +2171,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   <div className="flex items-center justify-between gap-2 flex-wrap">
                                     <div className="flex items-center gap-2 text-xs font-black text-[#B5121B] dark:text-[#FFFFFF]">
                                       <Radio className="w-4 h-4 text-[#E31B23] animate-pulse" />
-                                      <span>إنشاء غرفة بث مباشر تفاعلي عبر Agora.io داخل مشغل المنصة الموحد</span>
+                                      <span>إنشاء غرفة بث مباشر تفاعلي عبر البث المباشر داخل مشغل المنصة الموحد</span>
                                     </div>
                                     <button
                                       type="button"
@@ -2196,7 +2196,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                       />
                                     </div>
                                     <div className="space-y-1">
-                                      <label className="font-bold text-slate-700 block text-[11px]">معرف قناة البث (Agora Channel Name)</label>
+                                      <label className="font-bold text-slate-700 block text-[11px]">معرف قناة البث</label>
                                       <input
                                         type="text"
                                         dir="ltr"
@@ -2636,12 +2636,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                             <span>{vid.title}</span>
                                             {(vid.sourceType === 'agora' || safeVidUrl.startsWith('agora://')) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#E31B23]/10 text-[#E31B23] border border-[#E31B23]/20 shrink-0">
-                                                🔴 بث مباشر Agora
+                                                🔴 بث مباشر
                                               </span>
                                             )}
                                             {(vid.sourceType === 'mux' || safeVidUrl.includes('stream.mux.com')) && (
                                               <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-[#E31B23]/10 text-[#151515] dark:text-[#FFFFFF] border border-[#E31B23]/20 shrink-0">
-                                                🎬 Mux مسجل
+                                                🎬 الفيديو مسجل
                                               </span>
                                             )}
                                             {isVidVcdn && (

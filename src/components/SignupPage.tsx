@@ -129,7 +129,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({
       // Load the public Supabase runtime config before checking auth availability.
       await initSupabaseConfigFromServer();
       if (!isSupabaseConfigured()) {
-        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات Supabase على الخادم.');
+        setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة. يرجى مراجعة إعدادات الخادم على الخادم.');
         return;
       }
       const cleanPhone = phone.replace(/\D/g, '');

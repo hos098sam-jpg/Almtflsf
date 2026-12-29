@@ -1759,7 +1759,7 @@ export const LiveStudioRoom: React.FC<LiveStudioRoomProps> = ({
                 showNotice(`جاري التحويل إلى حساب البث رقم ${nextAcc}...`, 'info');
               }}
               className="hidden xl:flex px-2.5 py-1.5 rounded-lg bg-[#16161A] hover:bg-[#27272A] text-[#A1A1AA] hover:text-[#FFFFFF] border border-[#27272A] text-[11px] font-bold items-center gap-1 cursor-pointer"
-              title="التبديل بين حسابات Agora (1 و 2)"
+              title="التبديل بين حسابات البث المباشر (1 و 2)"
             >
               <RefreshCw className="w-3 h-3 text-[#E31B23]" />
               <span>حساب #{activeAgoraAccount}</span>

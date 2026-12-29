@@ -175,6 +175,24 @@ const ScrollRevealItem: React.FC<{
   return <div className={`w-full ${className}`}>{children}</div>;
 };
 
+const INTERACTIVE_QUESTION_BANK_PATH = '/assets/media/philosophy-question-bank.html';
+
+function getSafeInteractiveUrl(rawUrl: string): string | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|blob):/i.test(trimmed)) return null;
+  if (trimmed.startsWith('/assets/media/') && !trimmed.includes('..') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return parsed.toString();
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export const LandingHome: React.FC<LandingHomeProps> = ({
   platformSettings,
   courses,
@@ -193,6 +211,23 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const [draftSettings, setDraftSettings] = useState<PlatformSettings>(platformSettings);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [showColorPickerModal, setShowColorPickerModal] = useState(false);
+  const [isQuestionBankOpen, setIsQuestionBankOpen] = useState(false);
+  const canAccessQuestionBank = Boolean(
+    currentUser &&
+      (currentUser.role === 'student' ||
+        currentUser.role === 'admin' ||
+        currentUser.role === 'teacher')
+  );
+  const safeQuestionBankUrl = getSafeInteractiveUrl(INTERACTIVE_QUESTION_BANK_PATH);
+
+  useEffect(() => {
+    if (!isQuestionBankOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsQuestionBankOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isQuestionBankOpen]);
   const [customPrimaryColor, setCustomPrimaryColor] = useState(() => localStorage.getItem('sozan_primary_color') || '#E31B23');
   const [customBgColor, setCustomBgColor] = useState(() => localStorage.getItem('sozan_bg_color') || '#0D0D0F');
   const [customTextColor, setCustomTextColor] = useState(() => localStorage.getItem('sozan_text_color') || '#FFFFFF');
@@ -1102,7 +1137,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                     <div className="min-w-0 space-y-4 text-center md:text-right">
                       <h1 className="flex justify-center md:justify-start">
                         <img
-                          src="/assets/aistudio/motafalsifa_wordmark.webp"
+                          src="/assets/media/motafalsifa_wordmark.webp"
                           alt={activeSettings.heroTitle || 'منصة المتفلسفة'}
                           width={900}
                           height={305}
@@ -1518,7 +1553,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 <div className="relative z-10 p-1">
                   <div className="w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md">
                     <img
-                      src="/assets/aistudio/IMG-20261229-WA0004_45a90320.jpg"
+                      src="/assets/media/question-bank-banner.jpg"
                       alt="بنك الأسئلة التفاعلي - فلسفة ومنطق"
                       className="block h-auto w-full object-cover"
                       loading="lazy"
@@ -1528,32 +1563,20 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
 
                 <div className="relative z-10 mt-4 px-2.5 pb-1.5">
                   <div className="border-t border-dashed border-[#FFFFFF]/55 pt-3.5 flex justify-center">
-                    {currentUser &&
-                    (currentUser.role === 'student' ||
-                      currentUser.role === 'admin' ||
-                      currentUser.role === 'teacher') ? (
-                      <a
-                        href="/assets/aistudio/______-_____-_____-____-__________bfe19844.html"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => {
-                          if (isVisualEditMode) {
-                            e.preventDefault();
-                          }
-                        }}
-                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-8 py-3 text-sm font-black text-[#151515] shadow-md transition-colors hover:bg-[#F3F4F6]"
-                      >
-                        افتح بنك الأسئلة التفاعلي
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => !isVisualEditMode && onOpenAuth('login')}
-                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-8 py-3 text-sm font-black text-[#151515] shadow-md transition-colors hover:bg-[#F3F4F6] cursor-pointer"
-                      >
-                        افتح بنك الأسئلة التفاعلي
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isVisualEditMode) return;
+                        if (canAccessQuestionBank && safeQuestionBankUrl) {
+                          setIsQuestionBankOpen(true);
+                        } else {
+                          onOpenAuth('login');
+                        }
+                      }}
+                      className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-8 py-3 text-sm font-black text-[#151515] shadow-md transition-colors hover:bg-[#F3F4F6] cursor-pointer"
+                    >
+                      افتح بنك الأسئلة التفاعلي
+                    </button>
                   </div>
                 </div>
               </CoursePostcardFrame>
@@ -2224,13 +2247,13 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               <div className="p-4 rounded-2xl bg-[#E31B23]/10 dark:bg-[#E31B23]/15 border border-[#E31B23]/20 dark:border-[#E31B23]/35 space-y-2">
                 <label className="block font-black text-[#151515] dark:text-[#FFFFFF] flex items-center gap-1.5">
                   <Video className="w-4 h-4 text-[#E31B23]" />
-                  <span>إضافة فيديو يعمل بمشغل المنصة (رابط يوتيوب / VCDN / Google Drive / MP4):</span>
+                  <span>إضافة فيديو يعمل بمشغل المنصة (رابط يوتيوب / Google Drive / MP4):</span>
                 </label>
                 <input
                   type="text"
                   value={newBlockVideoUrl}
                   onChange={(e) => setNewBlockVideoUrl(e.target.value)}
-                  placeholder="مثال: https://www.youtube.com/watch?v=... أو vcdn:... أو رابط الفيديو"
+                  placeholder="مثال: https://www.youtube.com/watch?v=... أو رابط الفيديو"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E31B23]/20 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-[11px]"
                   dir="ltr"
                 />
@@ -2427,7 +2450,37 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
         </div>
       )}
 
-      
+      {isQuestionBankOpen && canAccessQuestionBank && safeQuestionBankUrl && (
+        <div
+          className="fixed inset-0 z-[120] flex flex-col bg-black/85 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="بنك الأسئلة التفاعلي"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-white/15 bg-[#151515] px-4 py-3 text-white">
+            <h3 className="text-sm sm:text-base font-black truncate">
+              بنك الأسئلة التفاعلي — فلسفة ومنطق
+            </h3>
+            <button
+              type="button"
+              onClick={() => setIsQuestionBankOpen(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E31B23] px-3.5 py-2 text-xs font-black text-white transition-colors hover:bg-[#B5121B] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+              <span>إغلاق</span>
+            </button>
+          </div>
+          <div className="flex-1 w-full bg-white">
+            <iframe
+              src={safeQuestionBankUrl}
+              title="بنك الأسئلة التفاعلي — فلسفة ومنطق"
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              className="h-full w-full border-0 bg-white"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

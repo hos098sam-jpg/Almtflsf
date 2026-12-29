@@ -286,7 +286,7 @@ export const TeacherAddCoursePage: React.FC<TeacherAddCoursePageProps> = ({
                 className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:outline-none focus:border-[#E31B23] text-right"
               >
                 <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
+                <option value="live">كورس مباشر — حصص وبث مباشر داخل دروس الكورس</option>
               </select>
             </div>
 

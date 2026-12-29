@@ -1509,8 +1509,6 @@ app.set("trust proxy", 1);
 
 const FRAME_ANCESTORS_CSP = [
   "frame-ancestors 'self'",
-  "https://aistudio.google.com",
-  "https://*.aistudio.google.com",
   "https://*.ai.studio",
   "https://*.google.com",
   "https://*.googleusercontent.com",
@@ -1552,7 +1550,7 @@ app.use("/api/vcdn/upload/part", express.raw({ type: ["application/octet-stream"
 // API: Health check
 // ----------------------------------------------------------------------------
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", service: "منصة المتفلسفة  التعليمية", timestamp: new Date().toISOString() });
+  res.json({ status: "ok" });
 });
 
 // ============================================================================
@@ -5191,7 +5189,7 @@ app.delete("/api/users/:id", verifyCloudAuthToken, requireRestrictedTeacher, asy
         }).catch(() => null);
         if (authDelRes && !authDelRes.ok && authDelRes.status !== 404) {
           const errBody: any = await authDelRes.json().catch(() => ({}));
-          return res.status(500).json({ error: errBody?.msg || errBody?.message || "تعذر حذف الحساب من Supabase Auth." });
+          return res.status(500).json({ error: errBody?.msg || errBody?.message || "تعذر حذف الحساب من نظام الحسابات." });
         }
       }
     }
@@ -6804,10 +6802,10 @@ app.post("/api/supabase/config", verifyCloudAuthToken, requireAdmin, async (req:
     const rawUrl = normalizeSupabaseServerUrl(String(req.body?.url || ""));
     const rawAnonKey = normalizeSupabaseServerKey(String(req.body?.anonKey || ""));
     if (!rawUrl || !rawAnonKey || rawAnonKey.length < 20) {
-      return res.status(400).json({ error: "يرجى إدخال رابط مشروع Supabase والمفتاح العام (Anon Key) بشكل صحيح." });
+      return res.status(400).json({ error: "يرجى إدخال رابط قاعدة البيانات والمفتاح العام (Anon Key) بشكل صحيح." });
     }
     if (!isSafePublicUrl(rawUrl) || !rawUrl.startsWith("https://")) {
-      return res.status(400).json({ error: "رابط مشروع Supabase غير صالح، يجب أن يبدأ بـ https://." });
+      return res.status(400).json({ error: "رابط قاعدة البيانات غير صالح، يجب أن يبدأ بـ https://." });
     }
 
     ensureDataDir();
@@ -6819,7 +6817,7 @@ app.post("/api/supabase/config", verifyCloudAuthToken, requireAdmin, async (req:
     hydrateServerFromCloud(true).catch(() => {});
     return res.json({ success: true, configured: true });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "تعذر حفظ إعدادات Supabase على الخادم." });
+    return res.status(500).json({ error: err?.message || "تعذر حفظ إعدادات الخادم على الخادم." });
   }
 });
 
@@ -6828,7 +6826,7 @@ app.delete("/api/supabase/config", verifyCloudAuthToken, requireAdmin, (_req: Au
     if (fs.existsSync(SUPABASE_CONFIG_FILE)) fs.unlinkSync(SUPABASE_CONFIG_FILE);
     return res.json({ success: true, configured: false });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "تعذر حذف إعدادات Supabase." });
+    return res.status(500).json({ error: err?.message || "تعذر حذف إعدادات الخادم." });
   }
 });
 
@@ -13549,7 +13547,7 @@ app.post("/api/vcdn/config", verifyCloudAuthToken, requireRestrictedTeacher, asy
     }
     return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message || "فشل حفظ إعدادات VCDN" });
+    return res.status(500).json({ success: false, error: err.message || "فشل حفظ إعدادات الفيديو" });
   }
 });
 
@@ -13560,7 +13558,7 @@ app.post("/api/vcdn/test-sync", verifyCloudAuthToken, requireRestrictedTeacher, 
     const result = await testVcdnConnectionAndSync(baseUrl, apiKey);
     return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message || "فشل اختبار ومزامنة VCDN" });
+    return res.status(500).json({ success: false, error: err.message || "فشل اختبار ومزامنة الفيديو" });
   }
 });
 
@@ -13583,7 +13581,7 @@ app.post("/api/vcdn/upload/presign", verifyCloudAuthToken, requireRestrictedTeac
     return res.json(session);
   } catch (err: any) {
     console.error("[VCDN Presign Route Error]:", err);
-    return res.status(500).json({ success: false, error: err.message || "فشل إنشاء جلسة الرفع على VCDN" });
+    return res.status(500).json({ success: false, error: err.message || "فشل إنشاء جلسة الرفع على سيرفر الفيديو" });
   }
 });
 
@@ -14954,7 +14952,7 @@ app.post("/api/mux/upload/init", verifyCloudAuthToken, requireRestrictedTeacher,
     console.error("[Mux Init Error]", err);
     return res.status(500).json({
       success: false,
-      error: err?.message || "فشل إنشاء جلسة الرفع على سحابة Mux.",
+      error: err?.message || "فشل إنشاء جلسة الرفع على سيرفر الفيديو.",
     });
   }
 });
@@ -14975,7 +14973,7 @@ app.get("/api/mux/asset/:assetId", verifyCloudAuthToken, requireRestrictedTeache
     const asset = await getMuxAsset(assetId);
     return res.json(asset);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || "فشل جلب تفاصيل الفيديو من Mux" });
+    return res.status(500).json({ success: false, error: err?.message || "فشل جلب تفاصيل الفيديو من سيرفر الفيديو" });
   }
 });
 
@@ -15241,7 +15239,7 @@ app.delete("/api/mux/asset/:assetId", verifyCloudAuthToken, requireRestrictedTea
     }
     return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من Mux" });
+    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من سيرفر الفيديو" });
   }
 });
 
@@ -15275,7 +15273,7 @@ app.post("/api/mux/delete", verifyCloudAuthToken, requireRestrictedTeacher, asyn
     }
     return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من Mux" });
+    return res.status(500).json({ success: false, error: err?.message || "فشل حذف الفيديو من سيرفر الفيديو" });
   }
 });
 
@@ -15335,7 +15333,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
       matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId) || null;
       if (matchedSession) {
         if (String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
-          return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+          return res.status(403).json({ success: false, error: 'بيانات جلسة البث المباشر لا تطابق الحصة المجدولة.' });
         }
         if (!isTeacher && matchedSession.status !== 'live') {
           const isEnded = matchedSession.status === 'ended';
@@ -15356,7 +15354,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
           return res.status(403).json({ success: false, error: 'الحصة غير مرتبطة بكورس مباشر صالح.' });
         }
       } else if (!hasMatchingInlineAgoraVideo()) {
-        return res.status(403).json({ success: false, error: 'بيانات جلسة Agora لا تطابق الحصة المجدولة.' });
+        return res.status(403).json({ success: false, error: 'بيانات جلسة البث المباشر لا تطابق الحصة المجدولة.' });
       }
     } else {
       // Inline lesson agora:// channel inside a recorded/integrated course
@@ -15394,7 +15392,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
     if (!result.appId) {
       return res.status(400).json({
         success: false,
-        error: "حساب Agora غير مربوط بعد: أضف AGORA_APP_ID_1 في إعدادات السيرفر أو لوحة التحكم.",
+        error: "حساب البث المباشر غير مربوط بعد: أضف إعدادات البث المباشر في إعدادات السيرفر أو لوحة التحكم.",
       });
     }
 
@@ -15413,7 +15411,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
 app.post("/api/live/agora/switch-account", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
   const target = req.body?.target === 2 ? 2 : 1;
   const status = switchAgoraAccount(target);
-  return res.json({ success: true, message: `تم تفعيل حساب Agora رقم ${target} بنجاح!`, ...status });
+  return res.json({ success: true, message: `تم تفعيل حساب البث المباشر رقم ${target} بنجاح!`, ...status });
 });
 
 // 4. Update Agora credentials dynamically from dashboard
@@ -15424,7 +15422,7 @@ app.post("/api/live/agora/credentials", verifyCloudAuthToken, requireRestrictedT
     appCertificate: req.body?.appCertificate,
     label: req.body?.label,
   });
-  return res.json({ success: true, message: `تم تحديث بيانات حساب Agora رقم ${account} بنجاح!`, ...status });
+  return res.json({ success: true, message: `تم تحديث بيانات حساب البث المباشر رقم ${account} بنجاح!`, ...status });
 });
 
 // ============================================================================
@@ -15438,7 +15436,7 @@ app.post("/api/mux/dual-account/switch", verifyCloudAuthToken, requireRestricted
   const target = req.body?.target === 2 ? 2 : 1;
   const status = switchMuxAccount(target);
   syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
-  return res.json({ success: true, message: `تم تفعيل حساب Mux رقم ${target} بنجاح!`, ...status });
+  return res.json({ success: true, message: `تم تفعيل حساب الفيديو رقم ${target} بنجاح!`, ...status });
 });
 
 app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestrictedTeacher, (req, res) => {
@@ -15448,7 +15446,7 @@ app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestr
   if (req.body?.clear === true) {
     const status = clearRuntimeMuxAccount(account);
     syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
-    return res.json({ success: true, message: `تم مسح بيانات الجلسة لحساب Mux رقم ${account}.`, ...status });
+    return res.json({ success: true, message: `تم مسح بيانات الجلسة لحساب الفيديو رقم ${account}.`, ...status });
   }
   if (!tokenId || !tokenSecret) {
     return res.status(400).json({ success: false, error: "يرجى إدخال Token ID و Token Secret بالكامل." });
@@ -15459,19 +15457,19 @@ app.post("/api/mux/dual-account/credentials", verifyCloudAuthToken, requireRestr
     label: req.body?.label,
   });
   syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
-  return res.json({ success: true, message: `تم ربط حساب Mux رقم ${account} في جلسة الخادم بنجاح!`, ...status });
+  return res.json({ success: true, message: `تم ربط حساب الفيديو رقم ${account} في جلسة الخادم بنجاح!`, ...status });
 });
 
 app.post("/api/mux/signing-key/create", verifyCloudAuthToken, requireRestrictedTeacher, async (_req, res) => {
   const result = await createMuxSigningKey();
   if (!result.success) {
-    return res.status(400).json({ success: false, error: result.error || "فشل إنشاء مفتاح التوقيع على Mux." });
+    return res.status(400).json({ success: false, error: result.error || "فشل إنشاء مفتاح التوقيع على سيرفر الفيديو." });
   }
   syncToCloudRest("mux_runtime_config", encryptAuthVaultPayload(exportMuxRuntimeConfig())).catch(() => {});
   return res.json({
     success: true,
     signingKeyId: result.signingKeyId,
-    message: "تم إنشاء وتفعيل مفتاح توقيع Mux السري بنجاح على الخادم! 🔒",
+    message: "تم إنشاء وتفعيل مفتاح توقيع الفيديو السري بنجاح على الخادم! 🔒",
     ...getMuxAccountStatus(),
   });
 });

@@ -57,7 +57,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setError(null);
     const sb = getSupabase();
     if (!sb) {
-      setError('إعدادات Supabase غير مكتملة في متغيرات البيئة (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      setError('إعدادات الخادم غير مكتملة في متغيرات البيئة (إعدادات الاتصال).');
       return;
     }
 

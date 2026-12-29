@@ -339,7 +339,7 @@ export async function uploadVideoToMux(params: {
     token: params.token,
   });
   if (!initRes.ok || !initRes.data?.uploadUrl || !initRes.data?.uploadId) {
-    return { ok: false, error: initRes.data?.error || 'تعذر تهيئة رابط رفع Mux.' };
+    return { ok: false, error: initRes.data?.error || 'تعذر تهيئة رابط رفع الفيديو.' };
   }
 
   const uploadUrl: string = initRes.data.uploadUrl;
@@ -357,7 +357,7 @@ export async function uploadVideoToMux(params: {
       if (xhr.status >= 200 && xhr.status < 300) resolve();
       else reject(new Error(`فشل رفع الملف (${xhr.status})`));
     };
-    xhr.onerror = () => reject(new Error('تعذر الاتصال بخادم رفع الفيديو (Mux).'));
+    xhr.onerror = () => reject(new Error('تعذر الاتصال بخادم رفع الفيديو.'));
     xhr.send(params.file);
   });
 
@@ -379,7 +379,7 @@ export async function uploadVideoToMux(params: {
       };
     }
     if (st.ok && st.data?.status === 'errored') {
-      return { ok: false, error: 'فشلت معالجة الفيديو على Mux.' };
+      return { ok: false, error: 'فشلت معالجة الفيديو على سيرفر الفيديو.' };
     }
   }
 

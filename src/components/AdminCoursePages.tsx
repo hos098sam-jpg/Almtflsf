@@ -267,7 +267,7 @@ export const AdminAddCoursePage: React.FC<AdminAddCoursePageProps> = ({
                 className="w-full p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-950 font-black text-[#E31B23] dark:text-[#E31B23] outline-none"
               >
                 <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
+                <option value="live">كورس مباشر — حصص وبث مباشر داخل دروس الكورس</option>
               </select>
             </div>
 
@@ -685,7 +685,7 @@ export const AdminEditCoursePage: React.FC<AdminEditCoursePageProps> = ({
                 className="w-full p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-950 font-black text-[#E31B23] dark:text-[#E31B23] outline-none"
               >
                 <option value="recorded">كورس مسجل — فيديوهات ومواد تعليمية</option>
-                <option value="live">كورس مباشر — حصص وبث Agora داخل دروس الكورس</option>
+                <option value="live">كورس مباشر — حصص وبث مباشر داخل دروس الكورس</option>
               </select>
             </div>
 

@@ -125,7 +125,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="flex shrink-0 cursor-pointer items-center rounded-lg transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E31B23]"
           >
             <img
-              src="/assets/aistudio/motafalsifa_wordmark.webp"
+              src="/assets/media/motafalsifa_wordmark.webp"
               alt="منصة المتفلسفة"
               width={900}
               height={305}

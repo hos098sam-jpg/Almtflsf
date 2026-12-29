@@ -104,9 +104,9 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
         : { muxActiveAccount: target, account1Configured: true, account2Configured: true };
       setMuxStatus(next);
       onMuxStatusChange?.(next);
-      onNotify(res.data?.message || `تم التبديل إلى حساب Mux #${target}.`);
+      onNotify(res.data?.message || `تم التبديل إلى حساب الفيديو #${target}.`);
     } else {
-      onNotify(res.data?.error || 'تعذر تبديل حساب Mux.', true);
+      onNotify(res.data?.error || 'تعذر تبديل حساب الفيديو.', true);
     }
   };
 
@@ -134,7 +134,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
         },
       });
       if (!res.ok || !res.playbackId) {
-        onNotify(res.error || 'تعذر رفع الفيديو على Mux.', true);
+        onNotify(res.error || 'تعذر رفع الفيديو على سيرفر الفيديو.', true);
         return;
       }
       setStagedMuxVideo({
@@ -146,7 +146,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
       if (!videoTitle.trim()) {
         setVideoTitle(cleanTitle);
       }
-      onNotify('تم تجهيز الفيديو على Mux — اضغطي "إضافة الدرس إلى الكورس" للحفظ.');
+      onNotify('تم تجهيز الفيديو على سيرفر الفيديو — اضغطي "إضافة الدرس إلى الكورس" للحفظ.');
     } catch (err: any) {
       onNotify(err?.message || 'حدث خطأ أثناء رفع الفيديو.', true);
     } finally {
@@ -322,7 +322,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
 
               {muxStatus && (
                 <div className="flex items-center gap-1.5 bg-[#F3F4F6] dark:bg-[#0D0D0F] border border-[#E4E4E7] dark:border-neutral-800 rounded-xl px-3 py-1.5 text-[11px]">
-                  <span className="text-[#52525B] dark:text-neutral-400">Mux النشط:</span>
+                  <span className="text-[#52525B] dark:text-neutral-400">حساب الفيديو النشط:</span>
                   <span className="font-black text-[#151515] dark:text-white">
                     حساب #{muxStatus.muxActiveAccount}
                   </span>
@@ -414,7 +414,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
                         : 'text-[#52525B] dark:text-neutral-400'
                     }`}
                   >
-                    رفع على Mux
+                    رفع على سيرفر الفيديو
                   </button>
                   <button
                     type="button"
@@ -437,7 +437,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
                       <div className="space-y-1">
                         <span className="text-[#151515] dark:text-white">
                           {uploadStage === 'processing'
-                            ? 'جارٍ معالجة الفيديو على Mux...'
+                            ? 'جارٍ معالجة الفيديو على سيرفر الفيديو...'
                             : `جارٍ رفع الفيديو... ${uploadingVideoPct}%`}
                         </span>
                         <div className="w-60 h-2 bg-slate-200 dark:bg-neutral-800 rounded-full overflow-hidden">
@@ -453,7 +453,7 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
                         <span>تم تجهيز الفيديو: {stagedMuxVideo.fileName}</span>
                       </span>
                     ) : (
-                      <span>اختاري ملف الفيديو (MP4 / MOV / MKV) لرفعه مباشرة على Mux</span>
+                      <span>اختاري ملف الفيديو (MP4 / MOV / MKV) لرفعه مباشرة على سيرفر الفيديو</span>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
@@ -491,8 +491,8 @@ export const UploadLessonTab: React.FC<UploadLessonTabProps> = ({
                     className="px-3 py-2 rounded-xl bg-white dark:bg-[#16161A] border border-[#E4E4E7] dark:border-neutral-800 text-xs text-[#151515] dark:text-white"
                   >
                     <option value="url">رابط مباشر / يوتيوب / درايف</option>
-                    <option value="mux">رابط Mux HLS (.m3u8)</option>
-                    <option value="agora">قناة بث مباشر Agora</option>
+                    <option value="mux">رابط فيديو مباشر (.m3u8)</option>
+                    <option value="agora">قناة بث مباشر</option>
                   </select>
                   <input
                     value={videoUrlInput}

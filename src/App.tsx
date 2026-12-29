@@ -1590,7 +1590,7 @@ export default function App() {
                 saveCurrentUser(freshUser);
 
                 if (freshUser.status === 'active' && previousStatus !== 'active') {
-                  console.log('🎉 [Supabase Users Sync] تم تفعيل الحساب من قِبل الإدارة! توجيه فوري للوحة التحكم الرئيسية...');
+                  console.info('🎉 تم تفعيل الحساب من قِبل الإدارة! توجيه فوري للوحة التحكم الرئيسية...');
                   playNotificationSound();
                   const targetDashboard = getMainDashboardView(freshUser);
                   setCurrentView(targetDashboard);
@@ -4359,7 +4359,7 @@ export default function App() {
               aria-label="العودة إلى الصفحة الرئيسية"
             >
               <img
-                src="/assets/aistudio/motafalsifa_wordmark.webp"
+                src="/assets/media/motafalsifa_wordmark.webp"
                 alt="منصة المتفلسفة"
                 width={900}
                 height={305}

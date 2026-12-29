@@ -98,7 +98,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       tablesReady: false,
       signedInEmail: null,
       rlsWriteReady: false,
-      error: 'متغيرات البيئة VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY غير مضافة في هذا البناء.',
+      error: 'متغيرات البيئة إعدادات الاتصال غير مضافة في هذا البناء.',
     };
   }
   const client = getSupabaseClient();
@@ -109,7 +109,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       tablesReady: false,
       signedInEmail: null,
       rlsWriteReady: false,
-      error: 'تعذر تهيئة عميل Supabase.',
+      error: 'تعذر تهيئة عميل قاعدة البيانات.',
     };
   }
   try {
@@ -124,7 +124,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       const msg = error.message || 'خطأ في الاستعلام';
       const tablesMissing = /does not exist|relation|42P01|schema cache/i.test(msg);
       lastSupabaseError = tablesMissing
-        ? 'جداول Supabase غير منشأة بعد — نفّذ ملف supabase/schema.sql داخل SQL Editor في Supabase.'
+        ? 'جداول قاعدة البيانات غير منشأة بعد — نفّذ ملف ملف قاعدة البيانات داخل SQL Editor في قاعدة البيانات.'
         : msg;
       return {
         configured: true,
@@ -146,7 +146,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       error: null,
     };
   } catch (err: any) {
-    lastSupabaseError = err?.message || 'تعذر الاتصال بخادم Supabase';
+    lastSupabaseError = err?.message || 'تعذر الاتصال بالخادم';
     return {
       configured: true,
       connected: false,
@@ -896,7 +896,7 @@ export async function supabaseSignupStudent(
 
     const authUser = data?.user;
     if (!authUser) {
-      return { user: null, error: 'تعذر إنشاء الحساب عبر Supabase.' };
+      return { user: null, error: 'تعذر إنشاء الحساب عبر قاعدة البيانات.' };
     }
 
     const finalUser: User = {
@@ -967,7 +967,7 @@ export async function supabaseSignupStudent(
       needsEmailConfirmation: !data.session,
     };
   } catch (err: any) {
-    return { user: null, error: err?.message || 'تعذر التسجيل في Supabase.' };
+    return { user: null, error: err?.message || 'تعذر التسجيل في قاعدة البيانات.' };
   }
 }
 
@@ -978,7 +978,7 @@ export async function supabaseConnectAdminSession(
 ): Promise<{ success: boolean; signedInEmail?: string; needsEmailConfirmation?: boolean; error?: string }> {
   const client = getSupabaseClient();
   if (!client) {
-    return { success: false, error: 'لم يتم إدخال رابط ومفتاح Supabase بعد.' };
+    return { success: false, error: 'لم يتم إدخال رابط ومفتاح الاتصال بعد.' };
   }
   const cleanEmail = email.trim().toLowerCase();
   const cleanPass = password.trim();
@@ -1006,7 +1006,7 @@ export async function supabaseConnectAdminSession(
           if (!signInErr && signInData?.session) {
             return { success: true, signedInEmail: signInData.user?.email || cleanEmail };
           }
-          return { success: false, error: 'هذا البريد مسجل مسبقاً في Supabase Auth. يرجى اختيار تسجيل دخول جلسة Supabase.' };
+          return { success: false, error: 'هذا البريد مسجل مسبقاً في نظام الحسابات. يرجى اختيار تسجيل دخول جلسة الإدارة.' };
         }
         return { success: false, error: formatSupabaseSyncError(error, error.message) };
       }
@@ -1021,7 +1021,7 @@ export async function supabaseConnectAdminSession(
         return {
           success: false,
           needsEmailConfirmation: true,
-          error: 'تم إنشاء الحساب في Supabase ولكن يتطلب تأكيد البريد الإلكتروني، أو فعّل خيار Auto Confirm من لوحة Supabase Auth.',
+          error: 'تم إنشاء الحساب في قاعدة البيانات ولكن يتطلب تأكيد البريد الإلكتروني، أو فعّل خيار Auto Confirm من لوحة نظام الحسابات.',
         };
       }
       const adminRow: User = {
@@ -1052,7 +1052,7 @@ export async function supabaseConnectAdminSession(
     if (error || !data?.user) {
       return {
         success: false,
-        error: formatSupabaseSyncError(error, 'بيانات الدخول غير صحيحة في Supabase Auth.'),
+        error: formatSupabaseSyncError(error, 'بيانات الدخول غير صحيحة في نظام الحسابات.'),
       };
     }
     const adminRow: User = {
@@ -1073,7 +1073,7 @@ export async function supabaseConnectAdminSession(
     await client.from('platform_users').upsert(mapUserToRow(adminRow, data.user.id), { onConflict: 'id' });
     return { success: true, signedInEmail: data.user.email || cleanEmail };
   } catch (err: any) {
-    return { success: false, error: formatSupabaseSyncError(err, 'تعذر ربط جلسة الإدارة مع Supabase Auth.') };
+    return { success: false, error: formatSupabaseSyncError(err, 'تعذر ربط جلسة الإدارة مع نظام الحسابات.') };
   }
 }
 
@@ -1187,7 +1187,7 @@ export async function loadCoursesCatalogFromSupabase(): Promise<Course[] | null>
       })
       .filter((c): c is Course => Boolean(c));
   } catch (err: any) {
-    setLastSupabaseError(err?.message || 'تعذر قراءة قائمة الكورسات من Supabase');
+    setLastSupabaseError(err?.message || 'تعذر قراءة قائمة الكورسات من قاعدة البيانات');
     return null;
   }
 }
@@ -1325,7 +1325,7 @@ export async function loadCoursesFromSupabase(
 
     return await withTimeout(fetchPromise, DEFAULT_READ_TIMEOUT_MS, null);
   } catch (err: any) {
-    setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من Supabase');
+    setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من قاعدة البيانات');
     return null;
   }
 }
@@ -1414,7 +1414,7 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
       if (catErr) {
         setLastSupabaseError(
           /row-level security|permission denied/i.test(catErr.message || '')
-            ? 'رفض RLS الحفظ: تأكد من تسجيل الدخول بحساب الإدارة على Supabase Auth.'
+            ? 'رفض RLS الحفظ: تأكد من تسجيل الدخول بحساب الإدارة على نظام الحسابات.'
             : catErr.message
         );
         return false;
@@ -1423,7 +1423,7 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
       if (mediaErr) {
         setLastSupabaseError(
           /row-level security|permission denied/i.test(mediaErr.message || '')
-            ? 'رفض RLS حفظ ملفات وميديا الكورس: تأكد من تسجيل الدخول بحساب الإدارة على Supabase Auth.'
+            ? 'رفض RLS حفظ ملفات وميديا الكورس: تأكد من تسجيل الدخول بحساب الإدارة على نظام الحسابات.'
             : mediaErr.message
         );
         return false;
@@ -1452,7 +1452,7 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(err?.message || 'تعذر حفظ الكورسات في Supabase');
+    setLastSupabaseError(err?.message || 'تعذر حفظ الكورسات في قاعدة البيانات');
     return false;
   }
 }
@@ -1471,7 +1471,7 @@ export async function deleteCourseFromSupabase(courseId: string): Promise<boolea
 function formatSupabaseSyncError(err: any, fallback: string): string {
   const msg = err?.message || fallback;
   if (/row-level security|permission denied/i.test(msg)) {
-    return 'رفض RLS العملية: تأكد من تسجيل الدخول بحساب الإدارة على Supabase Auth.';
+    return 'رفض RLS العملية: تأكد من تسجيل الدخول بحساب الإدارة على نظام الحسابات.';
   }
   return msg;
 }
@@ -1536,7 +1536,7 @@ export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: s
         : [];
 
       if (error && fallbackStoreUsers.length === 0) {
-        setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر قراءة المستخدمين من Supabase'));
+        setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر قراءة المستخدمين من قاعدة البيانات'));
         return null;
       }
 
@@ -1601,7 +1601,7 @@ export async function loadUsersFromSupabase(isPrivileged: boolean, ownUserId?: s
 
     return Array.from(resultMap.values());
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر قراءة المستخدمين من Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر قراءة المستخدمين من قاعدة البيانات'));
     return null;
   }
 }
@@ -1646,13 +1646,13 @@ export async function saveSingleUserToSupabase(user: User): Promise<boolean> {
       ),
     ]);
     if (upsertOutcome?.error) {
-      setLastSupabaseError(formatSupabaseSyncError(upsertOutcome.error, 'تعذر حفظ بيانات المستخدم في Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(upsertOutcome.error, 'تعذر حفظ بيانات المستخدم في قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ بيانات المستخدم في Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ بيانات المستخدم في قاعدة البيانات'));
     return false;
   }
 }
@@ -1825,13 +1825,13 @@ export async function saveUsersToSupabase(users: User[]): Promise<boolean> {
     if (rows.length === 0) return true;
     const { error } = await client.from('platform_users').upsert(rows, { onConflict: 'id' });
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ المستخدمين في قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ المستخدمين في Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ المستخدمين في قاعدة البيانات'));
     return false;
   }
 }
@@ -1842,13 +1842,13 @@ export async function deleteUserFromSupabase(userId: string): Promise<boolean> {
   try {
     const { error } = await client.from('platform_users').delete().eq('id', userId);
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حذف المستخدم من Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حذف المستخدم من قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حذف المستخدم من Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حذف المستخدم من قاعدة البيانات'));
     return false;
   }
 }
@@ -1954,13 +1954,13 @@ export async function saveAccessCodesToSupabase(codes: CourseAccessCode[]): Prom
     if (rows.length === 0) return true;
     const { error } = await client.from('access_codes').upsert(rows, { onConflict: 'code' });
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ أكواد الكورسات في Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ أكواد الكورسات في قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ أكواد الكورسات في Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ أكواد الكورسات في قاعدة البيانات'));
     return false;
   }
 }
@@ -2006,13 +2006,13 @@ export async function saveWalletCodesToSupabase(codes: WalletRechargeCode[]): Pr
     if (rows.length === 0) return true;
     const { error } = await client.from('wallet_codes').upsert(rows, { onConflict: 'code' });
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ أكواد المحفظة في Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ أكواد المحفظة في قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ أكواد المحفظة في Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ أكواد المحفظة في قاعدة البيانات'));
     return false;
   }
 }
@@ -2173,13 +2173,13 @@ export async function saveSubmissionsToSupabase(
       return true;
     }
     if (error) {
-      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ تسليمات الامتحانات في Supabase'));
+      setLastSupabaseError(formatSupabaseSyncError(error, 'تعذر حفظ تسليمات الامتحانات في قاعدة البيانات'));
       return false;
     }
     setLastSupabaseError(null);
     return true;
   } catch (err: any) {
-    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ تسليمات الامتحانات في Supabase'));
+    setLastSupabaseError(formatSupabaseSyncError(err, 'تعذر حفظ تسليمات الامتحانات في قاعدة البيانات'));
     return false;
   }
 }

@@ -526,7 +526,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          const err = new Error(errData.error || 'فشل استخراج تصريح تشغيل فيديو VCDN.') as Error & { status?: number };
+          const err = new Error(errData.error || 'فشل استخراج تصريح تشغيل الفيديو.') as Error & { status?: number };
           err.status = res.status;
           throw err;
         }
@@ -2528,13 +2528,13 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             setLoading(false);
             if (isMuxVideo) {
               if (httpStatus === 403) {
-                setError('تصريح تشغيل فيديو Mux مرفوض (403). تأكد من إعداد مفاتيح Mux أو صلاحية التشغيل العام على الحساب.');
+                setError('تصريح تشغيل الفيديو مرفوض (403). تأكد من إعداد مفاتيح الفيديو أو صلاحية التشغيل العام على الحساب.');
               } else if (httpStatus === 404) {
-                setError('ملف الفيديو غير موجود على حساب Mux (ربما تم حذفه).');
+                setError('ملف الفيديو غير موجود على سيرفر الفيديو (ربما تم حذفه).');
               } else if (httpStatus === 412) {
-                setError('الفيديو لا يزال قيد المعالجة على سحابة Mux، حاول بعد ثوانٍ.');
+                setError('الفيديو لا يزال قيد المعالجة على سيرفر الفيديو، حاول بعد ثوانٍ.');
               } else {
-                setError('تعذر تحميل بث فيديو Mux. تأكد من الاتصال بالإنترنت واضغط إعادة المحاولة.');
+                setError('تعذر تحميل بث الفيديو. تأكد من الاتصال بالإنترنت واضغط إعادة المحاولة.');
               }
             } else {
               setError('تعذر تحميل مقطع البث المشفر. اضغط إعادة المحاولة.');
@@ -2569,7 +2569,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
               }
               if (isMuxVideo && !videoEl.canPlayType('application/vnd.apple.mpegurl')) {
                 setLoading(false);
-                setError('تعذر تشغيل بث Mux على هذا المتصفح حالياً. اضغط إعادة المحاولة.');
+                setError('تعذر تشغيل بث الفيديو على هذا المتصفح حالياً. اضغط إعادة المحاولة.');
                 break;
               }
               // Fallback to direct HTML5 video element
