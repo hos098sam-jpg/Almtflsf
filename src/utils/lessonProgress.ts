@@ -1,6 +1,45 @@
 import { Course, CourseLesson, LessonVideo, CourseExam, User } from '../types';
 import { getVideoProgress } from './videoProgress';
 
+export const EMPTY_COURSE_STEPS_LABEL = 'الكورس لسه مفيهوش خطوات';
+
+export function computeRatioPercent(done: number, total: number): number {
+  const safeTotal = Number(total);
+  if (!Number.isFinite(safeTotal) || safeTotal <= 0) return 0;
+  const rawDone = Number(done);
+  const safeDone = Number.isFinite(rawDone) ? Math.max(0, Math.min(safeTotal, rawDone)) : 0;
+  return Math.round((safeDone / safeTotal) * 100);
+}
+
+export function computeStepProgress(steps: Array<{ completed?: boolean }>): {
+  total: number;
+  done: number;
+  percent: number;
+  isEmpty: boolean;
+  label: string;
+} {
+  const list = Array.isArray(steps) ? steps : [];
+  const total = list.length;
+  if (total === 0) {
+    return {
+      total: 0,
+      done: 0,
+      percent: 0,
+      isEmpty: true,
+      label: EMPTY_COURSE_STEPS_LABEL,
+    };
+  }
+  const done = list.filter((s) => Boolean(s?.completed)).length;
+  const percent = computeRatioPercent(done, total);
+  return {
+    total,
+    done,
+    percent,
+    isEmpty: false,
+    label: `${percent}%`,
+  };
+}
+
 const COMPLETED_VIDEOS_STORAGE_KEY_PREFIX = 'al_motafalsifa_completed_videos_';
 
 /**

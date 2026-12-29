@@ -1511,6 +1511,53 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 </div>
               </div>
             </section>
+
+            {/* بنك الأسئلة التفاعلي */}
+            <div className="mt-10 w-full">
+              <CoursePostcardFrame className="w-full">
+                <div className="relative z-10 p-1">
+                  <div className="w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md">
+                    <img
+                      src="/assets/aistudio/IMG-20261229-WA0004_45a90320.jpg"
+                      alt="بنك الأسئلة التفاعلي - فلسفة ومنطق"
+                      className="block h-auto w-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
+                </div>
+
+                <div className="relative z-10 mt-4 px-2.5 pb-1.5">
+                  <div className="border-t border-dashed border-[#FFFFFF]/55 pt-3.5 flex justify-center">
+                    {currentUser &&
+                    (currentUser.role === 'student' ||
+                      currentUser.role === 'admin' ||
+                      currentUser.role === 'teacher') ? (
+                      <a
+                        href="/assets/aistudio/______-_____-_____-____-__________bfe19844.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => {
+                          if (isVisualEditMode) {
+                            e.preventDefault();
+                          }
+                        }}
+                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-8 py-3 text-sm font-black text-[#151515] shadow-md transition-colors hover:bg-[#F3F4F6]"
+                      >
+                        افتح بنك الأسئلة التفاعلي
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => !isVisualEditMode && onOpenAuth('login')}
+                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-8 py-3 text-sm font-black text-[#151515] shadow-md transition-colors hover:bg-[#F3F4F6] cursor-pointer"
+                      >
+                        افتح بنك الأسئلة التفاعلي
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </CoursePostcardFrame>
+            </div>
           </div>
         );
 

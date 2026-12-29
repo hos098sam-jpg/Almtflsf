@@ -324,6 +324,14 @@ export interface MuxDualAccountConfig {
   activeAccount: 1 | 2;
 }
 
+export interface MuxStatusSnapshot {
+  muxActiveAccount: 1 | 2;
+  account1Configured: boolean;
+  account2Configured: boolean;
+  account1Label?: string;
+  account2Label?: string;
+}
+
 export interface LessonPdf {
   id: string;
   title: string;
