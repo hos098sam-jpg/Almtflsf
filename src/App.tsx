@@ -123,6 +123,7 @@ import {
   deleteCourseFromServer,
   deleteUserFromServer,
   syncDeletedIds,
+  getDeletedCourseIds,
   getDeletedNotificationIds,
   getDeletedUserIds,
   saveNotifications,
@@ -1544,7 +1545,14 @@ export default function App() {
       try { unsubscribeRealtime(); } catch {}
       unsubscribeRealtime = subscribeToCloudRealtime({
         onCourses: (newCourses) => {
-          if (isMounted) setCourses(newCourses);
+          if (!isMounted) return;
+          setCourses((prev) => mergeCourses(prev, newCourses));
+          setSelectedCourse((prevSel) => {
+            if (!prevSel) return prevSel;
+            if (getDeletedCourseIds().includes(prevSel.id)) return null;
+            const incomingMatch = newCourses.find((c) => c.id === prevSel.id);
+            return incomingMatch ? mergeCourses([prevSel], [incomingMatch])[0] || incomingMatch : prevSel;
+          });
         },
         onUsers: (newUsers) => {
           if (isMounted) {

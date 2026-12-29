@@ -16,6 +16,8 @@ export interface LiveRoomDeps {
   readDiskUsers: () => any[];
   findUserByPhoneOrEmail: (identifier: string) => Promise<any>;
   matchesPhone: (a: string, b: string) => boolean;
+  readDeletedIds?: () => { liveSessions?: string[]; courses?: string[]; lessons?: string[]; videos?: string[]; [key: string]: any };
+  addDeletedId?: (type: 'liveSessions' | 'courses' | 'users' | 'videos' | 'exams' | 'lessons' | 'notifications' | 'coupons' | 'bundles', id: string) => void;
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -40,6 +42,8 @@ function ensureDirs() {
 }
 
 let inMemorySessionsCache: any[] | null = null;
+const dirtyLocalSessionIds = new Set<string>();
+const locallyDeletedSessionIds = new Set<string>();
 
 function readDiskLiveSessions(): any[] {
   try {
@@ -61,29 +65,52 @@ function writeDiskLiveSessions(list: any[]) {
 }
 
 export async function loadAllLiveSessions(
-  deps: Pick<LiveRoomDeps, 'fetchCloudDocData'> & Partial<Pick<LiveRoomDeps, 'syncToCloudRest'>>
+  deps: Pick<LiveRoomDeps, 'fetchCloudDocData'> &
+    Partial<Pick<LiveRoomDeps, 'syncToCloudRest' | 'readDeletedIds'>>
 ): Promise<any[]> {
-  const disk = readDiskLiveSessions();
+  const localDeleted = deps.readDeletedIds?.()?.liveSessions || [];
+  const deletedSet = new Set<string>([
+    ...Array.from(locallyDeletedSessionIds),
+    ...(Array.isArray(localDeleted) ? localDeleted.map(String) : []),
+  ]);
+
+  const disk = readDiskLiveSessions().filter((s) => s?.id && !deletedSet.has(String(s.id)));
   try {
-    const cloud = await deps.fetchCloudDocData('live_sessions');
+    const [cloud, cloudDeletedDoc] = await Promise.all([
+      deps.fetchCloudDocData('live_sessions'),
+      deps.fetchCloudDocData('deleted_ids').catch(() => null),
+    ]);
+    if (Array.isArray(cloudDeletedDoc?.liveSessions)) {
+      for (const id of cloudDeletedDoc.liveSessions) {
+        if (id) deletedSet.add(String(id));
+      }
+    }
     if (Array.isArray(cloud)) {
       const mergedMap = new Map<string, any>();
-      for (const s of disk) {
-        if (s?.id) mergedMap.set(String(s.id), s);
-      }
       for (const s of cloud) {
-        if (s?.id) mergedMap.set(String(s.id), s);
+        if (s?.id && !deletedSet.has(String(s.id))) {
+          mergedMap.set(String(s.id), s);
+        }
+      }
+      // Keep disk-only sessions ONLY if created/modified locally when cloud sync had failed (dirtyLocalSessionIds)
+      for (const s of disk) {
+        const sid = String(s?.id || '');
+        if (sid && !deletedSet.has(sid) && !mergedMap.has(sid) && dirtyLocalSessionIds.has(sid)) {
+          mergedMap.set(sid, s);
+        }
       }
       const merged = Array.from(mergedMap.values()).sort(
         (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
       );
       const cloudIds = new Set(cloud.filter((s: any) => s?.id).map((s: any) => String(s.id)));
-      const hasDiskOnlySessions = disk.some((s) => s?.id && !cloudIds.has(String(s.id)));
-      if (hasDiskOnlySessions && deps.syncToCloudRest) {
+      const hasPendingDirtyUpload = merged.some((s) => s?.id && !cloudIds.has(String(s.id)) && dirtyLocalSessionIds.has(String(s.id)));
+      if (hasPendingDirtyUpload && deps.syncToCloudRest) {
         const migrated = await deps.syncToCloudRest('live_sessions', merged).catch(() => false);
-        if (!migrated) console.warn('Live sessions remain local-only: could not migrate them to Supabase.');
+        if (migrated) {
+          merged.forEach((s) => s?.id && dirtyLocalSessionIds.delete(String(s.id)));
+        }
       }
-      inMemorySessionsCache = merged;
+      writeDiskLiveSessions(merged);
       return merged;
     }
   } catch {}
@@ -92,13 +119,19 @@ export async function loadAllLiveSessions(
 
 async function saveAllLiveSessions(
   deps: Pick<LiveRoomDeps, 'syncToCloudRest'>,
-  list: any[]
-): Promise<void> {
+  list: any[],
+  touchedId?: string
+): Promise<boolean> {
   writeDiskLiveSessions(list);
+  if (touchedId) dirtyLocalSessionIds.add(String(touchedId));
   const synced = await deps.syncToCloudRest('live_sessions', list).catch(() => false);
-  if (!synced) {
-    console.warn('[LiveSessions] Saved locally to disk; Supabase cloud sync skipped or requires SUPABASE_SERVICE_ROLE_KEY.');
+  if (synced) {
+    if (touchedId) dirtyLocalSessionIds.delete(String(touchedId));
+    dirtyLocalSessionIds.clear();
+  } else {
+    console.warn('[LiveSessions] Saved locally to disk; cloud sync skipped.');
   }
+  return synced;
 }
 
 export function sanitizeSessionForCaller(session: any, userId: string, isStaff: boolean) {
@@ -674,7 +707,7 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
       };
 
       const next = [created, ...sessions];
-      await saveAllLiveSessions(deps, next);
+      await saveAllLiveSessions(deps, next, id);
       return res.json({ success: true, session: created });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'تعذر حفظ الحصة المباشرة.' });
@@ -684,11 +717,17 @@ export function registerLiveStudioRoutes(app: express.Application, deps: LiveRoo
   // 3. Delete scheduled live session (Teacher / Admin)
   app.delete('/api/live/sessions/:id', deps.verifyCloudAuthToken, deps.requireRestrictedTeacher, async (req: any, res) => {
     try {
-      const id = String(req.params.id || '').trim();
+      const id = decodeURIComponent(String(req.params.id || '')).trim();
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'معرف الحصة مطلوب.' });
+      }
+      locallyDeletedSessionIds.add(id);
+      dirtyLocalSessionIds.delete(id);
+      deps.addDeletedId?.('liveSessions', id);
       const sessions = await loadAllLiveSessions(deps);
-      const next = sessions.filter((s) => s.id !== id);
-      await saveAllLiveSessions(deps, next);
-      return res.json({ success: true });
+      const next = sessions.filter((s) => s && String(s.id) !== id);
+      const cloudSynced = await saveAllLiveSessions(deps, next);
+      return res.json({ success: true, deletedId: id, cloudSynced });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'تعذر حذف الحصة.' });
     }

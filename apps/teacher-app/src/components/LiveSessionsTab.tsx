@@ -24,6 +24,7 @@ export const LiveSessionsTab: React.FC<LiveSessionsTabProps> = ({
   const [scheduledAt, setScheduledAt] = useState(() => new Date(Date.now() + 3600000).toISOString().slice(0, 16));
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (!courseId && courses[0]?.id) setCourseId(courses[0].id);
@@ -73,13 +74,19 @@ export const LiveSessionsTab: React.FC<LiveSessionsTabProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    const res = await deleteLiveSession(id, accessToken);
-    if (!res.ok) {
-      onNotify(res.data?.error || 'تعذر حذف الحصة.', true);
-      return;
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      const res = await deleteLiveSession(id, accessToken);
+      if (!res.ok) {
+        onNotify(res.data?.error || 'تعذر حذف الحصة.', true);
+        return;
+      }
+      onSessionsChange(sessions.filter((s) => s.id !== id));
+      onNotify('تم حذف الحصة المباشرة.');
+    } finally {
+      setDeletingId(null);
     }
-    onSessionsChange(sessions.filter((s) => s.id !== id));
-    onNotify('تم حذف الحصة المباشرة.');
   };
 
   return (
@@ -223,8 +230,9 @@ export const LiveSessionsTab: React.FC<LiveSessionsTabProps> = ({
               <button
                 type="button"
                 aria-label={`حذف ${s.title}`}
+                disabled={deletingId === s.id}
                 onClick={() => void handleDelete(s.id)}
-                className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E31B23]/15 dark:bg-[#0D0D0F] dark:hover:bg-[#E31B23]/15 border border-[#E4E4E7] dark:border-neutral-800 text-[#52525B] dark:text-neutral-400 hover:text-[#E31B23] cursor-pointer"
+                className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E31B23]/15 dark:bg-[#0D0D0F] dark:hover:bg-[#E31B23]/15 border border-[#E4E4E7] dark:border-neutral-800 text-[#52525B] dark:text-neutral-400 hover:text-[#E31B23] cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="w-4 h-4" />
               </button>

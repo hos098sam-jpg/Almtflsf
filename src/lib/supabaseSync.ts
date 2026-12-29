@@ -2194,6 +2194,8 @@ export function subscribeToSupabaseRealtime(callbacks: {
     notifications?: string[];
     coupons?: string[];
     videos?: string[];
+    lessons?: string[];
+    liveSessions?: string[];
   }) => void;
 }): () => void {
   if (!isSupabaseConfigured()) return () => {};

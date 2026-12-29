@@ -30,7 +30,16 @@ import {
   Calendar,
 } from 'lucide-react';
 import { Course, CourseLesson, LessonVideo, LessonPdf, CourseExam, ExamQuestion, User } from '../types';
-import { saveExamToStore, deleteExamFromStore, saveCourses, getSavedCourses, addDeletedVideoId, syncCoursesToServer, getLastServerCoursesSyncError } from '../data/initialData';
+import {
+  saveExamToStore,
+  deleteExamFromStore,
+  saveCourses,
+  getSavedCourses,
+  addDeletedVideoId,
+  addDeletedLessonId,
+  syncCoursesToServer,
+  getLastServerCoursesSyncError,
+} from '../data/initialData';
 import { getClientAuthHeaders } from '../utils/authToken';
 import { compressImageFile } from '../utils/imageUtils';
 const SecureVideoPlayer = lazy(() => import('./SecureVideoPlayer').then((m) => ({ default: m.SecureVideoPlayer })));
@@ -1071,7 +1080,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       const nextSaved = exists
         ? allSaved.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
         : [updatedCourse, ...allSaved];
-      saveCourses(nextSaved, { immediate: true, skipServerSync: true });
+      saveCourses(nextSaved, { immediate: true, skipServerSync: true, skipCloudSave: true });
       const syncPromise = syncCoursesToServer(nextSaved, { immediate: true })
         .then((ok) => {
           if (!ok) {
@@ -1144,10 +1153,58 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     setPendingDeleteLesson({ id: lessonId, title });
   };
 
+  const cleanupLinkedLiveSessions = async (videos: LessonVideo[]) => {
+    const agoraVideos = (videos || []).filter(
+      (vid) =>
+        vid &&
+        (vid.sourceType === 'agora' ||
+          Boolean(vid.agoraChannel) ||
+          Boolean(vid.liveSessionId) ||
+          String(vid.url || '').startsWith('agora://'))
+    );
+    if (agoraVideos.length === 0) return;
+    try {
+      const headers = await getClientAuthHeaders();
+      const targetIds = new Set<string>();
+      const channels = new Set<string>();
+      const videoIds = new Set<string>();
+      agoraVideos.forEach((v) => {
+        if (v.liveSessionId) targetIds.add(String(v.liveSessionId));
+        if (v.agoraChannel) channels.add(String(v.agoraChannel));
+        if (v.id) videoIds.add(String(v.id));
+        const urlStr = String(v.url || '');
+        if (urlStr.startsWith('agora://')) channels.add(urlStr.replace(/^agora:\/\//, '').trim());
+      });
+      if (channels.size > 0 || videoIds.size > 0) {
+        const res = await fetch(`/api/live/sessions?courseId=${encodeURIComponent(course.id)}`, { headers }).catch(() => null);
+        const json = res && res.ok ? await res.json().catch(() => null) : null;
+        if (Array.isArray(json?.sessions)) {
+          for (const s of json.sessions) {
+            if (
+              (s?.lessonVideoId && videoIds.has(String(s.lessonVideoId))) ||
+              (s?.agoraChannel && channels.has(String(s.agoraChannel)))
+            ) {
+              if (s?.id) targetIds.add(String(s.id));
+            }
+          }
+        }
+      }
+      if (targetIds.size > 0) {
+        await Promise.allSettled(
+          Array.from(targetIds).map((sid) =>
+            fetch(`/api/live/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', headers })
+          )
+        );
+        window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+      }
+    } catch {}
+  };
+
   const confirmDeleteLesson = () => {
     if (!pendingDeleteLesson) return;
     const { id: lessonId } = pendingDeleteLesson;
     setPendingDeleteLesson(null);
+    addDeletedLessonId(lessonId);
     const targetLesson = lessons.find((l) => l.id === lessonId);
     const deletedExamIds = new Set<string>();
     for (const ex of targetLesson?.exams || []) {
@@ -1160,8 +1217,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         vid.sourceType === 'mux' ||
         Boolean(vid.muxAssetId) ||
         Boolean(vid.muxPlaybackId) ||
-        (vid.url || '').includes('stream.mux.com') ||
-        !vid.sourceType;
+        (vid.url || '').includes('stream.mux.com');
       if (isMux) {
         void deleteMuxVideoFromServer({
           assetId: vid.muxAssetId,
@@ -1178,6 +1234,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         });
       }
       if (vid.id) addDeletedVideoId(vid.id);
+    }
+    if (targetLesson?.videos?.length) {
+      void cleanupLinkedLiveSessions(targetLesson.videos);
     }
     deletedExamIds.forEach((eid) => {
       deleteExamFromStore(eid, course.id, { skipCourseSave: true }).catch(() => {});
@@ -1751,8 +1810,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
         targetVideo.sourceType === 'mux' ||
         Boolean(targetVideo.muxAssetId) ||
         Boolean(targetVideo.muxPlaybackId) ||
-        (targetVideo.url || '').includes('stream.mux.com') ||
-        !targetVideo.sourceType;
+        (targetVideo.url || '').includes('stream.mux.com');
       if (isMux) {
         void deleteMuxVideoFromServer({
           assetId: targetVideo.muxAssetId,
@@ -1768,6 +1826,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
           }
         });
       }
+      void cleanupLinkedLiveSessions([targetVideo]);
     }
     if (previewingVideo && (videoId ? previewingVideo.id === videoId : false)) {
       setPreviewingVideo(null);
@@ -1775,7 +1834,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     if (editingVideoTarget?.lessonId === lessonId && (videoId ? editingVideoTarget.videoId === videoId : editingVideoTarget.videoIndex === videoIndex)) {
       setEditingVideoTarget(null);
     }
-    if (videoId) addDeletedVideoId(videoId);
+    const resolvedDeletedVidId = targetVideo?.id || videoId;
+    if (resolvedDeletedVidId) addDeletedVideoId(resolvedDeletedVidId);
     const updated = lessons.map((l) => {
       if (l.id === lessonId) {
         return {

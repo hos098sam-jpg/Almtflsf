@@ -87,9 +87,13 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   const [expandedKitSessionId, setExpandedKitSessionId] = useState<string | null>(null);
   const [uploadingForId, setUploadingForId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bookingId, setBookingId] = useState<string | null>(null);
   const [extUrl, setExtUrl] = useState<string>('');
   const [extTitle, setExtTitle] = useState<string>('');
+  const loadRequestSeqRef = React.useRef<number>(0);
+  const locallyDeletedIdsRef = React.useRef<Set<string>>(new Set());
+  const hasLoadedOnceRef = React.useRef<boolean>(false);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setNotice({ text, type });
@@ -108,11 +112,14 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const reqSeq = ++loadRequestSeqRef.current;
+    if (!hasLoadedOnceRef.current) {
+      setLoading(true);
+    }
     try {
       const headers = await getClientAuthHeaders();
       if (!headers.Authorization) {
-        setLoading(false);
+        if (reqSeq === loadRequestSeqRef.current) setLoading(false);
         return;
       }
       const q = filterCourseId ? `?courseId=${encodeURIComponent(filterCourseId)}` : '';
@@ -122,7 +129,9 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
           ? fetch('/api/live/agora/config', { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (reqSeq !== loadRequestSeqRef.current) return;
       const sessData = await sessRes.json().catch(() => null);
+      if (reqSeq !== loadRequestSeqRef.current) return;
       if (sessRes.status === 401) {
         const isForceLogout = Boolean(
           sessData &&
@@ -135,7 +144,11 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
         }
       } else if (sessRes.ok && sessData?.success && Array.isArray(sessData.sessions)) {
         setAuthError(null);
-        setSessions(sessData.sessions);
+        hasLoadedOnceRef.current = true;
+        const filtered = (sessData.sessions as LiveClassSession[]).filter(
+          (s) => s && !locallyDeletedIdsRef.current.has(String(s.id))
+        );
+        setSessions(filtered);
       } else if (!sessRes.ok && sessData?.error) {
         showToast(sessData.error, 'error');
       }
@@ -145,7 +158,9 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
     } catch {
       // ignore transient error or timeout
     } finally {
-      setLoading(false);
+      if (reqSeq === loadRequestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [currentUser?.id, filterCourseId, isStaff]);
 
@@ -467,13 +482,50 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
   };
 
   const handleDeleteSession = async (sessionId: string) => {
+    if (deletingId) return;
+    const targetSession = sessions.find((s) => s.id === sessionId);
+    setDeletingId(sessionId);
     try {
       const headers = await getClientAuthHeaders();
-      const res = await fetch(`/api/live/sessions/${sessionId}`, { method: 'DELETE', headers });
+      const res = await fetch(`/api/live/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers,
+      });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        locallyDeletedIdsRef.current.add(String(sessionId));
+        loadRequestSeqRef.current += 1;
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
         setConfirmDeleteId(null);
+        window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+        if (isSupabaseConfigured()) {
+          const sb = getSupabaseClient();
+          if (sb) {
+            const targetChannels = [
+              ...(targetSession?.courseId ? [`live_course_${targetSession.courseId}`] : []),
+              'live_sessions_global',
+            ];
+            for (const chName of targetChannels) {
+              try {
+                const ch = sb.channel(chName, { config: { broadcast: { self: false } } });
+                ch.subscribe(async (st: string) => {
+                  if (st === 'SUBSCRIBED') {
+                    try {
+                      await ch.send({
+                        type: 'broadcast',
+                        event: 'live_status',
+                        payload: { sessionId, courseId: targetSession?.courseId, status: 'deleted' },
+                      });
+                    } catch {}
+                    try { sb.removeChannel(ch); } catch {}
+                  } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+                    try { sb.removeChannel(ch); } catch {}
+                  }
+                });
+              } catch {}
+            }
+          }
+        }
         showToast('تم حذف الحصة بنجاح.', 'success');
       } else {
         if (res.status === 401) setAuthError(data?.error || 'انتهت صلاحية الجلسة.');
@@ -481,6 +533,8 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
       }
     } catch {
       showToast('حدث خطأ أثناء حذف الحصة.', 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -923,15 +977,17 @@ export const LiveSessionsHub: React.FC<LiveSessionsHubProps> = ({
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
+                              disabled={deletingId === sess.id}
                               onClick={() => handleDeleteSession(sess.id)}
-                              className="px-3 py-2 rounded-xl bg-[#E31B23] text-white text-xs font-black cursor-pointer"
+                              className="px-3 py-2 rounded-xl bg-[#E31B23] text-white text-xs font-black cursor-pointer disabled:opacity-60"
                             >
-                              تأكيد الحذف
+                              {deletingId === sess.id ? 'جاري الحذف...' : 'تأكيد الحذف'}
                             </button>
                             <button
                               type="button"
+                              disabled={deletingId === sess.id}
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2.5 py-2 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                              className="px-2.5 py-2 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
                             >
                               إلغاء
                             </button>

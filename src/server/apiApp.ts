@@ -3847,6 +3847,7 @@ interface DeletedIdsStore {
   videos?: string[];
   exams?: string[];
   lessons?: string[];
+  liveSessions?: string[];
   notifications?: string[];
   coupons?: string[];
   bundles?: string[];
@@ -3862,13 +3863,14 @@ function readDeletedIds(): DeletedIdsStore {
         videos: Array.isArray(parsed.videos) ? parsed.videos : [],
         exams: Array.isArray(parsed.exams) ? parsed.exams : [],
         lessons: Array.isArray(parsed.lessons) ? parsed.lessons : [],
+        liveSessions: Array.isArray(parsed.liveSessions) ? parsed.liveSessions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         coupons: Array.isArray(parsed.coupons) ? parsed.coupons : [],
         bundles: Array.isArray(parsed.bundles) ? parsed.bundles : [],
       };
     }
   } catch {}
-  return { courses: [], users: [], videos: [], exams: [], lessons: [], notifications: [], coupons: [], bundles: [] };
+  return { courses: [], users: [], videos: [], exams: [], lessons: [], liveSessions: [], notifications: [], coupons: [], bundles: [] };
 }
 
 function writeDeletedIdsStore(store: DeletedIdsStore, syncCloud = true): void {
@@ -4902,11 +4904,27 @@ app.post("/api/courses/save", verifyCloudAuthToken, requireRestrictedTeacher, as
       syncCoursesToSupabaseTables(fullyCompressed, deletedStore.courses || [], idToken).catch(() => false),
     ]);
 
+    const savedCourseIds = new Set(fullyCompressed.map((c: any) => String(c.id)));
+    const deletedExamSet = new Set((deletedStore.exams || []).map(String));
     const examMap = new Map<string, any>();
-    readDiskExams().forEach((e) => { if (e?.id) examMap.set(e.id, e); });
+    // Preserve standalone exams ONLY for courses not overwritten by this save and not marked deleted
+    readDiskExams().forEach((e) => {
+      if (e?.id && !deletedExamSet.has(String(e.id)) && (!e.courseId || !savedCourseIds.has(String(e.courseId)))) {
+        examMap.set(e.id, e);
+      }
+    });
     fullyCompressed.forEach((c: any) => {
       (c.exams || []).forEach((e: any) => {
-        if (e?.id) examMap.set(e.id, { ...e, courseId: c.id });
+        if (e?.id && !deletedExamSet.has(String(e.id))) {
+          examMap.set(e.id, { ...e, courseId: c.id });
+        }
+      });
+      (c.lessons || []).forEach((l: any) => {
+        (l?.exams || []).forEach((e: any) => {
+          if (e?.id && !deletedExamSet.has(String(e.id))) {
+            examMap.set(e.id, { ...e, courseId: c.id, lessonTitle: l.title });
+          }
+        });
       });
     });
     const compressedExams = await deepSanitizeAndCompress(Array.from(examMap.values()));
@@ -5824,7 +5842,7 @@ app.get("/api/deleted-ids", async (req, res) => {
 
 app.post("/api/deleted-ids", verifyCloudAuthToken, requireRestrictedTeacher, (req: AuthenticatedRequest, res) => {
   const { type, id } = req.body;
-  const allowedTypes: (keyof DeletedIdsStore)[] = ['courses', 'users', 'videos', 'exams', 'lessons', 'notifications', 'coupons', 'bundles'];
+  const allowedTypes: (keyof DeletedIdsStore)[] = ['courses', 'users', 'videos', 'exams', 'lessons', 'liveSessions', 'notifications', 'coupons', 'bundles'];
   if (allowedTypes.includes(type) && typeof id === 'string' && id.trim()) {
     const cleanId = id.trim();
     addDeletedId(type, cleanId);
@@ -15334,7 +15352,7 @@ app.get("/api/live/agora/token", verifyCloudAuthToken, async (req: Authenticated
       );
 
     if (sessionId) {
-      const allSessions = await loadAllLiveSessions({ fetchCloudDocData });
+      const allSessions = await loadAllLiveSessions({ fetchCloudDocData, readDeletedIds });
       matchedSession = allSessions.find((item: any) => String(item?.id) === sessionId) || null;
       if (matchedSession) {
         if (String(matchedSession.courseId || '') !== courseId || String(matchedSession.agoraChannel || '') !== channel) {
@@ -16197,4 +16215,6 @@ registerLiveStudioRoutes(app, {
   readDiskUsers,
   findUserByPhoneOrEmail,
   matchesPhone,
+  readDeletedIds,
+  addDeletedId,
 });

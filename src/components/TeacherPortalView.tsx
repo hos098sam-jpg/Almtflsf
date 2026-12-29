@@ -45,6 +45,7 @@ import type {
 import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 import { computeTeacherStats, reorderList, computeDiscountPercentage, generateCourseAccessCodes } from '../../apps/teacher-app/src/utils/teacherHelpers';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
+import { LiveSessionsHub } from './LiveSessionsHub';
 
 interface TeacherPortalViewProps {
   currentUser: User;
@@ -180,6 +181,19 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
     } finally {
       setLoadingData(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const refreshLiveCount = async () => {
+      try {
+        const headers = await getClientAuthHeaders();
+        const r = await fetch('/api/live/sessions', { headers });
+        const data = await r.json().catch(() => null);
+        if (Array.isArray(data?.sessions)) setLiveSessions(data.sessions);
+      } catch {}
+    };
+    window.addEventListener('al_motafalsifa_live_sessions_updated', refreshLiveCount);
+    return () => window.removeEventListener('al_motafalsifa_live_sessions_updated', refreshLiveCount);
   }, []);
 
   useEffect(() => {
@@ -1024,28 +1038,11 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
 
           {/* TAB 8: LIVE */}
           {activeTab === 'live' && (
-            <div className="space-y-4 bg-white dark:bg-[#16161A] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-5 shadow-xs">
-              <h2 className="text-base font-black text-[#151515] dark:text-white">
-                الحصص المباشرة ({liveSessions.length})
-              </h2>
-              {liveSessions.length === 0 ? (
-                <p className="text-xs text-[#52525B] dark:text-neutral-400 py-6 text-center">لا توجد حصص مباشرة مجدولة حالياً.</p>
-              ) : (
-                <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                  {liveSessions.map((s) => (
-                    <div key={s.id} className="py-3 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-black text-[#151515] dark:text-white">{s.title}</p>
-                        <p className="text-[11px] text-[#52525B] dark:text-neutral-400">{s.scheduledAt}</p>
-                      </div>
-                      <span className="text-xs px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold">
-                        {s.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <LiveSessionsHub
+              mode="teacher"
+              currentUser={currentUser}
+              courses={courses}
+            />
           )}
 
           {/* TAB 9: TEAM */}

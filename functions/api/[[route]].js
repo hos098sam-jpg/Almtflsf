@@ -2372,8 +2372,15 @@ export const onRequest = async (context) => {
 
   // 2c. Live Classroom Sessions & Studio API (Cloudflare Pages parity via Supabase platform_store)
   const loadLiveSessionsStore = async () => {
-    const res = await serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle();
-    return Array.isArray(res.data?.data) ? res.data.data : [];
+    const [res, delRes] = await Promise.all([
+      serverSupabase.from('platform_store').select('data').eq('key', 'live_sessions').maybeSingle(),
+      serverSupabase.from('platform_store').select('data').eq('key', 'deleted_ids').maybeSingle(),
+    ]);
+    const list = Array.isArray(res.data?.data) ? res.data.data : [];
+    const deletedLiveIds = new Set(
+      (Array.isArray(delRes.data?.data?.liveSessions) ? delRes.data.data.liveSessions : []).map(String)
+    );
+    return list.filter((s) => s && s.id && !deletedLiveIds.has(String(s.id)));
   };
   const saveLiveSessionsStore = async (list) => {
     const { error } = await serverSupabase.from('platform_store').upsert({
@@ -2574,10 +2581,22 @@ export const onRequest = async (context) => {
     const { staff } = authRes;
     if (!staff.isStaff) return muxJson({ success: false, error: 'غير مصرح.' }, 403);
     try {
-      const id = decodeURIComponent(liveSessionDeleteMatch[1]);
-      const sessions = await loadLiveSessionsStore();
-      await saveLiveSessionsStore(sessions.filter((s) => s && s.id !== id));
-      return muxJson({ success: true });
+      const id = decodeURIComponent(liveSessionDeleteMatch[1]).trim();
+      const [sessions, delRes] = await Promise.all([
+        loadLiveSessionsStore(),
+        serverSupabase.from('platform_store').select('data').eq('key', 'deleted_ids').maybeSingle(),
+      ]);
+      const currentDeleted = (delRes?.data?.data && typeof delRes.data.data === 'object') ? delRes.data.data : {};
+      const nextDeletedLive = Array.from(new Set([...(Array.isArray(currentDeleted.liveSessions) ? currentDeleted.liveSessions : []), id]));
+      await Promise.all([
+        saveLiveSessionsStore(sessions.filter((s) => s && String(s.id) !== id)),
+        serverSupabase.from('platform_store').upsert({
+          key: 'deleted_ids',
+          data: { ...currentDeleted, liveSessions: nextDeletedLive },
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'key' }),
+      ]);
+      return muxJson({ success: true, deletedId: id });
     } catch (err) {
       return muxJson({ success: false, error: err?.message || 'تعذر حذف الحصة.' }, 500);
     }
@@ -3308,11 +3327,16 @@ export const onRequest = async (context) => {
     };
   };
 
-  const transformCoursesForCaller = ({ rawCourses, mediaMap, staffCheck, callerUser, enrolledCourseIds }) => {
+  const transformCoursesForCaller = ({ rawCourses, mediaMap, staffCheck, callerUser, enrolledCourseIds, deletedDoc }) => {
     const isStaff = Boolean(staffCheck?.isStaff);
     const enrolledSet = new Set(Array.isArray(enrolledCourseIds) ? enrolledCourseIds.map(String) : []);
-    return (rawCourses || []).map((course) => {
-      if (!course || typeof course !== 'object') return course;
+    const delCourses = new Set((Array.isArray(deletedDoc?.courses) ? deletedDoc.courses : []).map(String));
+    const delLessons = new Set((Array.isArray(deletedDoc?.lessons) ? deletedDoc.lessons : []).map(String));
+    const delVideos = new Set((Array.isArray(deletedDoc?.videos) ? deletedDoc.videos : []).map(String));
+    const delExams = new Set((Array.isArray(deletedDoc?.exams) ? deletedDoc.exams : []).map(String));
+    return (rawCourses || [])
+      .filter((course) => course && typeof course === 'object' && course.id && !delCourses.has(String(course.id)))
+      .map((course) => {
       const media = mediaMap.get(course.id);
       const questionKeys = media?.questionKeys || null;
       const isEnrolledStudent = Boolean(callerUser) && enrolledSet.has(String(course.id));
@@ -3320,20 +3344,25 @@ export const onRequest = async (context) => {
       const canAccessCourseMedia =
         isStaff ||
         (Boolean(callerUser) && (Number(course.price || 0) === 0 || isEnrolledStudent));
-      const lessonsList = Array.isArray(course.lessons) ? course.lessons : [];
+      const lessonsList = (Array.isArray(course.lessons) ? course.lessons : []).filter(
+        (l) => l && (!l.id || !delLessons.has(String(l.id)))
+      );
       return {
         ...course,
         _isCatalogSummary: !canAccessCourseExams && lessonsList.length > 0,
-        exams: (course.exams || []).map((ex) =>
-          sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })
-        ),
+        exams: (course.exams || [])
+          .filter((ex) => ex && (!ex.id || !delExams.has(String(ex.id))))
+          .map((ex) => sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })),
         lessons: lessonsList.map((l) => ({
           ...l,
-          videos: (l.videos || []).map((v) => {
+          videos: (l.videos || [])
+            .filter((v) => v && (!v.id || !delVideos.has(String(v.id))))
+            .map((v) => {
             const mv = (media && media.videos && v?.id) ? media.videos[v.id] : null;
             const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId || extractMuxPlaybackIdFromString(mv?.originalUrl || mv?.url || v.originalUrl || v.url);
             const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
-            const sanitizedQuiz = v.quiz
+            const qId = v.quiz?.id || v.quizId;
+            const sanitizedQuiz = v.quiz && (!qId || !delExams.has(String(qId)))
               ? sanitizeExamForCaller(v.quiz, { canAccessCourseExams, isStaff, questionKeys })
               : undefined;
             if (isStaff) {
@@ -3390,9 +3419,9 @@ export const onRequest = async (context) => {
             delete copy.fileUrl;
             return copy;
           }),
-          exams: (l.exams || []).map((ex) =>
-            sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })
-          ),
+          exams: (l.exams || [])
+            .filter((ex) => ex && (!ex.id || !delExams.has(String(ex.id))))
+            .map((ex) => sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })),
         })),
       };
     });
@@ -3536,14 +3565,19 @@ export const onRequest = async (context) => {
         staffCheck,
         callerUser,
         enrolledCourseIds,
+        deletedDoc,
       });
+      const delExamSet = new Set((Array.isArray(deletedDoc?.exams) ? deletedDoc.exams : []).map(String));
+      const safeStandaloneExams = staffCheck.isStaff && Array.isArray(examsRes.data?.data)
+        ? examsRes.data.data.filter((ex) => ex && (!ex.id || !delExamSet.has(String(ex.id))))
+        : [];
 
       return new Response(JSON.stringify({
         success: true,
         courses: safeCourses,
         users: usersList,
         settings: settingsRes.data?.data || null,
-        exams: staffCheck.isStaff ? (examsRes.data?.data || []) : [],
+        exams: safeStandaloneExams,
       }), {
         headers: {
           'Content-Type': 'application/json',
@@ -5098,10 +5132,13 @@ export const onRequest = async (context) => {
       const validCourses = incomingCourses.filter((c) => c?.id && !c._isCatalogSummary);
       const saveTasks = validCourses.map(async (course) => {
         const prevMedia = mediaMap.get(course.id) || { videos: {}, pdfs: {}, questionKeys: {} };
+        const prevVideos = prevMedia.videos || {};
+        const prevPdfs = prevMedia.pdfs || {};
+        const prevQuestionKeys = prevMedia.questionKeys || {};
         const nextMedia = {
-          videos: { ...(prevMedia.videos || {}) },
-          pdfs: { ...(prevMedia.pdfs || {}) },
-          questionKeys: { ...(prevMedia.questionKeys || {}) },
+          videos: {},
+          pdfs: {},
+          questionKeys: {},
         };
 
         const sanitizeExamAndCollectKeys = (ex) => {
@@ -5110,10 +5147,17 @@ export const onRequest = async (context) => {
             ...ex,
             questions: (ex.questions || []).map((q) => {
               if (q?.id) {
+                const prevQ = prevQuestionKeys[q.id] || {};
+                const hasOptIdx = typeof q.correctOptionIndex === 'number';
+                const resolvedOptIdx = hasOptIdx
+                  ? q.correctOptionIndex
+                  : (typeof prevQ.correctOptionIndex === 'number' ? prevQ.correctOptionIndex : undefined);
+                const resolvedModelAnswer = q.modelAnswer || prevQ.modelAnswer || '';
+                const resolvedModelImage = q.modelAnswerImage || prevQ.modelAnswerImage;
                 nextMedia.questionKeys[q.id] = {
-                  ...(typeof q.correctOptionIndex === 'number' ? { correctOptionIndex: q.correctOptionIndex } : {}),
-                  ...(q.modelAnswer ? { modelAnswer: q.modelAnswer } : {}),
-                  ...(q.modelAnswerImage ? { modelAnswerImage: q.modelAnswerImage } : {}),
+                  ...(typeof resolvedOptIdx === 'number' ? { correctOptionIndex: resolvedOptIdx } : {}),
+                  ...(resolvedModelAnswer ? { modelAnswer: resolvedModelAnswer } : {}),
+                  ...(resolvedModelImage ? { modelAnswerImage: resolvedModelImage } : {}),
                 };
               }
               return {
@@ -5129,6 +5173,7 @@ export const onRequest = async (context) => {
         const catalogLessons = (course.lessons || []).map((l) => ({
           ...l,
           videos: (l.videos || []).map((v) => {
+            const prevVid = v?.id ? (prevVideos[v.id] || {}) : {};
             const candidateUrl = String(v?.originalUrl || v?.url || '').trim();
             const muxMatch = candidateUrl.match(/stream\.mux\.com\/([a-zA-Z0-9_-]+)/i);
             const isExplicitNonMuxUrl =
@@ -5138,37 +5183,37 @@ export const onRequest = async (context) => {
               !candidateUrl.includes('stream.mux.com');
             const muxPlaybackId = isExplicitNonMuxUrl
               ? ''
-              : (v?.muxPlaybackId || muxMatch?.[1] || (!candidateUrl ? nextMedia.videos[v?.id]?.muxPlaybackId : '') || '');
+              : (v?.muxPlaybackId || muxMatch?.[1] || (!candidateUrl ? prevVid.muxPlaybackId : '') || '');
             const isAgora =
               v?.sourceType === 'agora' ||
-              Boolean(v?.agoraChannel || (!isExplicitNonMuxUrl && !candidateUrl && nextMedia.videos[v?.id]?.agoraChannel)) ||
+              Boolean(v?.agoraChannel || (!isExplicitNonMuxUrl && !candidateUrl && prevVid.agoraChannel)) ||
               candidateUrl.startsWith('agora://');
             const effectiveSourceType = muxPlaybackId
               ? 'mux'
               : isAgora
               ? 'agora'
-              : (v?.sourceType || nextMedia.videos[v?.id]?.sourceType || '');
+              : (v?.sourceType || prevVid.sourceType || '');
             if (v?.id) {
               nextMedia.videos[v.id] = {
                 id: v.id,
                 title: v.title || '',
                 url:
                   v.url ||
-                  (!isExplicitNonMuxUrl ? nextMedia.videos[v.id]?.url : '') ||
+                  (!isExplicitNonMuxUrl ? prevVid.url : '') ||
                   (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
                 originalUrl:
-                  v.originalUrl || (!isExplicitNonMuxUrl ? nextMedia.videos[v.id]?.originalUrl : undefined) || undefined,
+                  v.originalUrl || (!isExplicitNonMuxUrl ? prevVid.originalUrl : undefined) || undefined,
                 sourceType: effectiveSourceType || 'mux',
-                ...(isAgora && (v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel)
-                  ? { agoraChannel: v.agoraChannel || nextMedia.videos[v.id]?.agoraChannel }
+                ...(isAgora && (v.agoraChannel || prevVid.agoraChannel)
+                  ? { agoraChannel: v.agoraChannel || prevVid.agoraChannel }
                   : {}),
                 muxPlaybackId,
                 muxAssetId: isExplicitNonMuxUrl
                   ? ''
-                  : (v.muxAssetId || (!candidateUrl ? nextMedia.videos[v.id]?.muxAssetId : '') || ''),
-                vcdnHlsUrl: v.vcdnHlsUrl || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnHlsUrl : '') || '',
-                vcdnEmbedUrl: v.vcdnEmbedUrl || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnEmbedUrl : '') || '',
-                vcdnVideoId: v.vcdnVideoId || (!candidateUrl ? nextMedia.videos[v.id]?.vcdnVideoId : '') || '',
+                  : (v.muxAssetId || (!candidateUrl ? prevVid.muxAssetId : '') || ''),
+                vcdnHlsUrl: v.vcdnHlsUrl || (!candidateUrl ? prevVid.vcdnHlsUrl : '') || '',
+                vcdnEmbedUrl: v.vcdnEmbedUrl || (!candidateUrl ? prevVid.vcdnEmbedUrl : '') || '',
+                vcdnVideoId: v.vcdnVideoId || (!candidateUrl ? prevVid.vcdnVideoId : '') || '',
               };
             }
             return {
@@ -5186,8 +5231,9 @@ export const onRequest = async (context) => {
           }),
           pdfs: (l.pdfs || []).map((p) => {
             if (p?.id) {
+              const prevPdf = prevPdfs[p.id] || {};
               nextMedia.pdfs[p.id] = {
-                fileUrl: p.fileUrl || nextMedia.pdfs[p.id]?.fileUrl || '',
+                fileUrl: p.fileUrl || prevPdf.fileUrl || '',
               };
             }
             return {
@@ -5364,6 +5410,15 @@ export const onRequest = async (context) => {
     } catch {}
     await serverSupabase.from('courses').delete().eq('id', courseId);
     await serverSupabase.from('protected_course_media').delete().eq('course_id', courseId);
+    try {
+      const delDoc = (await readPlatformStoreDoc(serverSupabase, 'deleted_ids', {})) || {};
+      const nextDelCourses = Array.from(new Set([...(Array.isArray(delDoc.courses) ? delDoc.courses : []), courseId]));
+      await serverSupabase.from('platform_store').upsert({
+        key: 'deleted_ids',
+        data: { ...delDoc, courses: nextDelCourses },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'key' });
+    } catch {}
     return new Response(JSON.stringify({ success: true, deletedCourseId: courseId }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
@@ -5420,7 +5475,7 @@ export const onRequest = async (context) => {
         hasAuthenticatedUser = true;
       }
 
-      const [coursesRes, enrolledCourseIds, mediaRes] = await Promise.all([
+      const [coursesRes, enrolledCourseIds, mediaRes, deletedDoc] = await Promise.all([
         serverSupabase.from('courses').select('id, catalog_data, updated_at'),
         callerUser && !staffCheck.isStaff
           ? resolveStudentCourseEnrollmentIds(callerUser)
@@ -5428,6 +5483,7 @@ export const onRequest = async (context) => {
         callerUser || staffCheck.isStaff
           ? serverSupabase.from('protected_course_media').select('course_id, media_payload')
           : Promise.resolve({ data: [], error: null }),
+        readPlatformStoreDoc(serverSupabase, 'deleted_ids', {}),
       ]);
       if (coursesRes.error) throw new Error(coursesRes.error.message);
 
@@ -5447,6 +5503,7 @@ export const onRequest = async (context) => {
         staffCheck,
         callerUser,
         enrolledCourseIds,
+        deletedDoc,
       });
 
       return new Response(JSON.stringify({ success: true, courses: safeCourses }), {
@@ -5596,24 +5653,38 @@ export const onRequest = async (context) => {
 
   if (path === '/api/deleted-ids' && request.method === 'GET') {
     const deleted = (await getStoreDoc('deleted_ids', {})) || {};
-    return new Response(JSON.stringify({ success: true, deletedIds: deleted }), {
-      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    return new Response(JSON.stringify({ success: true, ...deleted, deletedIds: deleted }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders },
     });
   }
 
   if (path === '/api/deleted-ids' && request.method === 'POST') {
-    const body = await request.json().catch(() => ({}));
-    const { category, id } = body || {};
-    if (category && id) {
-      const current = (await getStoreDoc('deleted_ids', {})) || {};
-      const list = Array.isArray(current[category]) ? current[category] : [];
-      if (!list.includes(String(id))) {
-        list.push(String(id));
-        current[category] = list;
-        await setStoreDoc('deleted_ids', current);
-      }
+    const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
+    if (!authRes.ok) return authRes.response;
+    if (!authRes.staff.isStaff) {
+      return new Response(JSON.stringify({ success: false, error: 'صلاحية غير كافية.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
     }
-    return new Response(JSON.stringify({ success: true }), {
+    const body = await request.json().catch(() => ({}));
+    const targetCategory = String(body?.type || body?.category || '').trim();
+    const targetId = String(body?.id || '').trim();
+    const allowedCategories = ['courses', 'users', 'videos', 'exams', 'lessons', 'liveSessions', 'notifications', 'coupons', 'bundles'];
+    if (!allowedCategories.includes(targetCategory) || !targetId) {
+      return new Response(JSON.stringify({ success: false, error: 'بيانات الحذف غير صالحة.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+    const current = (await getStoreDoc('deleted_ids', {})) || {};
+    const list = Array.isArray(current[targetCategory]) ? current[targetCategory].map(String) : [];
+    if (!list.includes(targetId)) {
+      list.push(targetId);
+      current[targetCategory] = list;
+      await setStoreDoc('deleted_ids', current);
+    }
+    return new Response(JSON.stringify({ success: true, store: current }), {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }

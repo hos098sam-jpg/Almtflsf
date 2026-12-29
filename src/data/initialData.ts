@@ -367,7 +367,15 @@ export function getDeletedCouponIds(): string[] {
   return [];
 }
 
-export function syncDeletedIds(courses?: string[], users?: string[], exams?: string[], notifications?: string[], coupons?: string[], videos?: string[]) {
+export function syncDeletedIds(
+  courses?: string[],
+  users?: string[],
+  exams?: string[],
+  notifications?: string[],
+  coupons?: string[],
+  videos?: string[],
+  lessons?: string[]
+) {
   try {
     if (Array.isArray(courses) && courses.length > 0) {
       const currentC = getDeletedCourseIds();
@@ -399,6 +407,11 @@ export function syncDeletedIds(courses?: string[], users?: string[], exams?: str
       const mergedV = Array.from(new Set([...currentV, ...videos.filter(Boolean)]));
       localStorage.setItem('al_motafalsifa_deleted_video_ids', JSON.stringify(mergedV));
     }
+    if (Array.isArray(lessons) && lessons.length > 0) {
+      const currentL = getDeletedLessonIds();
+      const mergedL = Array.from(new Set([...currentL, ...lessons.filter(Boolean)]));
+      localStorage.setItem('al_motafalsifa_deleted_lesson_ids', JSON.stringify(mergedL));
+    }
   } catch {}
 }
 
@@ -411,6 +424,50 @@ export function getDeletedVideoIds(): string[] {
     }
   } catch {}
   return [];
+}
+
+export function getDeletedLessonIds(): string[] {
+  try {
+    const saved = localStorage.getItem('al_motafalsifa_deleted_lesson_ids');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function buildDeletedIdsSnapshot() {
+  return {
+    courses: getDeletedCourseIds(),
+    users: getDeletedUserIds(),
+    exams: getDeletedExamIds(),
+    notifications: getDeletedNotificationIds(),
+    coupons: getDeletedCouponIds(),
+    videos: getDeletedVideoIds(),
+    lessons: getDeletedLessonIds(),
+  };
+}
+
+export function addDeletedLessonId(id: string) {
+  if (!id) return;
+  const current = getDeletedLessonIds();
+  if (!current.includes(id)) {
+    current.push(id);
+    try {
+      localStorage.setItem('al_motafalsifa_deleted_lesson_ids', JSON.stringify(current));
+    } catch {}
+  }
+  getClientAuthHeaders({ 'Content-Type': 'application/json' })
+    .then((headers) =>
+      fetch('/api/deleted-ids', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ type: 'lessons', id }),
+      })
+    )
+    .catch(() => {});
+  saveToCloud('deleted_ids', buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 export function addDeletedVideoId(id: string) {
@@ -431,33 +488,29 @@ export function addDeletedVideoId(id: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", {
-    courses: getDeletedCourseIds(),
-    users: getDeletedUserIds(),
-    exams: getDeletedExamIds(),
-    notifications: getDeletedNotificationIds(),
-    coupons: getDeletedCouponIds(),
-    videos: getDeletedVideoIds(),
-  }).catch(() => {});
+  saveToCloud('deleted_ids', buildDeletedIdsSnapshot()).catch(() => {});
 }
 
-export async function fetchServerDeletedIds(): Promise<{ courses: string[]; users: string[]; exams: string[]; notifications: string[]; coupons: string[] }> {
+export async function fetchServerDeletedIds(): Promise<{
+  courses: string[];
+  users: string[];
+  exams: string[];
+  notifications: string[];
+  coupons: string[];
+  videos: string[];
+  lessons: string[];
+}> {
   try {
     const res = await fetch('/api/deleted-ids', {
       headers: await getClientAuthHeaders(),
     });
     if (res.ok) {
       const data = await res.json();
-      syncDeletedIds(data.courses, data.users, data.exams, data.notifications, data.coupons);
+      const src = data?.deletedIds && typeof data.deletedIds === 'object' ? data.deletedIds : data;
+      syncDeletedIds(src.courses, src.users, src.exams, src.notifications, src.coupons, src.videos, src.lessons);
     }
   } catch {}
-  return {
-    courses: getDeletedCourseIds(),
-    users: getDeletedUserIds(),
-    exams: getDeletedExamIds(),
-    notifications: getDeletedNotificationIds(),
-    coupons: getDeletedCouponIds(),
-  };
+  return buildDeletedIdsSnapshot();
 }
 
 // Auto-sync deleted IDs on startup
@@ -483,7 +536,7 @@ export function addDeletedCourseId(id: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", { courses: getDeletedCourseIds(), users: getDeletedUserIds(), exams: getDeletedExamIds() }).catch(() => {});
+  saveToCloud('deleted_ids', buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 export function getDeletedUserIds(): string[] {
@@ -512,7 +565,7 @@ export function addDeletedUserId(id: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", { courses: getDeletedCourseIds(), users: getDeletedUserIds(), exams: getDeletedExamIds() }).catch(() => {});
+  saveToCloud("deleted_ids", buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 export function addDeletedExamId(id: string) {
@@ -533,7 +586,7 @@ export function addDeletedExamId(id: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", { courses: getDeletedCourseIds(), users: getDeletedUserIds(), exams: getDeletedExamIds(), notifications: getDeletedNotificationIds(), coupons: getDeletedCouponIds() }).catch(() => {});
+  saveToCloud("deleted_ids", buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 export function addDeletedNotificationId(id: string) {
@@ -554,7 +607,7 @@ export function addDeletedNotificationId(id: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", { courses: getDeletedCourseIds(), users: getDeletedUserIds(), exams: getDeletedExamIds(), notifications: getDeletedNotificationIds(), coupons: getDeletedCouponIds() }).catch(() => {});
+  saveToCloud("deleted_ids", buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 export function addDeletedCouponId(code: string) {
@@ -576,7 +629,7 @@ export function addDeletedCouponId(code: string) {
       })
     )
     .catch(() => {});
-  saveToCloud("deleted_ids", { courses: getDeletedCourseIds(), users: getDeletedUserIds(), exams: getDeletedExamIds(), notifications: getDeletedNotificationIds(), coupons: getDeletedCouponIds() }).catch(() => {});
+  saveToCloud("deleted_ids", buildDeletedIdsSnapshot()).catch(() => {});
 }
 
 // === LOADERS & SAVERS ===
@@ -691,6 +744,7 @@ purgeDemoData();
 let pendingCoursesSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let latestCoursesToSync: Course[] | null = null;
 let pendingCoursesSyncWaiters: Array<(ok: boolean) => void> = [];
+let activeCoursesSyncInFlight: Promise<void> | null = null;
 let lastServerCoursesSyncError: string | null = null;
 
 export function getLastServerCoursesSyncError(): string | null {
@@ -710,36 +764,53 @@ export async function syncCoursesToServer(
     pendingCoursesSyncWaiters.push(resolve);
     const flush = async () => {
       pendingCoursesSyncTimer = null;
-      const waiters = pendingCoursesSyncWaiters;
-      pendingCoursesSyncWaiters = [];
-      const payload = (latestCoursesToSync || courses).filter((c) => c && c.id && !c._isCatalogSummary);
-      if (payload.length === 0) {
-        waiters.forEach((w) => w(true));
-        return;
+      if (activeCoursesSyncInFlight) {
+        await activeCoursesSyncInFlight;
+        if (pendingCoursesSyncWaiters.length === 0) return;
       }
+      const runFlush = (async () => {
+        while (pendingCoursesSyncWaiters.length > 0) {
+          const waiters = pendingCoursesSyncWaiters;
+          pendingCoursesSyncWaiters = [];
+          const snapshot = latestCoursesToSync || courses;
+          const payload = snapshot.filter((c) => c && c.id && !c._isCatalogSummary);
+          if (payload.length === 0) {
+            waiters.forEach((w) => w(true));
+            continue;
+          }
+          try {
+            const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+            const res = await fetch('/api/courses/save', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ courses: payload }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              lastServerCoursesSyncError = body?.error || `HTTP ${res.status}`;
+              waiters.forEach((w) => w(false));
+              continue;
+            }
+            if (body?.cloudSynced === false) {
+              lastServerCoursesSyncError = body?.error || 'تعذرت المزامنة مع قاعدة البيانات السحابية';
+              waiters.forEach((w) => w(false));
+              continue;
+            }
+            lastServerCoursesSyncError = null;
+            waiters.forEach((w) => w(true));
+          } catch (e: any) {
+            lastServerCoursesSyncError = e?.message || 'تعذر الاتصال بالخادم';
+            waiters.forEach((w) => w(false));
+          }
+        }
+      })();
+      activeCoursesSyncInFlight = runFlush;
       try {
-        const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch('/api/courses/save', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ courses: payload }),
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          lastServerCoursesSyncError = body?.error || `HTTP ${res.status}`;
-          waiters.forEach((w) => w(false));
-          return;
+        await runFlush;
+      } finally {
+        if (activeCoursesSyncInFlight === runFlush) {
+          activeCoursesSyncInFlight = null;
         }
-        if (body?.cloudSynced === false) {
-          lastServerCoursesSyncError = body?.error || 'تعذرت المزامنة مع قاعدة البيانات السحابية';
-          waiters.forEach((w) => w(false));
-          return;
-        }
-        lastServerCoursesSyncError = null;
-        waiters.forEach((w) => w(true));
-      } catch (e: any) {
-        lastServerCoursesSyncError = e?.message || 'تعذر الاتصال بالخادم';
-        waiters.forEach((w) => w(false));
       }
     };
 
@@ -910,6 +981,24 @@ function getSafeCourseTimestamp(iso?: string | number): number {
   return ms;
 }
 
+function cleanCourseLessonsAndExams(course: Course): Course {
+  const deletedLessonSet = new Set(getDeletedLessonIds());
+  const deletedExamSet = new Set(getDeletedExamIds());
+  const cleanExams = (course.exams || []).filter((e) => !e?.id || !deletedExamSet.has(e.id));
+  const cleanLessons = (course.lessons || [])
+    .filter((l) => l && (!l.id || !deletedLessonSet.has(l.id)))
+    .map((l) => ({
+      ...l,
+      videos: cleanLessonVideos(l.videos),
+      exams: (l.exams || []).filter((e) => !e?.id || !deletedExamSet.has(e.id)),
+    }));
+  return {
+    ...course,
+    exams: cleanExams,
+    lessons: cleanLessons,
+  };
+}
+
 export function mergeCourses(existingCourses: Course[], incomingCourses: Course[]): Course[] {
   const courseMap = new Map<string, Course>();
   const deletedIds = getDeletedCourseIds();
@@ -922,11 +1011,7 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
   // 1. Seed with existing (local/authoritative) courses
   (existingCourses || []).forEach((c) => {
     if (c?.id && !isDemoOrDeleted(c)) {
-      const cleanedLessons = (c.lessons || []).map((l) => ({
-        ...l,
-        videos: cleanLessonVideos(l.videos),
-      }));
-      courseMap.set(c.id, { ...c, lessons: cleanedLessons });
+      courseMap.set(c.id, cleanCourseLessonsAndExams(c));
     }
   });
 
@@ -935,11 +1020,7 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
     if (!inc?.id || isDemoOrDeleted(inc)) return;
     const base = courseMap.get(inc.id);
     if (!base) {
-      const cleanedLessons = (inc.lessons || []).map((l) => ({
-        ...l,
-        videos: cleanLessonVideos(l.videos),
-      }));
-      courseMap.set(inc.id, { ...inc, lessons: cleanedLessons });
+      courseMap.set(inc.id, cleanCourseLessonsAndExams(inc));
     } else {
       const baseIsSummary = Boolean(base._isCatalogSummary);
       const incIsSummary = Boolean(inc._isCatalogSummary);
@@ -962,16 +1043,14 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
 
       // If base is a lightweight summary and incoming is full, promote cleanly to full
       if (baseIsSummary && (!incIsSummary || incHasContent)) {
-        const cleanedLessons = (inc.lessons || []).map((l) => ({
-          ...l,
-          videos: cleanLessonVideos(l.videos),
-        }));
-        courseMap.set(inc.id, {
-          ...base,
-          ...inc,
-          lessons: cleanedLessons,
-          _isCatalogSummary: false,
-        });
+        courseMap.set(
+          inc.id,
+          cleanCourseLessonsAndExams({
+            ...base,
+            ...inc,
+            _isCatalogSummary: false,
+          })
+        );
         return;
       }
 
@@ -988,31 +1067,31 @@ export function mergeCourses(existingCourses: Course[], incomingCourses: Course[
       if (isIncomingNewer) {
         const mergedLessons = mergeLessonsList(base.lessons || [], inc.lessons || [], {
           authoritativeNewer: true,
-        }).map((l) => ({
-          ...l,
-          videos: cleanLessonVideos(l.videos),
-        }));
-        courseMap.set(inc.id, {
-          ...base,
-          ...inc,
-          lessons: mergedLessons,
-          exams: Array.isArray(inc.exams) ? inc.exams : [],
-          _isCatalogSummary: false,
         });
+        courseMap.set(
+          inc.id,
+          cleanCourseLessonsAndExams({
+            ...base,
+            ...inc,
+            lessons: mergedLessons,
+            exams: Array.isArray(inc.exams) ? inc.exams : [],
+            _isCatalogSummary: false,
+          })
+        );
       } else {
         const mergedLessons = mergeLessonsList(inc.lessons || [], base.lessons || [], {
           authoritativeNewer: isBaseNewer,
-        }).map((l) => ({
-          ...l,
-          videos: cleanLessonVideos(l.videos),
-        }));
-        courseMap.set(inc.id, {
-          ...inc,
-          ...base,
-          lessons: mergedLessons,
-          exams: Array.isArray(base.exams) ? base.exams : inc.exams || [],
-          _isCatalogSummary: false,
         });
+        courseMap.set(
+          inc.id,
+          cleanCourseLessonsAndExams({
+            ...inc,
+            ...base,
+            lessons: mergedLessons,
+            exams: Array.isArray(base.exams) ? base.exams : inc.exams || [],
+            _isCatalogSummary: false,
+          })
+        );
       }
     }
   });
@@ -1378,21 +1457,32 @@ export async function deleteExamFromStore(
 
 export function saveCourses(
   courses: Course[],
-  options?: { immediate?: boolean; skipServerSync?: boolean }
+  options?: { immediate?: boolean; skipServerSync?: boolean; skipCloudSave?: boolean }
 ) {
   const deletedIds = getDeletedCourseIds();
+  const deletedLessonIds = getDeletedLessonIds();
+  const deletedVideoIds = getDeletedVideoIds();
+  const deletedExamIds = getDeletedExamIds();
   const now = new Date().toISOString();
   const cleaned = (courses || [])
     .filter((c) => c && c.id && !deletedIds.includes(c.id))
     .map((c) => {
       if (c._isCatalogSummary) return c;
-      const lessons = Array.isArray(c.lessons) ? c.lessons : [];
-      const exams = Array.isArray(c.exams) ? c.exams : [];
+      const lessons = (Array.isArray(c.lessons) ? c.lessons : [])
+        .filter((l) => l && (!l.id || !deletedLessonIds.includes(l.id)))
+        .map((l) => ({
+          ...l,
+          videos: (l.videos || []).filter((v) => v && (!v.id || !deletedVideoIds.includes(v.id))),
+          exams: (l.exams || []).filter((e) => e && (!e.id || !deletedExamIds.includes(e.id))),
+        }));
+      const exams = (Array.isArray(c.exams) ? c.exams : []).filter((e) => e && (!e.id || !deletedExamIds.includes(e.id)));
       const videosCount = lessons.reduce((sum, l) => sum + (l?.videos?.length || 0), 0);
       const pdfsCount = lessons.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0);
       const examsCount = exams.length + lessons.reduce((sum, l) => sum + (l?.exams?.length || 0), 0);
       return {
         ...c,
+        lessons,
+        exams,
         lessonsCount: lessons.length,
         videosCount,
         pdfsCount,
@@ -1435,9 +1525,11 @@ export function saveCourses(
   const activeUser = getCurrentUser();
   setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(cleaned, activeUser?.role));
 
-  saveToCloud("courses", cleaned, { immediate: options?.immediate }).catch((err) => {
-    console.warn("Client Cloud courses save notice:", err);
-  });
+  if (!options?.skipCloudSave) {
+    saveToCloud("courses", cleaned, { immediate: options?.immediate }).catch((err) => {
+      console.warn("Client Cloud courses save notice:", err);
+    });
+  }
 
   if (!options?.skipServerSync) {
     syncCoursesToServer(cleaned, { immediate: options?.immediate }).catch((err) => {
@@ -2499,7 +2591,8 @@ export async function loadAllFromCloud(options?: { fullCourses?: boolean; includ
           fbDeleted.exams,
           fbDeleted.notifications,
           fbDeleted.coupons,
-          fbDeleted.videos
+          fbDeleted.videos,
+          fbDeleted.lessons
         );
       }
       [fbCourses, fbUsers, fbCompetitions, fbSettings, fbCodes, fbSubmissions, fbNotifications, fbExams] = fbResults;
@@ -2709,7 +2802,7 @@ export function subscribeToCloudRealtime(callbacks: {
         if (Array.isArray(fresh)) {
           const deletedIds = getDeletedCourseIds();
           const cleaned = fresh.filter((c) => c?.id && !deletedIds.includes(c.id));
-          const merged = isPriv ? cleaned : mergeCourses(getSavedCourses(), cleaned);
+          const merged = mergeCourses(getSavedCourses(), cleaned);
           setSecureCache(STORAGE_KEYS.COURSES, sanitizeCoursesForClientCache(merged, activeUser?.role));
           callbacks.onCourses(merged);
           notifyCloudStatus('connected', null);
@@ -2756,7 +2849,18 @@ export function subscribeToCloudRealtime(callbacks: {
         callbacks.onNotifications?.(cleanNotifs);
       },
       onDeletedIdsUpdated: async (deleted) => {
-        syncDeletedIds(deleted.courses, deleted.users, deleted.exams, deleted.notifications, deleted.coupons, deleted.videos);
+        syncDeletedIds(
+          deleted.courses,
+          deleted.users,
+          deleted.exams,
+          deleted.notifications,
+          deleted.coupons,
+          deleted.videos,
+          deleted.lessons
+        );
+        if (Array.isArray(deleted.liveSessions) && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('al_motafalsifa_live_sessions_updated'));
+        }
         if (callbacks.onCourses && Array.isArray(deleted.courses)) {
           const remaining = getSavedCourses().filter((c) => !deleted.courses!.includes(c.id));
           const activeUser = getCurrentUser();
