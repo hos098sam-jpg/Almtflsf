@@ -140,6 +140,12 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                   {/* Cover Aspect Container */}
                   <a
                     href={courseStandaloneUrl}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onSelectCourse(course, 'lessons');
+                      }
+                    }}
                     className="block relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md cursor-pointer group/cover"
                   >
                     <img
@@ -171,6 +177,12 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     {/* Title */}
                     <a
                       href={courseStandaloneUrl}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                          e.preventDefault();
+                          onSelectCourse(course, 'lessons');
+                        }
+                      }}
                       className="block font-display line-clamp-2 text-base sm:text-lg font-black leading-snug text-[#FFFFFF] transition-colors hover:text-[#FFE4E4]"
                     >
                       <span className="ml-1.5 text-[#FFFFFF]/85 font-black">»</span>
@@ -201,6 +213,12 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     {isEnrolled ? (
                       <a
                         href={courseStandaloneUrl}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                            e.preventDefault();
+                            onSelectCourse(course, 'lessons');
+                          }
+                        }}
                         className="flex items-center justify-between rounded-xl bg-[#FFFFFF] px-4 py-2.5 text-xs font-black text-[#15803D] hover:bg-[#F3F4F6] shadow-sm transition-colors"
                       >
                         <span className="flex items-center gap-1.5">
@@ -213,12 +231,24 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                       <div className="grid grid-cols-2 gap-2">
                         <a
                           href={courseStandaloneUrl}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                              e.preventDefault();
+                              onSelectCourse(course, 'lessons');
+                            }
+                          }}
                           className="flex items-center justify-center rounded-xl bg-[#FFFFFF] py-2.5 text-xs font-black text-[#151515] hover:bg-[#F3F4F6] shadow-xs transition-colors"
                         >
                           الدخول للكورس
                         </a>
                         <a
                           href={courseEnrollUrl}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                              e.preventDefault();
+                              onSelectCourse(course, 'enroll');
+                            }
+                          }}
                           className="flex items-center justify-center gap-1.5 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] transition-all shadow-md"
                         >
                           <Sparkles className="h-3.5 w-3.5 text-[#4ADE80]" />
@@ -240,12 +270,24 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         <div className="flex items-center gap-1.5">
                           <a
                             href={courseStandaloneUrl}
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                e.preventDefault();
+                                onSelectCourse(course, 'lessons');
+                              }
+                            }}
                             className="inline-flex items-center rounded-xl bg-[#FFFFFF] px-3 py-2 text-xs font-black text-[#151515] hover:bg-[#F3F4F6] shadow-xs transition-colors"
                           >
                             الدخول
                           </a>
                           <a
                             href={courseEnrollUrl}
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                e.preventDefault();
+                                onSelectCourse(course, 'enroll');
+                              }
+                            }}
                             className="inline-flex items-center gap-1.5 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] px-4 py-2 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] transition-all shadow-md"
                           >
                             <span>الاشتراك الآن</span>

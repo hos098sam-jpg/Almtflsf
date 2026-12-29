@@ -171,7 +171,7 @@ const ClockSkewScreen: React.FC<{ skewMs: number; rechecking: boolean; onRetry: 
 };
 
 export const ClockGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [status, setStatus] = useState<ClockStatus>('checking');
+  const [status, setStatus] = useState<ClockStatus>('ok');
   const [skewMs, setSkewMs] = useState(0);
   const [rechecking, setRechecking] = useState(false);
   const mountedRef = useRef(true);
@@ -208,11 +208,13 @@ export const ClockGate: React.FC<{ children: React.ReactNode }> = ({ children })
     };
   }, [runCheck]);
 
-  if (status === 'ok') return <>{children}</>;
   if (status === 'skew') {
     return <ClockSkewScreen skewMs={skewMs} rechecking={rechecking} onRetry={() => void runCheck()} />;
   }
-  return <BrandSplash label="جاري تجهيز المنصة..." />;
+  if (status === 'checking') {
+    return <BrandSplash label="جاري تجهيز المنصة..." />;
+  }
+  return <>{children}</>;
 };
 
 export default ClockGate;

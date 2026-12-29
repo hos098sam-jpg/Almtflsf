@@ -2083,12 +2083,7 @@ export default function App() {
   const handleReSignupAfterRejection = () => { handleLogout(); handleOpenAuth('signup'); };
 
   const handleEnrollCourseClick = (course: Course) => {
-    const targetPath = buildPathFromState({
-      view: 'course_detail',
-      courseId: course.id,
-      tab: 'enroll',
-    });
-    window.location.assign(targetPath);
+    handleSelectCourse(course, 'enroll');
   };
 
   // === SERVER HEARTBEAT FOR SINGLE-DEVICE STUDENT SESSION, FINGERPRINT & ROLE INTEGRITY ===
@@ -3319,7 +3314,18 @@ export default function App() {
         {/* Top Dark Brand Bar matching the dedicated exam workspace */}
         <header className="w-full border-b border-white/10 bg-[#0D0D0F] text-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-            <a href="/" className="flex items-center gap-3 min-w-0 shrink-0">
+            <a
+              href="/"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  setActiveExamRoute(null);
+                  setCurrentView('home');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className="flex items-center gap-3 min-w-0 shrink-0"
+            >
               <img src="/logo.png" alt="منصة المتفلسفة" className="h-10 w-10 rounded-full object-cover border border-amber-400/40 shrink-0" />
               <div className="min-w-0">
                 <span className="font-display text-sm sm:text-base font-extrabold text-white block leading-tight truncate">
@@ -3422,9 +3428,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (resolvedCourseId) {
-                      window.location.assign(buildPathFromState({ view: 'course_detail', courseId: resolvedCourseId, tab: 'enroll' }));
+                    if (resolvedCourse) {
+                      setActiveExamRoute(null);
+                      handleSelectCourse(resolvedCourse, 'enroll');
+                    } else if (resolvedCourseId) {
+                      const targetPath = buildPathFromState({ view: 'course_detail', courseId: resolvedCourseId, tab: 'enroll' });
+                      window.history.pushState({}, '', targetPath);
+                      window.dispatchEvent(new PopStateEvent('popstate'));
                     } else {
+                      setActiveExamRoute(null);
                       setCurrentView('courses');
                     }
                   }}
@@ -4074,7 +4086,8 @@ export default function App() {
                       courseId: course.id,
                       media: exam?.id ? { lessonId: matchedLesson?.id || 'general', examId: exam.id } : null,
                     });
-                    window.location.assign(targetPath);
+                    window.history.pushState({}, '', targetPath);
+                    window.dispatchEvent(new PopStateEvent('popstate'));
                   }}
                   onUpdateUser={(updated) => {
                     handleUpdateStudents(students.map((s) => (s.id === updated.id ? updated : s)));

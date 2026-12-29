@@ -1362,6 +1362,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                             onClick={(e) => {
                               if (isVisualEditMode) {
                                 e.preventDefault();
+                                return;
+                              }
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                e.preventDefault();
+                                onSelectCourse(course, 'lessons');
                               }
                             }}
                             className="block relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-[#FFFFFF]/35 bg-[#151515] shadow-md cursor-pointer group/cover"
@@ -1424,6 +1429,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                               onClick={(e) => {
                                 if (isVisualEditMode) {
                                   e.preventDefault();
+                                  return;
+                                }
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                  e.preventDefault();
+                                  onSelectCourse(course, 'lessons');
                                 }
                               }}
                               className="block font-display line-clamp-2 text-base font-black leading-snug text-[#FFFFFF] transition-colors hover:text-[#FFE4E4] cursor-pointer"
@@ -1465,6 +1475,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 onClick={(e) => {
                                   if (isVisualEditMode) {
                                     e.preventDefault();
+                                    return;
+                                  }
+                                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                    e.preventDefault();
+                                    onSelectCourse(course, 'lessons');
                                   }
                                 }}
                                 className="w-full flex items-center justify-between rounded-xl bg-[#FFFFFF] text-[#15803D] px-4 py-2.5 text-xs font-black cursor-pointer hover:bg-[#F3F4F6] shadow-sm transition-colors"
@@ -1482,6 +1497,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                   onClick={(e) => {
                                     if (isVisualEditMode) {
                                       e.preventDefault();
+                                      return;
+                                    }
+                                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                      e.preventDefault();
+                                      onSelectCourse(course, 'lessons');
                                     }
                                   }}
                                   className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
@@ -1494,6 +1514,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                   onClick={(e) => {
                                     if (isVisualEditMode) {
                                       e.preventDefault();
+                                      return;
+                                    }
+                                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                      e.preventDefault();
+                                      onSelectCourse(course, 'enroll');
                                     }
                                   }}
                                   className="flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
@@ -1523,6 +1548,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                     onClick={(e) => {
                                       if (isVisualEditMode) {
                                         e.preventDefault();
+                                        return;
+                                      }
+                                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                        e.preventDefault();
+                                        onSelectCourse(course, 'lessons');
                                       }
                                     }}
                                     className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
@@ -1535,6 +1565,11 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                     onClick={(e) => {
                                       if (isVisualEditMode) {
                                         e.preventDefault();
+                                        return;
+                                      }
+                                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                                        e.preventDefault();
+                                        onSelectCourse(course, 'enroll');
                                       }
                                     }}
                                     className="flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
