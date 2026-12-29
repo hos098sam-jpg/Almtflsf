@@ -1,3 +1,4 @@
+import { ClockGate } from './components/ClockGate';
 import React, { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
@@ -67,7 +68,9 @@ class PlatformErrorBoundary extends React.Component<{ children: React.ReactNode 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <PlatformErrorBoundary>
-      <App />
+      <ClockGate>
+        <App />
+      </ClockGate>
     </PlatformErrorBoundary>
   </StrictMode>
 );
