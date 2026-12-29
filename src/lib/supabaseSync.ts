@@ -119,10 +119,22 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       signedInEmail = sessionData?.session?.user?.email || null;
     } catch {}
 
-    const { error } = await client.from('courses').select('id').limit(1);
+    const { error } = await client.from('platform_users').select('id').limit(1);
     if (error) {
       const msg = error.message || 'خطأ في الاستعلام';
       const tablesMissing = /does not exist|relation|42P01|schema cache/i.test(msg);
+      const rlsRestricted = /row-level security|permission denied|42501/i.test(msg);
+      if (rlsRestricted && !tablesMissing) {
+        lastSupabaseError = null;
+        return {
+          configured: true,
+          connected: true,
+          tablesReady: true,
+          signedInEmail,
+          rlsWriteReady: Boolean(signedInEmail),
+          error: null,
+        };
+      }
       lastSupabaseError = tablesMissing
         ? 'جداول قاعدة البيانات غير منشأة بعد — نفّذ ملف ملف قاعدة البيانات داخل SQL Editor في قاعدة البيانات.'
         : msg;
@@ -1089,120 +1101,35 @@ export async function supabaseSignOut(): Promise<void> {
 // Courses, Media, Users, Store, Codes & Submissions Sync
 // ============================================================================
 
-const COURSE_CATALOG_SUMMARY_SELECT = [
-  'id',
-  'updated_at',
-  'title:catalog_data->>title',
-  'description:catalog_data->>description',
-  'price:catalog_data->price',
-  'originalPrice:catalog_data->originalPrice',
-  'discountPercentage:catalog_data->discountPercentage',
-  'priceCurrency:catalog_data->>priceCurrency',
-  'coverImage:catalog_data->>coverImage',
-  'schoolYear:catalog_data->>schoolYear',
-  'division:catalog_data->>division',
-  'instructor:catalog_data->>instructor',
-  'instructorId:catalog_data->>instructorId',
-  'teacherName:catalog_data->>teacherName',
-  'teacherSubject:catalog_data->>teacherSubject',
-  'subject:catalog_data->>subject',
-  'branch:catalog_data->>branch',
-  'deliveryMode:catalog_data->>deliveryMode',
-  'courseType:catalog_data->>courseType',
-  'paymentPhone:catalog_data->>paymentPhone',
-  'isLocked:catalog_data->isLocked',
-  'isPublished:catalog_data->isPublished',
-  'requireSequentialLessons:catalog_data->requireSequentialLessons',
-  'createdAt:catalog_data->>createdAt',
-  'lessonsCount:catalog_data->lessonsCount',
-  'videosCount:catalog_data->videosCount',
-  'pdfsCount:catalog_data->pdfsCount',
-  'examsCount:catalog_data->examsCount',
-  'revision:catalog_data->revision',
-].join(', ');
-
-/**
- * Fetches ONLY lightweight course metadata (no lessons, videos, PDFs, or exam questions)
- * using PostgREST JSON path projection with a strict 4-second timeout.
- */
-export async function loadCoursesCatalogFromSupabase(): Promise<Course[] | null> {
-  const client = getSupabaseClient();
-  if (!client) return null;
-
+async function fetchCoursesFromApi(): Promise<Course[] | null> {
   try {
+    const headers = await buildStoreApiHeaders();
     const res = await withTimeout(
-      client.from('courses').select(COURSE_CATALOG_SUMMARY_SELECT),
+      fetch('/api/courses', { headers }),
       DEFAULT_READ_TIMEOUT_MS,
       null
     );
-    if (!res) return null;
-    if (res.error || !Array.isArray(res.data)) {
-      if (res.error) setLastSupabaseError(res.error.message);
-      // Fallback to full catalog without protected media if JSON projection isn't supported
-      return loadCoursesFromSupabase({ includeProtectedMedia: false });
-    }
+    if (!res || !res.ok) return null;
+    const json = await res.json().catch(() => null);
+    if (!json || !Array.isArray(json.courses)) return null;
     setLastSupabaseError(null);
-    return (res.data as any[])
-      .map((row) => {
-        if (!row?.id) return null;
-        const summary: Course & { revision?: number } = {
-          id: String(row.id),
-          title: String(row.title || 'كورس بدون عنوان'),
-          description: String(row.description || ''),
-          price: Number(row.price ?? 0) || 0,
-          ...(row.originalPrice !== null && row.originalPrice !== undefined
-            ? { originalPrice: Number(row.originalPrice) || 0 }
-            : {}),
-          ...(row.discountPercentage !== null && row.discountPercentage !== undefined
-            ? { discountPercentage: Number(row.discountPercentage) || 0 }
-            : {}),
-          priceCurrency: String(row.priceCurrency || 'جنيه'),
-          coverImage: String(row.coverImage || ''),
-          schoolYear: String(row.schoolYear || 'الصف الأول الثانوي'),
-          ...(row.division ? { division: String(row.division) } : {}),
-          instructor: String(row.instructor || 'أ/ سوزان كريم فهمي'),
-          ...(row.instructorId ? { instructorId: String(row.instructorId) } : {}),
-          ...(row.teacherName ? { teacherName: String(row.teacherName) } : {}),
-          ...(row.teacherSubject ? { teacherSubject: String(row.teacherSubject) } : {}),
-          subject: String(row.subject || 'الفلسفة والمنطق'),
-          branch: (row.branch || 'both') as any,
-          ...(row.deliveryMode ? { deliveryMode: row.deliveryMode as any } : {}),
-          ...(row.courseType ? { courseType: row.courseType as any } : {}),
-          ...(row.paymentPhone ? { paymentPhone: String(row.paymentPhone) } : {}),
-          isLocked: Boolean(row.isLocked),
-          isPublished: row.isPublished === undefined || row.isPublished === null ? true : Boolean(row.isPublished),
-          requireSequentialLessons: Boolean(row.requireSequentialLessons),
-          createdAt: String(row.createdAt || row.updated_at || new Date().toISOString()),
-          updatedAt: row.updated_at || undefined,
-          lessons: [],
-          exams: [],
-          _isCatalogSummary: true,
-          lessonsCount: Number(row.lessonsCount ?? 0) || 0,
-          videosCount: Number(row.videosCount ?? 0) || 0,
-          pdfsCount: Number(row.pdfsCount ?? 0) || 0,
-          examsCount: Number(row.examsCount ?? 0) || 0,
-          ...(row.revision !== null && row.revision !== undefined ? { revision: Number(row.revision) || 1 } : {}),
-        };
-        return summary;
-      })
-      .filter((c): c is Course => Boolean(c));
+    return json.courses as Course[];
   } catch (err: any) {
-    setLastSupabaseError(err?.message || 'تعذر قراءة قائمة الكورسات من قاعدة البيانات');
+    setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من الخادم');
     return null;
   }
 }
 
-/**
- * Lazy-loads a single course (full lessons, exams, and optionally protected media)
- * in parallel with a strict 4-second timeout.
- */
+export async function loadCoursesCatalogFromSupabase(): Promise<Course[] | null> {
+  return fetchCoursesFromApi();
+}
+
 export async function loadSingleCourseFromSupabase(
   courseId: string,
   options?: { includeProtectedMedia?: boolean }
 ): Promise<Course | null> {
-  const client = getSupabaseClient();
   const cleanId = String(courseId || '').trim();
-  if (!client || !cleanId) return null;
+  if (!cleanId) return null;
 
   const includeMedia = options?.includeProtectedMedia !== false;
   const cacheKey = `${cleanId}::${includeMedia ? 'm' : 'c'}`;
@@ -1211,55 +1138,13 @@ export async function loadSingleCourseFromSupabase(
 
   const task = (async (): Promise<Course | null> => {
     try {
-      const fetchPair = Promise.all([
-        client.from('courses').select('id, catalog_data, updated_at').eq('id', cleanId).maybeSingle(),
-        includeMedia
-          ? client
-              .from('protected_course_media')
-              .select('course_id, media_payload')
-              .eq('course_id', cleanId)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-      ]);
-
-      const pair = await withTimeout(fetchPair, DEFAULT_READ_TIMEOUT_MS, null);
-      if (!pair) return null;
-      const [catRes, mediaRes] = pair;
-      if (catRes.error || !catRes.data?.catalog_data) {
-        return null;
-      }
-      const cat = {
-        ...(catRes.data.catalog_data as Course),
-        _isCatalogSummary: false,
-      };
-      let mediaPayload = (mediaRes?.data?.media_payload as ProtectedCourseMediaPayload) || null;
-      if (includeMedia && !mediaPayload) {
-        try {
-          const authHeaders = await getClientAuthHeaders();
-          if (authHeaders.Authorization) {
-            const mediaApiRes = await withTimeout(
-              fetch(`/api/courses/${encodeURIComponent(cleanId)}/student-media`, {
-                headers: authHeaders,
-              }),
-              DEFAULT_READ_TIMEOUT_MS,
-              null
-            );
-            if (mediaApiRes && mediaApiRes.ok) {
-              const json = await mediaApiRes.json().catch(() => null);
-              if (json?.mediaPayload) {
-                mediaPayload = json.mediaPayload as ProtectedCourseMediaPayload;
-              } else if (json?.pdfs && typeof json.pdfs === 'object') {
-                mediaPayload = {
-                  videos: {},
-                  pdfs: json.pdfs as Record<string, ProtectedPdfMedia>,
-                  questionKeys: {},
-                };
-              }
-            }
-          }
-        } catch {}
-      }
-      return hydrateCourseWithProtectedMedia(cat, mediaPayload);
+      const courses = await fetchCoursesFromApi();
+      if (!Array.isArray(courses)) return null;
+      return (
+        courses.find((c) => String(c?.id || '').trim() === cleanId) ||
+        courses.find((c) => String(c?.id || '').trim().toLowerCase() === cleanId.toLowerCase()) ||
+        null
+      );
     } catch {
       return null;
     }
@@ -1274,60 +1159,9 @@ export async function loadSingleCourseFromSupabase(
 }
 
 export async function loadCoursesFromSupabase(
-  options?: { includeProtectedMedia?: boolean }
+  _options?: { includeProtectedMedia?: boolean }
 ): Promise<Course[] | null> {
-  const client = getSupabaseClient();
-  if (!client) return null;
-
-  const includeMedia = options?.includeProtectedMedia !== false;
-
-  try {
-    const fetchPromise = (async () => {
-      const [catalogRes, mediaRes] = await Promise.all([
-        client.from('courses').select('id, catalog_data, updated_at'),
-        includeMedia
-          ? client
-              .from('protected_course_media')
-              .select('course_id, media_payload')
-              .then((r) => r, () => ({ data: null, error: null }))
-          : Promise.resolve({ data: null, error: null }),
-      ]);
-
-      const { data: catalogRows, error } = catalogRes;
-      if (error || !Array.isArray(catalogRows)) {
-        if (error) setLastSupabaseError(error.message);
-        return null;
-      }
-      setLastSupabaseError(null);
-
-      // Protected media (RLS automatically filters out any course the user is not enrolled in)
-      const mediaMap = new Map<string, ProtectedCourseMediaPayload>();
-      const mediaRows = mediaRes?.data;
-      if (Array.isArray(mediaRows)) {
-        mediaRows.forEach((m: any) => {
-          if (m?.course_id && m?.media_payload) {
-            mediaMap.set(m.course_id, m.media_payload as ProtectedCourseMediaPayload);
-          }
-        });
-      }
-
-      return catalogRows
-        .map((row: any) => {
-          const cat = row?.catalog_data as Course | undefined;
-          if (!cat?.id) return null;
-          return hydrateCourseWithProtectedMedia(
-            { ...cat, _isCatalogSummary: false },
-            mediaMap.get(cat.id) || null
-          );
-        })
-        .filter(Boolean) as Course[];
-    })();
-
-    return await withTimeout(fetchPromise, DEFAULT_READ_TIMEOUT_MS, null);
-  } catch (err: any) {
-    setLastSupabaseError(err?.message || 'تعذر قراءة الكورسات من قاعدة البيانات');
-    return null;
-  }
+  return fetchCoursesFromApi();
 }
 
 export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds: string[] = []): Promise<boolean> {
@@ -1432,10 +1266,10 @@ export async function saveCoursesToSupabase(courses: Course[], deletedCourseIds:
 
     // Remove any course rows in Supabase that were deleted or cleared
     try {
-      const { data: existingRows } = await client.from('courses').select('id');
-      if (Array.isArray(existingRows)) {
-        const toDelete = existingRows
-          .map((r: any) => r?.id)
+      const existingCourses = await fetchCoursesFromApi();
+      if (Array.isArray(existingCourses)) {
+        const toDelete = existingCourses
+          .map((c) => c?.id)
           .filter((id: string) => id && (deletedCourseIds.includes(id) || !activeIds.has(id)));
         if (toDelete.length > 0) {
           const { error: delErr } = await client.from('courses').delete().in('id', toDelete);

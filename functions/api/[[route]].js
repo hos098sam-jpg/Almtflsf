@@ -3240,6 +3240,164 @@ export const onRequest = async (context) => {
     }
   }
 
+  const resolveStudentCourseEnrollmentIds = async (callerUser) => {
+    if (!callerUser) return [];
+    const phone = extractPhoneFromAuthUser(callerUser);
+    const deleted = await isDeletedUserAccount(serverSupabase, { id: callerUser.id, authUid: callerUser.id, email: callerUser.email, phone });
+    if (deleted) return [];
+    const ownRow = await findPlatformUserRow(serverSupabase, {
+      id: callerUser.id,
+      authUid: callerUser.id,
+      email: callerUser.email,
+      phone,
+    });
+    if (!ownRow) return [];
+    const ownProfile = normalizePlatformUserRow(ownRow);
+    return getStudentActiveSubscribedCourseIds(serverSupabase, {
+      studentId: ownRow.id,
+      authUid: callerUser.id,
+      rowEnrolled: ownProfile?.enrolledCourseIds || [],
+    });
+  };
+
+  const sanitizeExamForCaller = (ex, { canAccessCourseExams, isStaff, questionKeys }) => {
+    if (!ex || typeof ex !== 'object') return ex;
+    const rawQuestions = Array.isArray(ex.questions) ? ex.questions : [];
+    const questionsCount = rawQuestions.length > 0 ? rawQuestions.length : (Number(ex.questionsCount ?? 0) || 0);
+    if (!canAccessCourseExams) {
+      return {
+        id: ex.id,
+        ...(ex.courseId !== undefined ? { courseId: ex.courseId } : {}),
+        title: ex.title || '',
+        ...(ex.lessonTitle !== undefined ? { lessonTitle: ex.lessonTitle } : {}),
+        ...(ex.order !== undefined ? { order: ex.order } : {}),
+        ...(ex.durationMinutes !== undefined ? { durationMinutes: ex.durationMinutes } : {}),
+        ...(ex.passingPercentage !== undefined ? { passingPercentage: ex.passingPercentage } : {}),
+        ...(ex.maxAttempts !== undefined ? { maxAttempts: ex.maxAttempts } : {}),
+        ...(ex.isPublished !== undefined ? { isPublished: ex.isPublished } : {}),
+        ...(ex.createdAt !== undefined ? { createdAt: ex.createdAt } : {}),
+        questionsCount,
+        questions: [],
+      };
+    }
+    if (isStaff) {
+      return {
+        ...ex,
+        questionsCount,
+        questions: rawQuestions.map((q) => {
+          const qKey = (q?.id && questionKeys && questionKeys[q.id]) ? questionKeys[q.id] : null;
+          if (!qKey) return q;
+          return {
+            ...q,
+            ...(typeof qKey.correctOptionIndex === 'number' ? { correctOptionIndex: qKey.correctOptionIndex } : {}),
+            ...(qKey.modelAnswer !== undefined && qKey.modelAnswer !== '' ? { modelAnswer: qKey.modelAnswer } : {}),
+            ...(qKey.modelAnswerImage ? { modelAnswerImage: qKey.modelAnswerImage } : {}),
+          };
+        }),
+      };
+    }
+    return {
+      ...ex,
+      questionsCount,
+      questions: rawQuestions.map((q) => ({
+        ...q,
+        correctOptionIndex: undefined,
+        modelAnswer: '',
+        modelAnswerImage: '',
+      })),
+    };
+  };
+
+  const transformCoursesForCaller = ({ rawCourses, mediaMap, staffCheck, callerUser, enrolledCourseIds }) => {
+    const isStaff = Boolean(staffCheck?.isStaff);
+    const enrolledSet = new Set(Array.isArray(enrolledCourseIds) ? enrolledCourseIds.map(String) : []);
+    return (rawCourses || []).map((course) => {
+      if (!course || typeof course !== 'object') return course;
+      const media = mediaMap.get(course.id);
+      const questionKeys = media?.questionKeys || null;
+      const isEnrolledStudent = Boolean(callerUser) && enrolledSet.has(String(course.id));
+      const canAccessCourseExams = isStaff || isEnrolledStudent;
+      const canAccessCourseMedia =
+        isStaff ||
+        (Boolean(callerUser) && (Number(course.price || 0) === 0 || isEnrolledStudent));
+      const lessonsList = Array.isArray(course.lessons) ? course.lessons : [];
+      return {
+        ...course,
+        _isCatalogSummary: !canAccessCourseExams && lessonsList.length > 0,
+        exams: (course.exams || []).map((ex) =>
+          sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })
+        ),
+        lessons: lessonsList.map((l) => ({
+          ...l,
+          videos: (l.videos || []).map((v) => {
+            const mv = (media && media.videos && v?.id) ? media.videos[v.id] : null;
+            const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId || extractMuxPlaybackIdFromString(mv?.originalUrl || mv?.url || v.originalUrl || v.url);
+            const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
+            const sanitizedQuiz = v.quiz
+              ? sanitizeExamForCaller(v.quiz, { canAccessCourseExams, isStaff, questionKeys })
+              : undefined;
+            if (isStaff) {
+              return {
+                ...v,
+                courseId: course.id,
+                lessonId: l.id,
+                ...(sourceType ? { sourceType } : {}),
+                ...(muxPlaybackId ? { muxPlaybackId } : {}),
+                ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
+                url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
+                ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
+                ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
+                ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
+                ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
+                ...(sanitizedQuiz ? { quiz: sanitizedQuiz } : {}),
+              };
+            }
+            if (canAccessCourseMedia) {
+              return {
+                id: v.id,
+                title: v.title || mv?.title || '',
+                duration: v.duration || mv?.duration || '',
+                sourceType: sourceType || v.sourceType || 'mux',
+                description: v.description || mv?.description || '',
+                courseId: course.id,
+                lessonId: l.id,
+                ...(v.isLive !== undefined ? { isLive: v.isLive } : {}),
+                ...(v.liveScheduledAt ? { liveScheduledAt: v.liveScheduledAt } : {}),
+                ...(v.agoraChannel ? { agoraChannel: v.agoraChannel } : {}),
+                ...(v.order !== undefined ? { order: v.order } : {}),
+                ...(sanitizedQuiz ? { quiz: sanitizedQuiz } : {}),
+              };
+            }
+            const copy = { ...v };
+            delete copy.url;
+            delete copy.muxPlaybackId;
+            delete copy.muxAssetId;
+            delete copy.originalUrl;
+            delete copy.vcdnHlsUrl;
+            delete copy.vcdnEmbedUrl;
+            delete copy.vcdnVideoId;
+            if (sanitizedQuiz) {
+              copy.quiz = sanitizedQuiz;
+            }
+            return copy;
+          }),
+          pdfs: (l.pdfs || []).map((p) => {
+            const mp = (media && media.pdfs && p?.id) ? media.pdfs[p.id] : null;
+            if (canAccessCourseMedia) {
+              return mp?.fileUrl ? { ...p, fileUrl: mp.fileUrl } : p;
+            }
+            const copy = { ...p };
+            delete copy.fileUrl;
+            return copy;
+          }),
+          exams: (l.exams || []).map((ex) =>
+            sanitizeExamForCaller(ex, { canAccessCourseExams, isStaff, questionKeys })
+          ),
+        })),
+      };
+    });
+  };
+
   // 3. Platform Data (Enforces RLS & Role Separation + Single-Device Session + Strips Exam Answer Keys for Students)
   if (path.includes('/api/platform-data') || path === '/api/platform-data') {
     try {
@@ -3360,136 +3518,24 @@ export const onRequest = async (context) => {
       }
 
       const mediaMap = new Map();
-      const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
-      if (!mediaRes.error && Array.isArray(mediaRes.data)) {
-        for (const row of mediaRes.data) {
-          if (row?.course_id && row?.media_payload) {
-            mediaMap.set(row.course_id, row.media_payload);
+      if (callerUser || staffCheck.isStaff) {
+        const mediaRes = await serverSupabase.from('protected_course_media').select('course_id, media_payload');
+        if (!mediaRes.error && Array.isArray(mediaRes.data)) {
+          for (const row of mediaRes.data) {
+            if (row?.course_id && row?.media_payload) {
+              mediaMap.set(row.course_id, row.media_payload);
+            }
           }
         }
       }
 
-      // Hydrate courses for staff or enrolled/free courses, and strip exam answers/urls for unauthorized students
       const rawCourses = coursesRes.data?.map((r) => r.catalog_data || r) || [];
-      const hydratedCourses = rawCourses.map((course) => {
-        const media = mediaMap.get(course.id);
-        const canAccessCourseMedia =
-          staffCheck.isStaff ||
-          (Boolean(callerUser) && (Number(course.price || 0) === 0 || enrolledCourseIds.includes(course.id)));
-        return {
-          ...course,
-          lessons: (course.lessons || []).map((l) => ({
-            ...l,
-            videos: (l.videos || []).map((v) => {
-              const mv = (media && media.videos && v?.id) ? media.videos[v.id] : null;
-              const muxPlaybackId = mv?.muxPlaybackId || v.muxPlaybackId || extractMuxPlaybackIdFromString(mv?.originalUrl || mv?.url || v.originalUrl || v.url);
-              const sourceType = mv?.sourceType || (muxPlaybackId ? 'mux' : v.sourceType);
-              if (canAccessCourseMedia) {
-                if (staffCheck.isStaff) {
-                  return {
-                    ...v,
-                    courseId: course.id,
-                    lessonId: l.id,
-                    ...(sourceType ? { sourceType } : {}),
-                    ...(muxPlaybackId ? { muxPlaybackId } : {}),
-                    ...(mv?.muxAssetId || v.muxAssetId ? { muxAssetId: mv?.muxAssetId || v.muxAssetId } : {}),
-                    url: mv?.url || v.url || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : ''),
-                    ...(mv?.originalUrl ? { originalUrl: mv.originalUrl } : {}),
-                    ...(mv?.vcdnHlsUrl ? { vcdnHlsUrl: mv.vcdnHlsUrl } : {}),
-                    ...(mv?.vcdnEmbedUrl ? { vcdnEmbedUrl: mv.vcdnEmbedUrl } : {}),
-                    ...(mv?.vcdnVideoId ? { vcdnVideoId: mv.vcdnVideoId } : {}),
-                  };
-                }
-                return {
-                  id: v.id,
-                  title: v.title || mv?.title || '',
-                  duration: v.duration || mv?.duration || '',
-                  sourceType: sourceType || v.sourceType || 'mux',
-                  description: v.description || mv?.description || '',
-                  courseId: course.id,
-                  lessonId: l.id,
-                  ...(v.isLive !== undefined ? { isLive: v.isLive } : {}),
-                  ...(v.liveScheduledAt ? { liveScheduledAt: v.liveScheduledAt } : {}),
-                  ...(v.agoraChannel ? { agoraChannel: v.agoraChannel } : {}),
-                  ...(v.order !== undefined ? { order: v.order } : {}),
-                  ...(v.quiz ? { quiz: v.quiz } : {}),
-                };
-              } else {
-                const copy = { ...v };
-                delete copy.url;
-                delete copy.muxPlaybackId;
-                delete copy.muxAssetId;
-                delete copy.originalUrl;
-                delete copy.vcdnHlsUrl;
-                delete copy.vcdnEmbedUrl;
-                delete copy.vcdnVideoId;
-                return copy;
-              }
-            }),
-            pdfs: (l.pdfs || []).map((p) => {
-              const mp = (media && media.pdfs && p?.id) ? media.pdfs[p.id] : null;
-              if (canAccessCourseMedia) {
-                return mp?.fileUrl ? { ...p, fileUrl: mp.fileUrl } : p;
-              } else {
-                const copy = { ...p };
-                delete copy.fileUrl;
-                return copy;
-              }
-            }),
-          })),
-        };
-      });
-
-      const safeCourses = staffCheck.isStaff ? hydratedCourses : hydratedCourses.map((course) => {
-        const canAccessCourseMedia =
-          staffCheck.isStaff ||
-          (Boolean(callerUser) && (Number(course.price || 0) === 0 || enrolledCourseIds.includes(course.id)));
-        return {
-          ...course,
-          lessons: (course.lessons || []).map((l) => ({
-            ...l,
-            videos: (l.videos || []).map((v) => {
-              const copy = { ...v };
-              if (!canAccessCourseMedia) {
-                delete copy.url;
-                delete copy.muxPlaybackId;
-                delete copy.muxAssetId;
-                delete copy.originalUrl;
-                delete copy.vcdnHlsUrl;
-                delete copy.vcdnEmbedUrl;
-                delete copy.vcdnVideoId;
-              }
-              if (copy.quiz) {
-                copy.quiz = {
-                  ...copy.quiz,
-                  questions: (copy.quiz.questions || []).map((q) => ({
-                    ...q,
-                    correctOptionIndex: undefined,
-                    modelAnswer: '',
-                    modelAnswerImage: '',
-                  })),
-                };
-              }
-              return copy;
-            }),
-            pdfs: (l.pdfs || []).map((p) => {
-              const copy = { ...p };
-              if (!canAccessCourseMedia) {
-                delete copy.fileUrl;
-              }
-              return copy;
-            }),
-            exams: (l.exams || []).map((ex) => ({
-              ...ex,
-              questions: (ex.questions || []).map((q) => ({
-                ...q,
-                correctOptionIndex: undefined,
-                modelAnswer: '',
-                modelAnswerImage: '',
-              })),
-            })),
-          })),
-        };
+      const safeCourses = transformCoursesForCaller({
+        rawCourses,
+        mediaMap,
+        staffCheck,
+        callerUser,
+        enrolledCourseIds,
       });
 
       return new Response(JSON.stringify({
@@ -3499,7 +3545,12 @@ export const onRequest = async (context) => {
         settings: settingsRes.data?.data || null,
         exams: staffCheck.isStaff ? (examsRes.data?.data || []) : [],
       }), {
-        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        headers: {
+          'Content-Type': 'application/json',
+          'Vary': 'Authorization',
+          'Cache-Control': 'private, no-store',
+          ...corsHeaders,
+        },
       });
     } catch (err) {
       return new Response(JSON.stringify({ success: false, error: err?.message || 'فشل جلب بيانات المنصة' }), {
@@ -5332,59 +5383,50 @@ export const onRequest = async (context) => {
     });
   }
 
-  // 8. Public Courses Catalog (Edge Cached for Guests/Students, No-Store for Staff + Session Guard for Logged-in Callers)
+  // 8. Public Courses Catalog (Edge Cached for Guests, Enrollment-Aware & No-Store for Logged-in/Staff)
   if (path === '/api/courses' && request.method === 'GET') {
     try {
       const authHeader = request.headers.get('Authorization');
+      let callerUser = null;
       let staffCheck = { isStaff: false, role: 'student' };
       let hasAuthenticatedUser = false;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const authRes = await verifyAuthAndSingleSession(request, publicSupabase, serverSupabase, corsHeaders);
         if (!authRes.ok) return authRes.response;
+        callerUser = authRes.user;
         staffCheck = authRes.staff;
         hasAuthenticatedUser = true;
       }
-      const coursesRes = await serverSupabase.from('courses').select('*');
+
+      const [coursesRes, enrolledCourseIds, mediaRes] = await Promise.all([
+        serverSupabase.from('courses').select('id, catalog_data, updated_at'),
+        callerUser && !staffCheck.isStaff
+          ? resolveStudentCourseEnrollmentIds(callerUser)
+          : Promise.resolve([]),
+        callerUser || staffCheck.isStaff
+          ? serverSupabase.from('protected_course_media').select('course_id, media_payload')
+          : Promise.resolve({ data: [], error: null }),
+      ]);
       if (coursesRes.error) throw new Error(coursesRes.error.message);
+
+      const mediaMap = new Map();
+      if (!mediaRes?.error && Array.isArray(mediaRes?.data)) {
+        for (const row of mediaRes.data) {
+          if (row?.course_id && row?.media_payload) {
+            mediaMap.set(row.course_id, row.media_payload);
+          }
+        }
+      }
+
       const rawCourses = coursesRes.data?.map((r) => r.catalog_data || r) || [];
-      const safeCourses = staffCheck.isStaff ? rawCourses : rawCourses.map((course) => ({
-        ...course,
-        lessons: (course.lessons || []).map((l) => ({
-          ...l,
-          videos: (l.videos || []).map((v) => ({
-            ...v,
-            url: '',
-            originalUrl: undefined,
-            muxPlaybackId: undefined,
-            muxAssetId: undefined,
-            vcdnHlsUrl: undefined,
-            vcdnEmbedUrl: undefined,
-            vcdnVideoId: undefined,
-            quiz: v.quiz ? {
-              ...v.quiz,
-              questions: (v.quiz.questions || []).map((q) => ({
-                ...q,
-                correctOptionIndex: undefined,
-                modelAnswer: '',
-                modelAnswerImage: '',
-              })),
-            } : undefined,
-          })),
-          pdfs: (l.pdfs || []).map((p) => ({
-            ...p,
-            fileUrl: '',
-          })),
-          exams: (l.exams || []).map((ex) => ({
-            ...ex,
-            questions: (ex.questions || []).map((q) => ({
-              ...q,
-              correctOptionIndex: undefined,
-              modelAnswer: '',
-              modelAnswerImage: '',
-            })),
-          })),
-        })),
-      }));
+      const safeCourses = transformCoursesForCaller({
+        rawCourses,
+        mediaMap,
+        staffCheck,
+        callerUser,
+        enrolledCourseIds,
+      });
+
       return new Response(JSON.stringify({ success: true, courses: safeCourses }), {
         headers: {
           'Content-Type': 'application/json',
