@@ -2380,15 +2380,16 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                     className="border border-slate-200 rounded-2xl bg-white overflow-hidden shadow-xs transition-all hover:border-slate-300"
                   >
                     {/* Lesson Accordion Header */}
-                    <div className="p-4 bg-slate-50/80 flex items-center justify-between gap-3 flex-wrap">
-                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                        <span className="w-7 h-7 rounded-xl bg-[#E31B23] text-white font-black text-xs flex items-center justify-center shrink-0">
-                          {index + 1}
-                        </span>
+                    <div className="p-3.5 sm:p-4 bg-slate-50/90 border-b border-slate-200/80 space-y-3">
+                      {/* Top Line: Number + Title (or edit form) + Action Buttons */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
+                          <span className="w-8 h-8 rounded-xl bg-[#E31B23] text-white font-black text-xs flex items-center justify-center shrink-0 shadow-sm mt-0.5 sm:mt-0">
+                            {index + 1}
+                          </span>
 
-                        {editingLessonId === lesson.id ? (
-                          <div className="flex flex-col gap-2 flex-1 max-w-xl">
-                            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                          {editingLessonId === lesson.id ? (
+                            <div className="flex flex-col gap-2 flex-1 max-w-xl">
                               <input
                                 type="text"
                                 value={editLessonTitle ?? ''}
@@ -2402,88 +2403,109 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                   }
                                 }}
                                 placeholder="عنوان الدرس..."
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-900 w-full bg-white"
+                                className="px-3 py-2 rounded-xl border-2 border-[#E31B23]/40 text-xs font-bold text-slate-900 w-full bg-white shadow-xs focus:outline-none focus:border-[#E31B23]"
                               />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveLessonTitle(lesson.id)}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer shrink-0"
-                              >
-                                حفظ
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingLessonId(null)}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
-                              >
-                                إلغاء
-                              </button>
+                              <input
+                                type="text"
+                                value={editLessonDesc ?? ''}
+                                onChange={(e) => setEditLessonDesc(e.target.value)}
+                                placeholder="وصف الدرس (اختياري)..."
+                                className="px-3 py-1.5 rounded-lg border border-slate-200 text-[11px] text-slate-700 w-full bg-white"
+                              />
+                              <div className="flex items-center gap-2 flex-wrap pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveLessonTitle(lesson.id)}
+                                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer shadow-xs flex items-center gap-1"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>حفظ التعديل</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingLessonId(null)}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
+                                  className="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 border border-red-300 font-black text-xs cursor-pointer flex items-center gap-1 mr-auto"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>حذف هذا الدرس</span>
+                                </button>
+                              </div>
                             </div>
-                            <input
-                              type="text"
-                              value={editLessonDesc ?? ''}
-                              onChange={(e) => setEditLessonDesc(e.target.value)}
-                              placeholder="وصف الدرس (اختياري)..."
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] text-slate-700 w-full bg-white"
-                            />
-                          </div>
-                        ) : (
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h3 className="font-black text-slate-900 text-sm truncate">{lesson.title}</h3>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingLessonId(lesson.id);
-                                  setEditLessonTitle(lesson.title || '');
-                                  setEditLessonDesc(lesson.description || '');
-                                }}
-                                className="text-slate-400 hover:text-[#B5121B] p-1 cursor-pointer"
-                                title="تعديل عنوان ووصف الدرس"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
+                          ) : (
+                            <div className="min-w-0 flex-1">
+                              <h3 className="font-black text-slate-900 text-sm sm:text-base leading-snug break-words">
+                                {lesson.title}
+                              </h3>
+                              {lesson.description && (
+                                <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">{lesson.description}</p>
+                              )}
                             </div>
-                            {lesson.description && (
-                              <p className="text-[11px] text-slate-500 truncate mt-0.5">{lesson.description}</p>
-                            )}
+                          )}
+                        </div>
+
+                        {/* Lesson Main Actions (تعديل + حذف) */}
+                        {editingLessonId !== lesson.id && (
+                          <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLessonId(lesson.id);
+                                setEditLessonTitle(lesson.title || '');
+                                setEditLessonDesc(lesson.description || '');
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+                              title="تعديل عنوان ووصف الدرس"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
+                              className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-black flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+                              title="حذف الدرس كاملاً"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
                           </div>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {/* Summary Badges */}
-                        <span className="px-2 py-0.5 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[10px] flex items-center gap-1 border border-[#E31B23]/20">
-                          <Video className="w-3 h-3 text-[#E31B23]" />
-                          <span>{totalVideos} فيديوهات</span>
-                        </span>
+                      {/* Bottom Line: Badges + Expand Toggle Button */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[11px] flex items-center gap-1 border border-[#E31B23]/20">
+                            <Video className="w-3.5 h-3.5 text-[#E31B23]" />
+                            <span>{totalVideos} فيديوهات</span>
+                          </span>
 
-                        <span className="px-2 py-0.5 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[10px] flex items-center gap-1 border border-[#E31B23]/20">
-                          <FileText className="w-3 h-3 text-[#E31B23]" />
-                          <span>{totalPdfs} مذكرات PDF</span>
-                        </span>
+                          <span className="px-2.5 py-1 rounded-lg bg-[#E31B23]/10 text-[#E31B23] font-bold text-[11px] flex items-center gap-1 border border-[#E31B23]/20">
+                            <FileText className="w-3.5 h-3.5 text-[#E31B23]" />
+                            <span>{totalPdfs} مذكرات PDF</span>
+                          </span>
 
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[10px] flex items-center gap-1 border border-emerald-100">
-                          <HelpCircle className="w-3 h-3 text-emerald-600" />
-                          <span>{totalExams} امتحانات</span>
-                        </span>
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[11px] flex items-center gap-1 border border-emerald-200">
+                            <HelpCircle className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>{totalExams} امتحانات</span>
+                          </span>
+                        </div>
 
                         <button
                           type="button"
                           onClick={() => setExpandedLessonId(isExpanded ? null : lesson.id)}
-                          className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                          title={isExpanded ? 'طي الدرس' : 'فتح محتويات الدرس'}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 hover:bg-slate-100 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors shrink-0"
                         >
+                          <span>{isExpanded ? 'إغلاق محتوى الدرس' : 'عرض محتوى الدرس والفيديوهات'}</span>
                           {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
-                          className="p-1.5 rounded-xl text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/15 cursor-pointer"
-                          title="حذف الدرس كاملاً"
-                        >
-                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -3215,18 +3237,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                         <button
                                           type="button"
                                           onClick={() => handleStartEditVideo(lesson.id, vid, vidIdx)}
-                                          className="p-1.5 text-slate-400 hover:text-[#151515] hover:bg-slate-200/70 rounded-lg cursor-pointer"
+                                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                                           title="تعديل بيانات الفيديو"
                                         >
-                                          <Edit2 className="w-3.5 h-3.5" />
+                                          <Edit2 className="w-3 h-3" />
+                                          <span>تعديل</span>
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() => handleDeleteVideo(lesson.id, vid.id || '', vidIdx)}
-                                          className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
+                                          className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                                           title="حذف الفيديو"
                                         >
-                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>حذف</span>
                                         </button>
                                       </div>
                                     </div>
@@ -3922,10 +3946,11 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     <button
                                       type="button"
                                       onClick={() => handleDeletePdf(lesson.id, pdf.id)}
-                                      className="p-1.5 text-slate-400 hover:text-[#B5121B] cursor-pointer"
+                                      className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors"
                                       title="حذف الملف"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
+                                      <span>حذف</span>
                                     </button>
                                   </div>
                                 </div>
@@ -4281,18 +4306,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     <button
                                       type="button"
                                       onClick={() => handleStartEditExam(lesson.id, exam, exIdx)}
-                                      className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                                      className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                                       title="تعديل الامتحان والأسئلة"
                                     >
                                       <Edit2 className="w-3.5 h-3.5" />
+                                      <span>تعديل</span>
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteExam(lesson.id, exam.id || '', exIdx)}
-                                      className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
+                                      className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                                       title="حذف الامتحان"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
+                                      <span>حذف</span>
                                     </button>
                                   </div>
                                 </div>
@@ -4564,18 +4591,20 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                             <button
                               type="button"
                               onClick={() => handleStartEditExam('__course__', exam, globalIdx >= 0 ? globalIdx : exIdx)}
-                              className="p-1.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                               title="تعديل الامتحان والأسئلة"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteExam('__course__', exam.id || '', globalIdx >= 0 ? globalIdx : exIdx)}
-                              className="p-1.5 text-slate-400 hover:text-[#B5121B] hover:bg-[#E31B23]/10 rounded-lg cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-black flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                               title="حذف الامتحان"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
                             </button>
                           </div>
                         </div>
