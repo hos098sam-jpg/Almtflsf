@@ -220,12 +220,21 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   };
 
   const commitCourseUpdate = (updatedCourse: Course) => {
-    setCourse(updatedCourse);
-    onUpdateCourse?.(updatedCourse);
+    const nextRevision = Math.max(
+      Number((course as any)?.revision || 1),
+      Number((updatedCourse as any)?.revision || 1)
+    ) + 1;
+    const stampedCourse: Course = {
+      ...updatedCourse,
+      updatedAt: updatedCourse.updatedAt || new Date().toISOString(),
+      ...({ revision: nextRevision } as any),
+    };
+    setCourse(stampedCourse);
+    onUpdateCourse?.(stampedCourse);
     const allCourses = getSavedCourses();
-    const nextCourses = allCourses.some((c) => c.id === updatedCourse.id)
-      ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
-      : [updatedCourse, ...allCourses];
+    const nextCourses = allCourses.some((c) => c.id === stampedCourse.id)
+      ? allCourses.map((c) => (c.id === stampedCourse.id ? stampedCourse : c))
+      : [stampedCourse, ...allCourses];
     saveCourses(nextCourses, { immediate: true });
     syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
   };

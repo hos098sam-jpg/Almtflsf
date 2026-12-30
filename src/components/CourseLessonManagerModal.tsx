@@ -529,6 +529,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const latestCourseSyncPromiseRef = useRef<Promise<boolean> | null>(null);
   const latestRevisionRef = useRef<number>(Number((course as any).revision || 1));
   const prevCourseIdRef = useRef<string>(course.id);
+  const prevIsOpenRef = useRef<boolean>(isOpen);
+  const prevUpdatedAtRef = useRef<string | number | undefined>(course.updatedAt);
   const lessonsRef = useRef<CourseLesson[]>(lessons);
   lessonsRef.current = lessons;
   const globalExamsRef = useRef<CourseExam[]>(globalExams);
@@ -536,12 +538,18 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
 
   useEffect(() => {
     const incomingRev = Number((course as any).revision || 0);
+    const justOpened = isOpen && !prevIsOpenRef.current;
+    prevIsOpenRef.current = isOpen;
+
     if (course.id !== prevCourseIdRef.current) {
       prevCourseIdRef.current = course.id;
+      prevUpdatedAtRef.current = course.updatedAt;
       latestRevisionRef.current = Math.max(1, incomingRev || 1);
       const nextLessons = course.lessons || [];
       setLessons(nextLessons);
       setGlobalExams(course.exams || []);
+      lessonsRef.current = nextLessons;
+      globalExamsRef.current = course.exams || [];
       setExpandedLessonId(nextLessons[0]?.id || null);
       setEditingLessonId(null);
       setEditingVideoTarget(null);
@@ -549,12 +557,25 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       setAddingExamLessonId(null);
       return;
     }
-    if (incomingRev > latestRevisionRef.current) {
-      latestRevisionRef.current = incomingRev;
-      setLessons(course.lessons || []);
-      setGlobalExams(course.exams || []);
+
+    const updatedExternally =
+      incomingRev > latestRevisionRef.current ||
+      (justOpened && incomingRev >= latestRevisionRef.current) ||
+      (Boolean(course.updatedAt) &&
+        course.updatedAt !== prevUpdatedAtRef.current &&
+        incomingRev !== latestRevisionRef.current);
+
+    if (updatedExternally) {
+      latestRevisionRef.current = Math.max(latestRevisionRef.current, incomingRev || 1);
+      prevUpdatedAtRef.current = course.updatedAt;
+      const nextLessons = course.lessons || [];
+      const nextGlobalExams = course.exams || [];
+      setLessons(nextLessons);
+      setGlobalExams(nextGlobalExams);
+      lessonsRef.current = nextLessons;
+      globalExamsRef.current = nextGlobalExams;
     }
-  }, [course]);
+  }, [course, isOpen]);
 
   const handleCancelMuxUpload = () => {
     if (muxAbortRef.current) {
@@ -1140,6 +1161,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
     const pdfsCount = updated.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0);
     const examsCount =
       updatedGlobalExams.length + updated.reduce((sum, l) => sum + (l?.exams?.length || 0), 0);
+    const nextUpdatedAt = new Date().toISOString();
+    prevUpdatedAtRef.current = nextUpdatedAt;
     const updatedCourse: Course = {
       ...course,
       lessons: updated,
@@ -1150,7 +1173,7 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       pdfsCount,
       examsCount,
       _isCatalogSummary: false,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nextUpdatedAt,
       ...({ revision: nextRevision } as any),
     };
     onSaveCourse(updatedCourse);
@@ -3126,8 +3149,8 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                                     key={vid.id}
                                     className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 space-y-2.5"
                                   >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2 min-w-0">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 min-w-0 flex-1">
                                         <div className="w-8 h-8 rounded-lg bg-[#E31B23] text-white flex items-center justify-center shrink-0 font-black text-xs">
                                           {vidIdx + 1}
                                         </div>
@@ -3916,9 +3939,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               {lesson.pdfs.map((pdf, pdfIdx) => (
                                 <div
                                   key={pdf.id}
-                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2 hover:bg-slate-50"
+                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50"
                                 >
-                                  <div className="flex items-center gap-2 min-w-0">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
                                     <div className="w-8 h-8 rounded-lg bg-[#E31B23] text-white flex items-center justify-center shrink-0">
                                       <FileText className="w-3.5 h-3.5" />
                                     </div>
@@ -4283,9 +4306,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                               {lesson.exams.map((exam, exIdx) => (
                                 <div
                                   key={`${exam.id || 'exam'}-${exIdx}`}
-                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2 hover:bg-slate-50"
+                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50"
                                 >
-                                  <div className="flex items-center gap-2 min-w-0">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
                                     <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
                                       <HelpCircle className="w-3.5 h-3.5" />
                                     </div>
@@ -4568,9 +4591,9 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
                       return (
                         <div
                           key={`${exam.id || 'course-exam'}-${exIdx}`}
-                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2 hover:bg-slate-50"
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
                             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
                               <HelpCircle className="w-3.5 h-3.5" />
                             </div>

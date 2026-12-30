@@ -1530,11 +1530,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 </a>
                               </div>
                             ) : course.price === 0 ? (
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#16A34A] px-2.5 py-2.5 text-xs font-black text-[#FFFFFF] shadow-sm">
-                                  <Sparkles className="h-3.5 w-3.5" />
-                                  <span>مجاني</span>
-                                </span>
+                              <div className="grid grid-cols-2 gap-2">
                                 <a
                                   href={courseStandaloneUrl}
                                   onClick={(e) => {
@@ -1547,7 +1543,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                       onSelectCourse(course, 'lessons');
                                     }
                                   }}
-                                  className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] px-2.5 py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
+                                  className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FFFFFF] text-[#151515] px-2.5 py-2.5 text-xs font-black hover:bg-[#F3F4F6] shadow-xs transition-colors cursor-pointer"
                                 >
                                   <Eye className="h-3.5 w-3.5 shrink-0" />
                                   <span className="truncate">الدخول للكورس</span>
@@ -1564,7 +1560,7 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                       onSelectCourse(course, 'enroll');
                                     }
                                   }}
-                                  className="flex-1 flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] px-2.5 py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
+                                  className="flex items-center justify-center gap-1 bg-[#151515] hover:bg-[#0D0D0F] text-[#FFFFFF] px-2.5 py-2.5 text-xs font-black -rotate-1 hover:rotate-0 [clip-path:polygon(4%_0%,100%_0%,96%_100%,0%_100%)] shadow-md transition-all cursor-pointer"
                                 >
                                   <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
                                   <span className="truncate">دخول مجاني !</span>
