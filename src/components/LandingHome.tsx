@@ -218,7 +218,6 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [showColorPickerModal, setShowColorPickerModal] = useState(false);
   const [isQuestionBankOpen, setIsQuestionBankOpen] = useState(false);
-  const [questionBankHtml, setQuestionBankHtml] = useState<string | null>(null);
   const [isQuestionBankLoading, setIsQuestionBankLoading] = useState(false);
   const [managingCourse, setManagingCourse] = useState<Course | null>(null);
   const [courseToDelete, setCourseToDelete] = useState<Course | null>(null);
@@ -236,22 +235,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   const safeQuestionBankUrl = getSafeInteractiveUrl(INTERACTIVE_QUESTION_BANK_PATH);
 
   useEffect(() => {
-    if (!isQuestionBankOpen) return;
-    if (questionBankHtml) return;
-    setIsQuestionBankLoading(true);
-    fetch('/assets/media/philosophy-question-bank.html')
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to load');
-        return res.text();
-      })
-      .then((html) => {
-        setQuestionBankHtml(html);
-      })
-      .catch(() => {})
-      .finally(() => {
-        setIsQuestionBankLoading(false);
-      });
-  }, [isQuestionBankOpen, questionBankHtml]);
+    if (isQuestionBankOpen) {
+      setIsQuestionBankLoading(true);
+    } else {
+      setIsQuestionBankLoading(false);
+    }
+  }, [isQuestionBankOpen]);
 
   const handleConfirmDeleteCourse = async () => {
     if (!courseToDelete) return;
@@ -2598,11 +2587,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                 </div>
               )}
               <iframe
-                srcDoc={questionBankHtml || undefined}
-                src={questionBankHtml ? undefined : safeQuestionBankUrl}
+                src={safeQuestionBankUrl}
                 title="بنك الأسئلة التفاعلي — فلسفة ومنطق"
-                sandbox="allow-scripts"
-                referrerPolicy="no-referrer"
+                sandbox="allow-scripts allow-same-origin"
+                allow="autoplay"
+                referrerPolicy="same-origin"
+                onLoad={() => setIsQuestionBankLoading(false)}
                 className="block h-full w-full border-0 bg-white"
               />
             </div>
