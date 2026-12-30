@@ -8,6 +8,8 @@ import {
   Play,
   Video,
   FileText,
+  Edit3,
+  Trash2,
 } from 'lucide-react';
 import courseCoverFallback from '../assets/images/course_cover_fallback_1795340027848.jpg';
 import { Course, User } from '../types';
@@ -16,9 +18,14 @@ import {
   saveUsers,
   getSavedUsers,
   saveStudentEnrolledCourse,
+  deleteCourseFromServer,
+  saveCourses,
+  syncCoursesToServer,
 } from '../data/initialData';
 import { toCleanUrlId } from '../utils/urlRouter';
 import { CoursePostcardFrame } from './CoursePostcardFrame';
+import { ConfirmDialog } from './ConfirmDialog';
+import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 
 interface CoursesViewProps {
   courses: Course[];
@@ -28,6 +35,7 @@ interface CoursesViewProps {
   onSelectTeacher?: (teacher: User) => void;
   onUpdateUser?: (user: User) => void;
   onOpenAuth?: () => void;
+  onUpdateCourses?: (courses: Course[]) => void;
 }
 
 export const CoursesView: React.FC<CoursesViewProps> = ({
@@ -36,8 +44,44 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   onSelectCourse,
   onUpdateUser,
   onOpenAuth,
+  onUpdateCourses,
 }) => {
   const [selectedYear, setSelectedYear] = useState<string>('all');
+  const [managingCourse, setManagingCourse] = useState<Course | null>(null);
+  const [courseToDelete, setCourseToDelete] = useState<Course | null>(null);
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
+
+  const canManageCourses = Boolean(
+    currentUser && (currentUser.role === 'admin' || currentUser.role === 'teacher')
+  );
+
+  const handleConfirmDeleteCourse = async () => {
+    if (!courseToDelete) return;
+    const target = courseToDelete;
+    setIsDeletingCourse(true);
+    try {
+      await deleteCourseFromServer(target.id);
+      const nextCourses = courses.filter((c) => c.id !== target.id);
+      saveCourses(nextCourses, { immediate: true });
+      syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+      onUpdateCourses?.(nextCourses);
+      setCourseToDelete(null);
+    } catch {
+      alert('حدث خطأ أثناء محاولة حذف الكورس');
+    } finally {
+      setIsDeletingCourse(false);
+    }
+  };
+
+  const handleSaveCourseFromModal = (updatedCourse: Course) => {
+    const nextCourses = courses.some((c) => c.id === updatedCourse.id)
+      ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+      : [updatedCourse, ...courses];
+    saveCourses(nextCourses, { immediate: true });
+    syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+    onUpdateCourses?.(nextCourses);
+    setManagingCourse(null);
+  };
 
   const isStudent = currentUser && currentUser.role === 'student';
   const isApprovedStudent =
@@ -296,6 +340,36 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {canManageCourses && (
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-white/20">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setManagingCourse(course);
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1 rounded-xl bg-white hover:bg-slate-100 text-[#151515] px-2.5 py-2 text-xs font-black shadow-sm transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[#E31B23]" />
+                          <span>تعديل الكورس والدروس</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setCourseToDelete(course);
+                          }}
+                          className="flex items-center justify-center gap-1 rounded-xl bg-red-600 hover:bg-red-700 text-white px-3 py-2 text-xs font-black shadow-sm transition-colors cursor-pointer"
+                          title="حذف الكورس"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </CoursePostcardFrame>
@@ -325,6 +399,30 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
             عرض كافة الكورسات المتاحة
           </button>
         </div>
+      )}
+
+      {/* Delete Course Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(courseToDelete)}
+        title="حذف الكورس نهائياً"
+        message={
+          courseToDelete
+            ? `هل أنت متأكد من رغبتك في حذف الكورس "${courseToDelete.title}"؟\nسيتم حذف جميع الدروس والفيديوهات والامتحانات التابعة له نهائياً.`
+            : ''
+        }
+        confirmLabel={isDeletingCourse ? 'جاري الحذف...' : 'نعم، احذف الكورس'}
+        onConfirm={handleConfirmDeleteCourse}
+        onCancel={() => setCourseToDelete(null)}
+      />
+
+      {/* Course Lesson / Content Manager Modal */}
+      {managingCourse && (
+        <CourseLessonManagerModal
+          isOpen={Boolean(managingCourse)}
+          onClose={() => setManagingCourse(null)}
+          course={managingCourse}
+          onSaveCourse={handleSaveCourseFromModal}
+        />
       )}
     </div>
   );

@@ -57,6 +57,9 @@ import {
 
 import { toCleanUrlId } from '../utils/urlRouter';
 import { CoursePostcardFrame } from './CoursePostcardFrame';
+import { ConfirmDialog } from './ConfirmDialog';
+import { CourseLessonManagerModal } from './CourseLessonManagerModal';
+import { deleteCourseFromServer, saveCourses, syncCoursesToServer } from '../data/initialData';
 
 interface LandingHomeProps {
   platformSettings: PlatformSettings;
@@ -72,6 +75,7 @@ interface LandingHomeProps {
   isVisualEditMode?: boolean;
   onSaveVisualSettings?: (newSettings: PlatformSettings) => void;
   onExitVisualEditMode?: () => void;
+  onUpdateCourses?: (courses: Course[]) => void;
 }
 
 const DEFAULT_HOME_SECTIONS: HomeSectionConfig[] = [
@@ -208,18 +212,74 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
   isVisualEditMode = false,
   onSaveVisualSettings,
   onExitVisualEditMode,
+  onUpdateCourses,
 }) => {
   const [draftSettings, setDraftSettings] = useState<PlatformSettings>(platformSettings);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [showColorPickerModal, setShowColorPickerModal] = useState(false);
   const [isQuestionBankOpen, setIsQuestionBankOpen] = useState(false);
+  const [questionBankHtml, setQuestionBankHtml] = useState<string | null>(null);
+  const [isQuestionBankLoading, setIsQuestionBankLoading] = useState(false);
+  const [managingCourse, setManagingCourse] = useState<Course | null>(null);
+  const [courseToDelete, setCourseToDelete] = useState<Course | null>(null);
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
+
   const canAccessQuestionBank = Boolean(
     currentUser &&
       (currentUser.role === 'student' ||
         currentUser.role === 'admin' ||
         currentUser.role === 'teacher')
   );
+  const canManageCourses = Boolean(
+    currentUser && (currentUser.role === 'admin' || currentUser.role === 'teacher')
+  );
   const safeQuestionBankUrl = getSafeInteractiveUrl(INTERACTIVE_QUESTION_BANK_PATH);
+
+  useEffect(() => {
+    if (!isQuestionBankOpen) return;
+    if (questionBankHtml) return;
+    setIsQuestionBankLoading(true);
+    fetch('/assets/media/philosophy-question-bank.html')
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load');
+        return res.text();
+      })
+      .then((html) => {
+        setQuestionBankHtml(html);
+      })
+      .catch(() => {})
+      .finally(() => {
+        setIsQuestionBankLoading(false);
+      });
+  }, [isQuestionBankOpen, questionBankHtml]);
+
+  const handleConfirmDeleteCourse = async () => {
+    if (!courseToDelete) return;
+    const target = courseToDelete;
+    setIsDeletingCourse(true);
+    try {
+      await deleteCourseFromServer(target.id);
+      const nextCourses = courses.filter((c) => c.id !== target.id);
+      saveCourses(nextCourses, { immediate: true });
+      syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+      onUpdateCourses?.(nextCourses);
+      setCourseToDelete(null);
+    } catch {
+      alert('حدث خطأ أثناء محاولة حذف الكورس');
+    } finally {
+      setIsDeletingCourse(false);
+    }
+  };
+
+  const handleSaveCourseFromModal = (updatedCourse: Course) => {
+    const nextCourses = courses.some((c) => c.id === updatedCourse.id)
+      ? courses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+      : [updatedCourse, ...courses];
+    saveCourses(nextCourses, { immediate: true });
+    syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+    onUpdateCourses?.(nextCourses);
+    setManagingCourse(null);
+  };
 
   useEffect(() => {
     if (!isQuestionBankOpen) return;
@@ -1567,6 +1627,36 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                                 </div>
                               </div>
                             )}
+
+                            {canManageCourses && (
+                              <div className="flex items-center gap-1.5 pt-2 border-t border-white/20">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setManagingCourse(course);
+                                  }}
+                                  className="flex-1 flex items-center justify-center gap-1 rounded-xl bg-white hover:bg-slate-100 text-[#151515] px-2.5 py-2 text-xs font-black shadow-sm transition-colors cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-[#E31B23]" />
+                                  <span>تعديل الكورس والدروس</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setCourseToDelete(course);
+                                  }}
+                                  className="flex items-center justify-center gap-1 rounded-xl bg-red-600 hover:bg-red-700 text-white px-3 py-2 text-xs font-black shadow-sm transition-colors cursor-pointer"
+                                  title="حذف الكورس"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </CoursePostcardFrame>
@@ -2505,8 +2595,15 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
               </button>
             </div>
             <div className="relative min-h-0 flex-1 w-full bg-white">
+              {isQuestionBankLoading && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white/90 gap-3">
+                  <div className="w-8 h-8 border-4 border-[#E31B23] border-t-transparent rounded-full animate-spin" />
+                  <span className="text-xs font-black text-slate-800">جاري تحميل بنك الأسئلة التفاعلي...</span>
+                </div>
+              )}
               <iframe
-                src={safeQuestionBankUrl}
+                srcDoc={questionBankHtml || undefined}
+                src={questionBankHtml ? undefined : safeQuestionBankUrl}
                 title="بنك الأسئلة التفاعلي — فلسفة ومنطق"
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
@@ -2516,6 +2613,30 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
           </div>,
           document.body
         )}
+
+      {/* Delete Course Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(courseToDelete)}
+        title="حذف الكورس نهائياً"
+        message={
+          courseToDelete
+            ? `هل أنت متأكد من رغبتك في حذف الكورس "${courseToDelete.title}"؟\nسيتم حذف جميع الدروس والفيديوهات والامتحانات التابعة له نهائياً.`
+            : ''
+        }
+        confirmLabel={isDeletingCourse ? 'جاري الحذف...' : 'نعم، احذف الكورس'}
+        onConfirm={handleConfirmDeleteCourse}
+        onCancel={() => setCourseToDelete(null)}
+      />
+
+      {/* Course Lesson / Content Manager Modal */}
+      {managingCourse && (
+        <CourseLessonManagerModal
+          isOpen={Boolean(managingCourse)}
+          onClose={() => setManagingCourse(null)}
+          course={managingCourse}
+          onSaveCourse={handleSaveCourseFromModal}
+        />
+      )}
     </div>
   );
 };

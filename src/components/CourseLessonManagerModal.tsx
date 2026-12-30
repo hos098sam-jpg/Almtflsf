@@ -70,6 +70,12 @@ interface CourseLessonManagerModalProps {
   onClose: () => void;
   onSaveCourse: (updatedCourse: Course) => void;
   standalonePage?: boolean;
+  initialLessonId?: string | null;
+  initialAddingLesson?: boolean;
+  initialEditingLessonId?: string | null;
+  initialAddingVideoLessonId?: string | null;
+  initialEditingVideoTarget?: { lessonId: string; videoId?: string; videoIndex?: number } | null;
+  initialEditingExamTarget?: { lessonId?: string; examId: string; examIndex?: number } | null;
 }
 
 export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> = ({
@@ -79,6 +85,12 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   onClose,
   onSaveCourse,
   standalonePage = false,
+  initialLessonId,
+  initialAddingLesson,
+  initialEditingLessonId,
+  initialAddingVideoLessonId,
+  initialEditingVideoTarget,
+  initialEditingExamTarget,
 }) => {
   const effectiveStaffUser: User =
     currentUser ||
@@ -91,23 +103,27 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
   const [lessons, setLessons] = useState<CourseLesson[]>(course.lessons || []);
   const [globalExams, setGlobalExams] = useState<CourseExam[]>(course.exams || []);
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
-    course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null
+    initialLessonId || (course.lessons && course.lessons.length > 0 ? course.lessons[0].id : null)
   );
   const [pendingDeleteLesson, setPendingDeleteLesson] = useState<{ id: string; title: string } | null>(null);
 
   // New Lesson form state
-  const [isAddingLesson, setIsAddingLesson] = useState(false);
+  const [isAddingLesson, setIsAddingLesson] = useState(Boolean(initialAddingLesson));
   const [newLessonTitle, setNewLessonTitle] = useState('');
   const [newLessonDesc, setNewLessonDesc] = useState('');
 
   // Edit Lesson state
-  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(initialEditingLessonId || null);
   const [editLessonTitle, setEditLessonTitle] = useState('');
   const [editLessonDesc, setEditLessonDesc] = useState('');
 
   // Add / Edit Video state
-  const [addingVideoLessonId, setAddingVideoLessonId] = useState<string | null>(null);
-  const [editingVideoTarget, setEditingVideoTarget] = useState<{ lessonId: string; videoId: string; videoIndex: number } | null>(null);
+  const [addingVideoLessonId, setAddingVideoLessonId] = useState<string | null>(initialAddingVideoLessonId || null);
+  const [editingVideoTarget, setEditingVideoTarget] = useState<{ lessonId: string; videoId: string; videoIndex: number } | null>(
+    initialEditingVideoTarget
+      ? { lessonId: initialEditingVideoTarget.lessonId, videoId: initialEditingVideoTarget.videoId || '', videoIndex: initialEditingVideoTarget.videoIndex || 0 }
+      : null
+  );
   const [editVideoTitle, setEditVideoTitle] = useState('');
   const [editVideoDuration, setEditVideoDuration] = useState('');
   const [editVideoDesc, setEditVideoDesc] = useState('');
@@ -1041,7 +1057,73 @@ export const CourseLessonManagerModal: React.FC<CourseLessonManagerModalProps> =
       }));
       commitLessons(updated);
     }
-  }, [isOpen]);
+
+    if (initialLessonId) {
+      setExpandedLessonId(initialLessonId);
+    }
+    if (initialAddingLesson) {
+      setIsAddingLesson(true);
+    }
+    if (initialEditingLessonId) {
+      setEditingLessonId(initialEditingLessonId);
+      const l = lessons.find((x) => x.id === initialEditingLessonId);
+      if (l) {
+        setEditLessonTitle(l.title);
+        setEditLessonDesc(l.description || '');
+      }
+    }
+    if (initialAddingVideoLessonId) {
+      setAddingVideoLessonId(initialAddingVideoLessonId);
+      setExpandedLessonId(initialAddingVideoLessonId);
+    }
+    if (initialEditingVideoTarget) {
+      setEditingVideoTarget({
+        lessonId: initialEditingVideoTarget.lessonId,
+        videoId: initialEditingVideoTarget.videoId || '',
+        videoIndex: initialEditingVideoTarget.videoIndex || 0,
+      });
+      setExpandedLessonId(initialEditingVideoTarget.lessonId);
+      const l = lessons.find((x) => x.id === initialEditingVideoTarget.lessonId);
+      const vid = l?.videos.find((v, idx) =>
+        initialEditingVideoTarget.videoId ? v.id === initialEditingVideoTarget.videoId : idx === (initialEditingVideoTarget.videoIndex || 0)
+      );
+      if (vid) {
+        setEditVideoTitle(vid.title || '');
+        setEditVideoDuration(vid.duration || '');
+        setEditVideoDesc(vid.description || '');
+        setEditVideoUrl(typeof vid.url === 'string' ? vid.url : '');
+        setEditVideoAgoraChannel(vid.agoraChannel || '');
+        setEditVideoLiveScheduledAt(vid.liveScheduledAt || '');
+        setEditVideoIsLive(Boolean(vid.isLive));
+        setEditVideoSourceMode(vid.sourceType === 'agora' ? 'agora' : vid.sourceType === 'mux' ? 'keep_mux' : 'url');
+      }
+    }
+    if (initialEditingExamTarget) {
+      setEditingExamTarget({
+        lessonId: initialEditingExamTarget.lessonId || '',
+        examId: initialEditingExamTarget.examId,
+        examIndex: initialEditingExamTarget.examIndex || 0,
+      });
+      if (initialEditingExamTarget.lessonId) {
+        setExpandedLessonId(initialEditingExamTarget.lessonId);
+      }
+      const l = lessons.find((x) => x.id === initialEditingExamTarget.lessonId);
+      const ex = l
+        ? l.exams?.find((e, idx) =>
+            initialEditingExamTarget.examId ? e.id === initialEditingExamTarget.examId : idx === (initialEditingExamTarget.examIndex || 0)
+          )
+        : globalExamsRef.current.find((e, idx) =>
+            initialEditingExamTarget.examId ? e.id === initialEditingExamTarget.examId : idx === (initialEditingExamTarget.examIndex || 0)
+          );
+      if (ex) {
+        setExamTitle(ex.title);
+        setExamDuration(ex.durationMinutes || 30);
+        setExamPassingGrade(ex.passingPercentage || 60);
+        setExamMaxAttempts(ex.maxAttempts || 1);
+        setManualQuestions(Array.isArray(ex.questions) ? ex.questions : []);
+      }
+    }
+  }, [isOpen, initialLessonId, initialAddingLesson, initialEditingLessonId, initialAddingVideoLessonId, initialEditingVideoTarget, initialEditingExamTarget]);
 
   if (!isOpen) return null;
 

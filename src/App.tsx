@@ -3229,6 +3229,15 @@ export default function App() {
                 setCurrentUser(updated);
                 saveCurrentUser(updated);
               }}
+              onUpdateCourse={(updated) => {
+                handleUpdateCourses(courses.map((c) => (c.id === updated.id ? updated : c)));
+                setSelectedCourse(updated);
+              }}
+              onDeleteCourse={(courseId) => {
+                handleUpdateCourses(courses.filter((c) => c.id !== courseId));
+                setSelectedCourse(null);
+                setCurrentView('courses');
+              }}
             />
           ) : isCloudLoading || isSelectedCourseHydrating ? (
             <div className="max-w-md mx-auto py-20 text-center space-y-3">
@@ -4000,6 +4009,7 @@ export default function App() {
                   setCurrentView('admin');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onUpdateCourses={handleUpdateCourses}
               />
             )}
             {currentView === 'courses' && (
@@ -4019,6 +4029,7 @@ export default function App() {
                   setCurrentUser(updated);
                   saveCurrentUser(updated);
                 }}
+                onUpdateCourses={handleUpdateCourses}
               />
             )}
             {currentView === 'my_courses' && !isAdminUser && !isTeacherUser && (

@@ -46,6 +46,8 @@ import { getClientAuthHeaders, getClientAuthToken } from '../utils/authToken';
 import { computeTeacherStats, reorderList, computeDiscountPercentage, generateCourseAccessCodes } from '../../apps/teacher-app/src/utils/teacherHelpers';
 import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { LiveSessionsHub } from './LiveSessionsHub';
+import { ConfirmDialog } from './ConfirmDialog';
+import { deleteCourseFromServer, saveCourses, syncCoursesToServer } from '../data/initialData';
 
 interface TeacherPortalViewProps {
   currentUser: User;
@@ -104,6 +106,8 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
 
   // Active studio view for deeply managing a course
   const [studioCourseId, setStudioCourseId] = useState<string | null>(null);
+  const [deletingCourseTarget, setDeletingCourseTarget] = useState<Course | null>(null);
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
 
   // Quick Lesson Upload State
   const [quickCourseId, setQuickCourseId] = useState<string>(() => courses[0]?.id || '');
@@ -896,14 +900,23 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
                         </p>
                       </div>
 
-                      <div className="flex flex-col gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                      <div className="flex items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
                         <button
                           type="button"
                           onClick={() => setStudioCourseId(c.id)}
-                          className="w-full py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-2 rounded-xl bg-[#E31B23] hover:bg-[#B5121B] text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <FolderOpen className="w-3.5 h-3.5" />
                           <span>إدارة الدروس والمحتوى</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingCourseTarget(c)}
+                          className="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300 text-xs font-black flex items-center justify-center gap-1 cursor-pointer border border-red-200 dark:border-red-800 transition-colors"
+                          title="حذف الكورس"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
                         </button>
                       </div>
                     </div>
@@ -1146,6 +1159,37 @@ export const TeacherPortalView: React.FC<TeacherPortalViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Delete Course Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(deletingCourseTarget)}
+        title="حذف الكورس نهائياً"
+        message={
+          deletingCourseTarget
+            ? `هل أنت متأكد من رغبتك في حذف الكورس "${deletingCourseTarget.title}"؟\nسيتم حذف جميع الدروس والفيديوهات والامتحانات التابعة له نهائياً.`
+            : ''
+        }
+        confirmLabel={isDeletingCourse ? 'جاري الحذف...' : 'نعم، احذف الكورس'}
+        onConfirm={async () => {
+          if (!deletingCourseTarget) return;
+          const target = deletingCourseTarget;
+          setIsDeletingCourse(true);
+          try {
+            await deleteCourseFromServer(target.id);
+            const nextCourses = courses.filter((c) => c.id !== target.id);
+            saveCourses(nextCourses, { immediate: true });
+            syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+            onUpdateCourses(nextCourses);
+            setDeletingCourseTarget(null);
+            notify('تم حذف الكورس بنجاح ✅');
+          } catch {
+            notify('حدث خطأ أثناء محاولة حذف الكورس');
+          } finally {
+            setIsDeletingCourse(false);
+          }
+        }}
+        onCancel={() => setDeletingCourseTarget(null)}
+      />
     </div>
   );
 };

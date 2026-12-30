@@ -50,7 +50,12 @@ import {
   Bell,
   FolderOpen,
   RefreshCw,
+  Edit3,
+  Trash2,
+  Plus,
 } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
+import { CourseLessonManagerModal } from './CourseLessonManagerModal';
 import { Course, CourseExam, User, CourseAccessCode, CourseLesson, LessonVideo, LessonPdf, WalletOrder, LiveClassSession } from '../types';
 import { ExamTakeView } from './ExamTakeView';
 const loadSecureVideoPlayer = () => import('./SecureVideoPlayer');
@@ -78,7 +83,15 @@ import {
   saveCurrentUser,
   saveStudentEnrolledCourse,
   getStudentEnrolledCourses,
+  saveCourses,
+  getSavedCourses,
+  addDeletedLessonId,
+  addDeletedVideoId,
+  deleteExamFromStore,
+  deleteCourseFromServer,
+  syncCoursesToServer,
 } from '../data/initialData';
+import { deleteMuxVideoFromServer } from '../utils/muxUploadClient';
 import {
   getCompletedVideos,
   isVideoCompleted,
@@ -116,6 +129,8 @@ interface CourseDetailViewProps {
     }
   ) => void;
   onUpdateUser?: (updated: User) => void;
+  onUpdateCourse?: (updatedCourse: Course) => void;
+  onDeleteCourse?: (courseId: string) => void;
   onOpenExamPage?: (examId: string, courseId?: string, reviewOnly?: boolean) => void;
   initialLessonId?: string;
   initialVideoId?: string;
@@ -151,12 +166,14 @@ export type TopMediaState =
   | null;
 
 export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
-  course,
+  course: incomingCourse,
   currentUser,
   onBack,
   onOpenAuth,
   onUpdateUserResults,
   onUpdateUser,
+  onUpdateCourse,
+  onDeleteCourse,
   onOpenExamPage,
   initialLessonId,
   initialVideoId,
@@ -166,6 +183,268 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   onTabChange,
   onMediaRouteChange,
 }) => {
+  const [course, setCourse] = useState<Course>(incomingCourse);
+  useEffect(() => {
+    setCourse(incomingCourse);
+  }, [incomingCourse]);
+
+  const [isLessonManagerOpen, setIsLessonManagerOpen] = useState(false);
+  const [managerInitialTarget, setManagerInitialTarget] = useState<{
+    initialLessonId?: string | null;
+    initialAddingLesson?: boolean;
+    initialEditingLessonId?: string | null;
+    initialAddingVideoLessonId?: string | null;
+    initialEditingVideoTarget?: { lessonId: string; videoId?: string; videoIndex?: number } | null;
+    initialEditingExamTarget?: { lessonId?: string; examId: string; examIndex?: number } | null;
+  }>({});
+
+  const [confirmDialogState, setConfirmDialogState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    confirmLabel: 'تأكيد الحذف',
+    onConfirm: () => {},
+  });
+
+  const [managementToast, setManagementToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  const showManagementToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setManagementToast({ text, type });
+    setTimeout(() => setManagementToast(null), 4000);
+  };
+
+  const commitCourseUpdate = (updatedCourse: Course) => {
+    setCourse(updatedCourse);
+    onUpdateCourse?.(updatedCourse);
+    const allCourses = getSavedCourses();
+    const nextCourses = allCourses.some((c) => c.id === updatedCourse.id)
+      ? allCourses.map((c) => (c.id === updatedCourse.id ? updatedCourse : c))
+      : [updatedCourse, ...allCourses];
+    saveCourses(nextCourses, { immediate: true });
+    syncCoursesToServer(nextCourses, { immediate: true }).catch(() => {});
+  };
+
+  const handleOpenManager = (target: typeof managerInitialTarget = {}) => {
+    setManagerInitialTarget(target);
+    setIsLessonManagerOpen(true);
+  };
+
+  const handleRequestDeleteCourse = () => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف الكورس بالكامل',
+      message: `هل أنت متأكد من رغبتك في حذف الكورس "${course.title}" نهائياً؟\nسيتم حذف جميع الحصص والدروس والفيديوهات والامتحانات التابعة له. هذا الإجراء لا يمكن التراجع عنه.`,
+      confirmLabel: 'نعم، احذف الكورس نهائياً',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        try {
+          await deleteCourseFromServer(course.id);
+          onDeleteCourse?.(course.id);
+          onBack();
+        } catch {
+          showManagementToast('حدث خطأ أثناء محاولة حذف الكورس.', 'error');
+        }
+      },
+    });
+  };
+
+  const handleRequestDeleteLesson = (lessonId: string, lessonTitle: string) => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف الحصة / الدرس',
+      message: `هل أنت متأكد من رغبتك في حذف الدرس "${lessonTitle}"؟\nسيتم حذف جميع الفيديوهات والامتحانات والمذكرات التابعة له نهائياً.`,
+      confirmLabel: 'تأكيد حذف الدرس',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        addDeletedLessonId(lessonId);
+        const targetLesson = (course.lessons || []).find((l) => l.id === lessonId);
+        for (const ex of targetLesson?.exams || []) {
+          if (ex?.id) deleteExamFromStore(ex.id, course.id, { skipCourseSave: true }).catch(() => {});
+        }
+        for (const vid of targetLesson?.videos || []) {
+          if (vid.id) addDeletedVideoId(vid.id);
+          const qId = vid.quiz?.id || vid.quizId;
+          if (qId) deleteExamFromStore(qId, course.id, { skipCourseSave: true }).catch(() => {});
+          if (vid.sourceType === 'mux' || (vid.url || '').includes('stream.mux.com')) {
+            void deleteMuxVideoFromServer({
+              assetId: vid.muxAssetId,
+              playbackId: vid.muxPlaybackId,
+              videoId: vid.id,
+              url: vid.url,
+              courseId: course.id,
+            });
+          }
+          if (vid.liveSessionId || vid.sourceType === 'agora' || String(vid.url || '').startsWith('agora://')) {
+            const sid = vid.liveSessionId || vid.id;
+            getClientAuthHeaders().then((headers) => {
+              fetch(`/api/live/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', headers }).catch(() => {});
+            });
+          }
+        }
+        const updatedLessons = (course.lessons || [])
+          .filter((l) => l.id !== lessonId)
+          .map((l, idx) => ({ ...l, order: idx + 1 }));
+        const updatedCourse: Course = {
+          ...course,
+          lessons: updatedLessons,
+          lessonsCount: updatedLessons.length,
+          videosCount: updatedLessons.reduce((sum, l) => sum + (l?.videos?.length || 0), 0),
+          pdfsCount: updatedLessons.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0),
+          examsCount: (course.exams?.length || 0) + updatedLessons.reduce((sum, l) => sum + (l?.exams?.length || 0), 0),
+          updatedAt: new Date().toISOString(),
+        };
+        commitCourseUpdate(updatedCourse);
+        if (selectedLessonId === lessonId) setSelectedLessonId(null);
+        showManagementToast('تم حذف الدرس بنجاح ✅');
+      },
+    });
+  };
+
+  const handleRequestDeleteVideo = (lessonId: string, videoId: string, videoTitle: string) => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف الفيديو',
+      message: `هل أنت متأكد من حذف الفيديو "${videoTitle}" من هذا الدرس؟`,
+      confirmLabel: 'تأكيد حذف الفيديو',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        if (videoId) addDeletedVideoId(videoId);
+        const targetLesson = (course.lessons || []).find((l) => l.id === lessonId);
+        const targetVid = (targetLesson?.videos || []).find((v) => v.id === videoId);
+        if (targetVid) {
+          const qId = targetVid.quiz?.id || targetVid.quizId;
+          if (qId) deleteExamFromStore(qId, course.id, { skipCourseSave: true }).catch(() => {});
+          if (targetVid.sourceType === 'mux' || (targetVid.url || '').includes('stream.mux.com')) {
+            void deleteMuxVideoFromServer({
+              assetId: targetVid.muxAssetId,
+              playbackId: targetVid.muxPlaybackId,
+              videoId: targetVid.id,
+              url: targetVid.url,
+              courseId: course.id,
+            });
+          }
+          if (targetVid.liveSessionId || targetVid.sourceType === 'agora' || String(targetVid.url || '').startsWith('agora://')) {
+            const sid = targetVid.liveSessionId || targetVid.id;
+            getClientAuthHeaders().then((headers) => {
+              fetch(`/api/live/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', headers }).catch(() => {});
+            });
+          }
+        }
+        const updatedLessons = (course.lessons || []).map((l) => {
+          if (l.id !== lessonId) return l;
+          const nextVids = (l.videos || []).filter((v) => v.id !== videoId).map((v, i) => ({ ...v, order: i + 1 }));
+          return { ...l, videos: nextVids };
+        });
+        const updatedCourse: Course = {
+          ...course,
+          lessons: updatedLessons,
+          videosCount: updatedLessons.reduce((sum, l) => sum + (l?.videos?.length || 0), 0),
+          updatedAt: new Date().toISOString(),
+        };
+        commitCourseUpdate(updatedCourse);
+        if (activeTopMedia?.type === 'video' && activeTopMedia.video.id === videoId) {
+          setActiveTopMedia(null);
+        }
+        showManagementToast('تم حذف الفيديو بنجاح ✅');
+      },
+    });
+  };
+
+  const handleRequestDeleteQuiz = (lessonId: string, videoId: string, quizId: string, quizTitle: string) => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف كويز الفيديو',
+      message: `هل أنت متأكد من حذف كويز "${quizTitle}"؟`,
+      confirmLabel: 'تأكيد حذف الكويز',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        if (quizId) deleteExamFromStore(quizId, course.id, { skipCourseSave: true }).catch(() => {});
+        const updatedLessons = (course.lessons || []).map((l) => {
+          if (l.id !== lessonId) return l;
+          const nextVids = (l.videos || []).map((v) => {
+            if (v.id === videoId || v.quiz?.id === quizId || v.quizId === quizId) {
+              return { ...v, quiz: undefined, quizId: undefined };
+            }
+            return v;
+          });
+          return { ...l, videos: nextVids };
+        });
+        const updatedCourse: Course = {
+          ...course,
+          lessons: updatedLessons,
+          updatedAt: new Date().toISOString(),
+        };
+        commitCourseUpdate(updatedCourse);
+        showManagementToast('تم حذف الكويز بنجاح ✅');
+      },
+    });
+  };
+
+  const handleRequestDeleteExam = (examId: string, examTitle: string, lessonId?: string) => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف الامتحان',
+      message: `هل أنت متأكد من حذف امتحان "${examTitle}"؟`,
+      confirmLabel: 'تأكيد حذف الامتحان',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        deleteExamFromStore(examId, course.id, { skipCourseSave: true }).catch(() => {});
+        let updatedCourseExams = course.exams || [];
+        let updatedLessons = course.lessons || [];
+        if (lessonId) {
+          updatedLessons = updatedLessons.map((l) => {
+            if (l.id !== lessonId) return l;
+            return { ...l, exams: (l.exams || []).filter((e) => e.id !== examId) };
+          });
+        } else {
+          updatedCourseExams = updatedCourseExams.filter((e) => e.id !== examId);
+        }
+        const updatedCourse: Course = {
+          ...course,
+          exams: updatedCourseExams,
+          lessons: updatedLessons,
+          examsCount: updatedCourseExams.length + updatedLessons.reduce((sum, l) => sum + (l?.exams?.length || 0), 0),
+          updatedAt: new Date().toISOString(),
+        };
+        commitCourseUpdate(updatedCourse);
+        showManagementToast('تم حذف الامتحان بنجاح ✅');
+      },
+    });
+  };
+
+  const handleRequestDeletePdf = (lessonId: string, pdfId: string, pdfTitle: string) => {
+    setConfirmDialogState({
+      isOpen: true,
+      title: 'حذف المذكرة',
+      message: `هل أنت متأكد من حذف مذكرة "${pdfTitle}" من هذا الدرس؟`,
+      confirmLabel: 'تأكيد حذف المذكرة',
+      onConfirm: async () => {
+        setConfirmDialogState((p) => ({ ...p, isOpen: false }));
+        const updatedLessons = (course.lessons || []).map((l) => {
+          if (l.id !== lessonId) return l;
+          return { ...l, pdfs: (l.pdfs || []).filter((p) => p.id !== pdfId) };
+        });
+        const updatedCourse: Course = {
+          ...course,
+          lessons: updatedLessons,
+          pdfsCount: updatedLessons.reduce((sum, l) => sum + (l?.pdfs?.length || 0), 0),
+          updatedAt: new Date().toISOString(),
+        };
+        commitCourseUpdate(updatedCourse);
+        if (activeTopMedia?.type === 'pdf' && activeTopMedia.pdf.id === pdfId) {
+          setActiveTopMedia(null);
+        }
+        showManagementToast('تم حذف المذكرة بنجاح ✅');
+      },
+    });
+  };
+
   const [activeExam, setActiveExam] = useState<CourseExam | null>(null);
   const [isExamReviewOnly, setIsExamReviewOnly] = useState<boolean>(false);
   const [enteredCode, setEnteredCode] = useState('');
@@ -1677,6 +1956,51 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             <ArrowRight className="w-3.5 h-3.5" />
             <span>العودة لقائمة الكورسات</span>
           </a>
+        </div>
+      )}
+
+      {/* Teacher/Admin Course Management Toolbar */}
+      {isAdminOrTeacher && !activeTopMedia && (
+        <div className="bg-gradient-to-r from-red-50 to-amber-50 dark:from-neutral-900 dark:to-neutral-800 border-2 border-[#E31B23]/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#E31B23] text-white flex items-center justify-center font-black shadow-md shrink-0">
+              <Edit3 className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-white">
+                لوحة إدارة وتعديل الكورس والحصص
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-neutral-400 font-bold">
+                يمكنك تعديل محتوى الكورس، إضافة حصص وفيديوهات، أو حذف أي حصة أو فيديو
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => handleOpenManager({ initialAddingLesson: true })}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة حصة / درس جديد</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenManager({})}
+              className="px-3.5 py-2 rounded-xl bg-[#151515] dark:bg-white text-white dark:text-[#151515] hover:bg-black dark:hover:bg-neutral-100 font-black text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <Edit3 className="w-4 h-4" />
+              <span>تعديل محتوى الكورس بالكامل</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestDeleteCourse}
+              className="px-3.5 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 dark:bg-red-950/40 dark:hover:bg-red-900/60 dark:text-red-300 font-black text-xs transition-all border border-red-300 dark:border-red-800 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>حذف الكورس</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -3364,6 +3688,41 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                               </div>
                             )}
 
+                            {isAdminOrTeacher && (
+                              <div
+                                className="flex items-center gap-1.5 flex-wrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenManager({ initialLessonId: lesson.id, initialEditingLessonId: lesson.id })}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-black flex items-center gap-1 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
+                                  title="تعديل الحصة"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>تعديل الحصة</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenManager({ initialLessonId: lesson.id, initialAddingVideoLessonId: lesson.id })}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-black flex items-center gap-1 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer"
+                                  title="إضافة فيديو للحصة"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>إضافة فيديو</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestDeleteLesson(lesson.id, lesson.title)}
+                                  className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 text-[11px] font-black flex items-center gap-1 border border-red-200 dark:border-red-800 transition-colors cursor-pointer"
+                                  title="حذف الحصة بالكامل"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>حذف الحصة</span>
+                                </button>
+                              </div>
+                            )}
+
                             <div
                               className={`px-3 py-1.5 rounded-xl font-black text-[11px] flex items-center gap-1.5 transition-all shadow-xs ${
                                 !isUnlocked
@@ -3597,6 +3956,27 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                 <span>مقفل 🔒</span>
                                               </button>
                                             )}
+
+                                            {isAdminOrTeacher && (
+                                              <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenManager({ initialLessonId: lesson.id, initialEditingVideoTarget: { lessonId: lesson.id, videoId: vid.id } })}
+                                                  className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
+                                                  title="تعديل الفيديو"
+                                                >
+                                                  <Edit3 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleRequestDeleteVideo(lesson.id, vid.id, vid.title)}
+                                                  className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 border border-red-200 dark:border-red-800 transition-colors cursor-pointer"
+                                                  title="حذف الفيديو"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            )}
                                           </div>
                                         </div>
 
@@ -3773,6 +4153,27 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                                   )}
                                                 </>
                                               )}
+
+                                              {isAdminOrTeacher && (
+                                                <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenManager({ initialLessonId: lesson.id, initialEditingExamTarget: { lessonId: lesson.id, examId: quiz.id } })}
+                                                    className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
+                                                    title="تعديل الكويز"
+                                                  >
+                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleRequestDeleteQuiz(lesson.id, vid.id, quiz.id, quiz.title)}
+                                                    className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 border border-red-200 dark:border-red-800 transition-colors cursor-pointer"
+                                                    title="حذف الكويز"
+                                                  >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                </div>
+                                              )}
                                             </div>
                                           </div>
                                         ) : null}
@@ -3839,6 +4240,17 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                         >
                                           <Download className="w-3.5 h-3.5" />
                                         </a>
+
+                                        {isAdminOrTeacher && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRequestDeletePdf(lesson.id, pdf.id, pdf.title)}
+                                            className="py-2 px-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300 font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer border border-red-200 dark:border-red-800"
+                                            title="حذف المذكرة"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
                                   ))}
@@ -3919,6 +4331,27 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                             <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-black flex items-center gap-1.5 border border-slate-200">
                                               <Lock className="w-3.5 h-3.5" />
                                               <span>استُنفدت المحاولات</span>
+                                            </div>
+                                          )}
+
+                                          {isAdminOrTeacher && (
+                                            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenManager({ initialLessonId: lesson.id, initialEditingExamTarget: { lessonId: lesson.id, examId: lexam.id } })}
+                                                className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
+                                                title="تعديل الامتحان"
+                                              >
+                                                <Edit3 className="w-3.5 h-3.5" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleRequestDeleteExam(lexam.id, lexam.title, lesson.id)}
+                                                className="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 border border-red-200 dark:border-red-800 transition-colors cursor-pointer"
+                                                title="حذف الامتحان"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
                                             </div>
                                           )}
                                         </div>
@@ -4128,6 +4561,29 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                                     <span>استُنفدت المحاولات</span>
                                   </div>
                                 )}
+
+                                {isAdminOrTeacher && (
+                                  <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenManager({ initialEditingExamTarget: { examId: exam.id } })}
+                                      className="p-3 rounded-2xl bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer flex items-center gap-1 text-xs font-black"
+                                      title="تعديل الامتحان"
+                                    >
+                                      <Edit3 className="w-4 h-4" />
+                                      <span className="hidden sm:inline">تعديل</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestDeleteExam(exam.id, exam.title)}
+                                      className="p-3 rounded-2xl bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 border border-red-200 dark:border-red-800 transition-colors cursor-pointer flex items-center gap-1 text-xs font-black"
+                                      title="حذف الامتحان"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                      <span className="hidden sm:inline">حذف</span>
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 bg-slate-100 px-4 py-3 rounded-2xl">
@@ -4188,6 +4644,36 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Delete / Action Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={confirmDialogState.isOpen}
+        title={confirmDialogState.title}
+        message={confirmDialogState.message}
+        confirmLabel={confirmDialogState.confirmLabel}
+        onConfirm={confirmDialogState.onConfirm}
+        onCancel={() => setConfirmDialogState((p) => ({ ...p, isOpen: false }))}
+      />
+
+      {/* Lesson / Video / Exam Manager Modal */}
+      {isLessonManagerOpen && (
+        <CourseLessonManagerModal
+          isOpen={isLessonManagerOpen}
+          onClose={() => setIsLessonManagerOpen(false)}
+          course={course}
+          onSaveCourse={(updatedCourse) => {
+            commitCourseUpdate(updatedCourse);
+            setIsLessonManagerOpen(false);
+            showManagementToast('تم حفظ التعديلات بنجاح ✅');
+          }}
+          initialLessonId={managerInitialTarget.initialLessonId}
+          initialAddingLesson={managerInitialTarget.initialAddingLesson}
+          initialEditingLessonId={managerInitialTarget.initialEditingLessonId}
+          initialAddingVideoLessonId={managerInitialTarget.initialAddingVideoLessonId}
+          initialEditingVideoTarget={managerInitialTarget.initialEditingVideoTarget}
+          initialEditingExamTarget={managerInitialTarget.initialEditingExamTarget}
+        />
       )}
 
     </div>
