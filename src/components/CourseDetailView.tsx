@@ -61,6 +61,7 @@ import { ExamTakeView } from './ExamTakeView';
 const loadSecureVideoPlayer = () => import('./SecureVideoPlayer');
 const SecureVideoPlayer = lazy(() => loadSecureVideoPlayer().then((m) => ({ default: m.SecureVideoPlayer })));
 const LiveSessionsHub = lazy(() => import('./LiveSessionsHub').then((m) => ({ default: m.LiveSessionsHub })));
+const PdfViewerFrame = lazy(() => import('./PdfViewerFrame').then((m) => ({ default: m.PdfViewerFrame })));
 import { createGatewayVideoPayload } from '../utils/mediaUtils';
 import { getClientAuthHeaders, getClientAuthToken, getFallbackAlternateToken } from '../utils/authToken';
 import { resolvePostAuthRefreshHeaders } from '../utils/authLoginHelpers';
@@ -3379,14 +3380,20 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                   </div>
                 </div>
 
-                {/* Embedded PDF iframe */}
-                <div className="w-full h-[520px] sm:h-[620px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shadow-inner">
-                  <iframe
-                    src={activeTopMedia.pdf.fileUrl}
+                {/* Cross-platform PDF Viewer (PDF.js canvas + Drive/Docs fallback) */}
+                <Suspense
+                  fallback={
+                    <div className="w-full h-[520px] sm:h-[620px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+                      <Loader2 className="w-7 h-7 animate-spin text-[#E31B23]" />
+                    </div>
+                  }
+                >
+                  <PdfViewerFrame
+                    fileUrl={activeTopMedia.pdf.fileUrl}
                     title={activeTopMedia.pdf.title}
-                    className="w-full h-full border-0 bg-white"
+                    className="w-full h-[520px] sm:h-[620px]"
                   />
-                </div>
+                </Suspense>
               </div>
             ) : activeTopMedia?.type === 'exam_confirm' ? (
               /* 3. TOP EXAM ENTRANCE CONFIRMATION VIEW (تأكيد دخول الامتحان) */
@@ -4644,12 +4651,20 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 bg-slate-100 p-2">
-              <iframe
-                src={previewPdf.fileUrl}
-                title={previewPdf.title}
-                className="w-full h-full rounded-2xl border border-slate-300 bg-white"
-              />
+            <div className="flex-1 bg-slate-100 p-2 min-h-0">
+              <Suspense
+                fallback={
+                  <div className="w-full h-full rounded-2xl border border-slate-300 bg-white flex items-center justify-center">
+                    <Loader2 className="w-7 h-7 animate-spin text-[#E31B23]" />
+                  </div>
+                }
+              >
+                <PdfViewerFrame
+                  fileUrl={previewPdf.fileUrl}
+                  title={previewPdf.title}
+                  className="w-full h-full"
+                />
+              </Suspense>
             </div>
           </div>
         </div>
